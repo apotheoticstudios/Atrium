@@ -44,7 +44,14 @@ export type General = {
   keeps?: string[]
 }
 /** How many people a slider is about, and how many have each type because of it. */
-export type Share = { people: number; all: number; types: Record<Kind, number>; others: number }
+export type Share = {
+  people: number
+  all: number
+  types: Record<Kind, number>
+  others: number
+  /** What all of `people` have on in the end. */
+  wear: Record<Kind, number>
+}
 export type ClothingMod = {
   /** Its plugin. */
   name: string

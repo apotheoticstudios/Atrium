@@ -162,10 +162,10 @@ pub fn expand(
         let more = all.rules(&general, &expanded);
         expanded.extend(more.rules);
         (rules.shares, rules.kept) = (Some(more.shares), more.kept);
+        rules.crowd = more.crowd;
     }
     // The outfit that somebody chose for one person counts, wherever it is in the list.
-    let is_outfit = |rule: &Rule| !rule.outfits.is_empty() || !rule.combine.is_empty();
-    expanded.sort_by_key(|rule| !(rule.who.is_personal() && is_outfit(rule)));
+    expanded.sort_by_key(|rule| !rule.is_choice());
     rules.rules = expanded;
     rules
 }

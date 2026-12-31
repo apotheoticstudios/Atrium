@@ -160,6 +160,7 @@ fn run(args: &[&str]) -> Result<String, String> {
             spid: spid::read(game, &data, why).map_err(error(&data.folder))?,
             skypatcher: skypatcher::read(game, &data).map_err(error(&data.folder))?,
             dice: version >= Some([7, 3, 0]),
+            shares: spid::shares(game, &data).map_err(error(&data.folder))?,
         })
     };
     if why {

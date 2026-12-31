@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::thread;
 
+mod crowds;
+
 /// From top to bottom, but rules with an outfit for people that they name come before all others.
 /// The first rule with an outfit that fits an NPC counts, and so for the night. Of the pieces it
 /// gets one from each rule that fits, if there is room for it.
@@ -42,6 +44,8 @@ pub struct Rules {
     pub shares: Option<Shares>,
     #[serde(skip)]
     pub kept: HashMap<Id, &'static str>,
+    #[serde(skip)]
+    pub crowd: HashMap<Id, (bool, Id)>,
 }
 
 /// What the user has decided about people. It is the same in the rules of `looks`.
@@ -102,6 +106,13 @@ pub struct Rule {
     pub uniform: bool,
     #[serde(skip)]
     pub auto: Auto,
+}
+
+impl Rule {
+    /// If this is an outfit that somebody chose for one person.
+    pub fn is_choice(&self) -> bool {
+        self.who.is_personal() && !(self.outfits.is_empty() && self.combine.is_empty())
+    }
 }
 
 fn all_of_them() -> u8 {
@@ -517,6 +528,8 @@ pub struct Others {
     pub skypatcher: Vec<skypatcher::Line>,
     /// This version of SPID can roll dice that always fall the same way for the same person.
     pub dice: bool,
+    /// The lines with dice of our files that are there now.
+    pub shares: Vec<spid::Share>,
 }
 
 fn title(id: String, name: &str, editor_id: &str) -> Named {
@@ -694,14 +707,6 @@ fn chance_id(game: &Game, thing: Id) -> String {
     }
 }
 
-/// How many other outfits a rule spreads among people who come in crowds, such as bandits, and how
-/// many of 100 get each of them. So more than half of those who are made from one NPC look
-/// different, and all others have what was chosen for that NPC.
-const SPREAD: usize = 6;
-const SHARE: u8 = 15;
-/// SPID looks at all of these lines, and writes each into its log, for everybody whom the game
-/// loads.
-const MOST_DICE: usize = 60;
 /// How many NPCs a line names.
 const NAMES: usize = 100;
 const NO_OUTFIT: &str = "has no outfit, and SPID gives one only in place of another";
@@ -711,6 +716,8 @@ const NO_OUTFIT: &str = "has no outfit, and SPID gives one only in place of anot
 struct Chosen {
     rule: usize,
     thing: Id,
+    /// It wins over other mods.
+    first: bool,
     /// It is what the NPC wears anyway. Some versions of SPID left people naked then.
     already: bool,
 }
@@ -779,6 +786,7 @@ struct Planner<'a> {
     /// The outfits of ours that somebody gets.
     used: BTreeSet<Id>,
     dice: bool,
+    shares: &'a [spid::Share],
     /// Who gets something on top, by the rules for that.
     on_top: HashMap<usize, HashSet<Id>>,
     kept: &'a HashMap<Id, &'static str>,
@@ -886,6 +894,7 @@ pub fn plan(
         worn: HashMap::new(),
         used: BTreeSet::new(),
         dice: others.dice,
+        shares: &others.shares,
         on_top: HashMap::new(),
         kept: &rules.kept,
         plan,
@@ -903,6 +912,7 @@ pub fn plan(
         planner.give(What::Piece, &[rule]);
     }
     planner.keep_gear(&outfits);
+    planner.count(kinds, &rules.crowd);
     let used: BTreeSet<_> = planner.used;
     let mut plan = planner.plan;
     if !used.is_empty() {
@@ -1180,6 +1190,41 @@ impl<'a> Planner<'a> {
         follows.then_some("can follow you, and keeps the gear that you give")
     }
 
+    /// Counts which types people have on now, each person once.
+    fn count(&mut self, kinds: &Kinds, crowd: &HashMap<Id, (bool, Id)>) {
+        let Some(shares) = &mut self.plan.general else {
+            return;
+        };
+        let mut met = HashSet::new();
+        for somebody in &self.npcs {
+            let Some((female, whose)) = crowd.get(&somebody.npc.id) else {
+                continue;
+            };
+            let worn = self.worn.get(&somebody.npc.id).and_then(|worn| worn.outfit);
+            let Some(outfit) = worn.or_else(|| somebody.person.outfit()) else {
+                continue;
+            };
+            // One that is made of pieces is what its largest one is.
+            let of_body = || {
+                let mut items = items(self.game, outfit).into_iter();
+                items.find_map(|item| kinds.kind(self.game.find(&item.named.id)?))
+            };
+            let kind = kinds.kind(outfit).or_else(of_body);
+            let kind = kind.filter(|kind| kind.is_for_body());
+            let kind = kind.or_else(|| kinds.worn(outfit).map(Kind::of));
+            if let Some(kind) = kind.filter(|_| met.insert(*whose)) {
+                *shares.of(*female).wear.entry(kind).or_default() += 1;
+            }
+        }
+    }
+
+    /// If a rule wins over what other mods give. The outfit that somebody chose for one person does.
+    fn wins(&self, number: usize, somebody: &Somebody, what: What) -> bool {
+        let rule = self.rules[number].rule;
+        let given = || somebody.given.iter().any(|given| given.what == what);
+        rule.over_others || what == What::Outfit && rule.is_choice() && given()
+    }
+
     /// Who gets something on top of their clothes, if a rule is only for some of them. Whoever has
     /// something of the type already counts too.
     fn choose_some(&mut self, number: usize) {
@@ -1318,11 +1363,13 @@ impl<'a> Planner<'a> {
             let (mut unless, mut odds) = (Vec::new(), 1.0);
             match self.choose(what, number, somebody, &mut shared, &mut unless, &mut odds) {
                 Ok(thing) => {
+                    let first = self.wins(number, somebody, what);
                     let choice = Chosen {
                         rule: number,
                         thing,
+                        first,
                         already: what == What::Outfit
-                            && !self.rules[number].rule.over_others
+                            && !first
                             && person.wears(thing) == Some(true),
                     };
                     let (all, rarely) = counted.entry(number).or_insert((0, 0));
@@ -1380,7 +1427,7 @@ impl<'a> Planner<'a> {
                 things.len()
             ));
         }
-        let mut failed = self.write(what, rules, &chosen, None);
+        let mut failed = self.write(what, rules, &chosen);
         let mut or = HashMap::new();
         if what == What::Outfit && self.dice {
             chosen.retain(|id, _| !failed.contains_key(&game.text_id(*id)));
@@ -1431,115 +1478,6 @@ impl<'a> Planner<'a> {
         self.plan.not.extend(not);
     }
 
-    /// Gives other outfits of the same rule to some of those who come in crowds. SPID decides who
-    /// that is, always the same ones in a save. The lines for it stand before the others.
-    fn spread(&mut self, rules: &[usize], chosen: &BTreeMap<Id, Chosen>) {
-        let game = self.game;
-        let mut crowds: BTreeMap<usize, Vec<(&Person, Chosen)>> = BTreeMap::new();
-        for person in self.npcs.iter().map(|somebody| &somebody.person) {
-            let choice = chosen.get(&person.npc.id);
-            let choice = choice.filter(|choice| !self.rules[choice.rule].rule.uniform);
-            if let Some(choice) = choice.filter(|_| person.is_unique() == Some(false)) {
-                crowds
-                    .entry(choice.rule)
-                    .or_default()
-                    .push((person, *choice));
-            }
-        }
-        let mut rounds = vec![Vec::new(); SPREAD];
-        for (number, crowd) in &crowds {
-            let rule = &self.rules[*number];
-            // Of those that we made, only whole ones, and not with what somebody had on before.
-            let ours = |id| game.outfit(id).filter(|_| combine::is_ours(game, id));
-            let under = rule.under(game).iter();
-            let under = under.filter_map(|id| Some(&game.outfit(*id)?.items));
-            let under: HashSet<_> = under.flatten().copied().collect();
-            let is_whole = |id: &Id| {
-                ours(*id).is_none_or(|outfit| {
-                    let mut items = outfit.items.iter();
-                    !is_bare(game, outfit)
-                        && items.all(|id| rule.combine.contains(id) || under.contains(id))
-                })
-            };
-            let own = crowd.iter().map(|(_, own)| own.thing).filter(is_whole);
-            let plain = rule.things(What::Outfit).iter().copied();
-            let things: BTreeSet<_> = own.chain(plain.filter(|_| under.is_empty())).collect();
-            let look = |id| by_chance(&rule.rule.name, &chance_id(game, id));
-            let mut things: Vec<_> = things.into_iter().map(|id| (look(id), id)).collect();
-            things.sort();
-            // First one of each mod, or one with many outfits would win nearly always.
-            let mut of_mod: HashMap<&str, usize> = HashMap::new();
-            let mut turn = |id: Id| {
-                let turn = of_mod
-                    .entry(game.home(id).map_or("", |home| &home.name))
-                    .or_default();
-                *turn += 1;
-                *turn
-            };
-            let mut things: Vec<_> = things
-                .into_iter()
-                .map(|(look, id)| (turn(id), look, id))
-                .collect();
-            things.sort();
-            things.truncate(100);
-
-            // Thousands of people are alike in what they can wear.
-            let mut known: HashMap<(Vec<Id>, Fits, Id), Option<Fit>> = HashMap::new();
-            let mut suits = |person: &Person, thing: Id| {
-                let races = person.races(game).iter().map(|race| race.id).collect();
-                let known = known.entry((races, person.is_female(), thing));
-                *known.or_insert_with(|| {
-                    let (is_man, races) = (person.is_female() != Some(true), person.races(game));
-                    let hole = |id: &Id| races.iter().any(|race| has_a_hole(game, race, *id));
-                    let suits = suits_person(game, rule, person, thing)
-                        && !(is_man && ours(thing).is_some_and(|ours| ours.items.iter().any(hole)));
-                    suits.then(|| rule.fit(game, looks(game, person), thing))
-                })
-            };
-            let mut able: Vec<BTreeMap<Id, Chosen>> = Vec::new();
-            for (.., thing) in things {
-                let has_it = rule.has_over(game, thing);
-                let others = crowd.iter().filter(|(person, own)| {
-                    // Older versions of SPID left people naked who wear it anyway.
-                    let is_new = own.thing != thing && person.wears(thing) == Some(false);
-                    // Whoever has a cloak keeps one.
-                    let is_new = is_new && (has_it || !rule.has_over(game, own.thing));
-                    // `None` is less than all others.
-                    let fits = is_new.then(|| suits(person, thing)).flatten();
-                    fits.is_some_and(|fits| suits(person, own.thing).is_none_or(|own| fits <= own))
-                });
-                let others = others.map(|(person, own)| (person.npc.id, Chosen { thing, ..*own }));
-                able.push(others.collect());
-            }
-            // Each time the one for the most people, and best for those who have few so far.
-            let mut has: HashMap<Id, usize> = HashMap::new();
-            for round in &mut rounds {
-                let lacks = |id: &Id| SPREAD - has.get(id).copied().unwrap_or(0);
-                let score = |those: &BTreeMap<Id, Chosen>| those.keys().map(lacks).sum::<usize>();
-                let scores = able.iter().map(score).zip((0..able.len()).rev());
-                let Some((1.., from_end)) = scores.max() else {
-                    break;
-                };
-                let best = able.remove(able.len() - 1 - from_end);
-                for id in best.keys() {
-                    *has.entry(*id).or_default() += 1;
-                }
-                round.push(best);
-            }
-        }
-        let main = [&mut self.plan.first, &mut self.plan.last].map(std::mem::take);
-        let mut dice = 0;
-        for those in rounds.iter().flatten() {
-            let lines = those.len().div_ceil(NAMES);
-            if dice + lines <= MOST_DICE {
-                dice += lines;
-                self.write(What::Outfit, rules, those, Some(SHARE));
-            }
-        }
-        self.plan.first += &main[0];
-        self.plan.last += &main[1];
-    }
-
     /// New clothes take the place of the whole outfit, and those of guards have a shield in it. So
     /// whoever fights with something from the old one gets it back, if its place is still free.
     fn keep_gear(&mut self, rules: &[usize]) {
@@ -1585,12 +1523,13 @@ impl<'a> Planner<'a> {
                 let choice = Chosen {
                     rule: *rule,
                     thing: *gear.get(at)?,
+                    first: self.worn[id].first,
                     already: false,
                 };
                 Some((*id, choice))
             };
             let chosen: BTreeMap<_, _> = keeps.iter().filter_map(one).collect();
-            let failed = self.write(What::Piece, rules, &chosen, None);
+            let failed = self.write(What::Piece, rules, &chosen);
             for npc in &mut self.plan.npcs {
                 let id = &npc.npc.named.id;
                 let choice = game.find(id).and_then(|id| chosen.get(&id));
@@ -1604,14 +1543,12 @@ impl<'a> Planner<'a> {
     }
 
     /// The lines for SPID. It also reaches those who are made from an NPC, so who should not get
-    /// this is excluded by name. Returns who has no line, and why. With `share` all get the same
-    /// thing, but only so many of 100, and for the others the next line counts.
+    /// this is excluded by name. Returns who has no line, and why.
     fn write(
         &mut self,
         what: What,
         rules: &[usize],
         chosen: &BTreeMap<Id, Chosen>,
-        share: Option<u8>,
     ) -> HashMap<String, String> {
         let game = self.game;
         let mut lines: BTreeMap<(bool, Id, Vec<Id>), Vec<Id>> = BTreeMap::new();
@@ -1621,94 +1558,22 @@ impl<'a> Planner<'a> {
                 failed.insert(game.text_id(*id), "wears it already".into());
                 continue;
             }
-            // Of outfits the first one counts, but pieces add up. So nobody with a line of their
-            // own is reached by that of another.
-            let same_thing = |id: Id| {
-                let same = |own: &Chosen| own.thing == choice.thing && !own.already;
-                what != What::Piece && chosen.get(&id).is_some_and(same)
-            };
-            let rule = self.rules[choice.rule].rule;
-            let wanted = |user: Id| {
-                let Some(npc) = self.adults.get(&user) else {
-                    return false;
-                };
-                let picks = self.picks(user);
-                let pick = picks.iter().find(|pick| pick.id == *id);
-                let picked = pick.and_then(|pick| self.adults.get(&pick.id).copied());
-                let those = game.sources_with(npc, Part::Factions, picked);
-                if self.keeps(user, can_follow(&those)).is_some() {
-                    return false;
-                }
-                if npc.template == Some(*id) {
-                    return same_thing(user);
-                }
-                match pick {
-                    // Too far away for SPID to see.
-                    None => true,
-                    Some(_) if what == What::Piece && chosen.contains_key(&user) => false,
-                    // A placeholder. It may have got something itself from a rule before this one.
-                    Some(pick) if npc.takes(Part::Inventory) => {
-                        let own = self.worn.get(&user).into_iter();
-                        let mut own = own.flat_map(|own| {
-                            let outfits = own.outfit.iter().chain(&own.or);
-                            outfits.chain(&own.pieces)
-                        });
-                        first(rules, &pick.rules) == Some(choice.rule)
-                            && !(what == What::Piece
-                                && own.any(|id| overlaps(game, *id, choice.thing) != Some(false)))
-                    }
-                    Some(_) => same_thing(user),
-                }
-            };
-            let users = self.users.of(*id);
-            let mut not: Vec<_> = users.filter(|user| !wanted(*user)).collect();
-            // Then the game made this one of somebody who never changes.
-            let picks = self.picks(*id).iter().map(|pick| pick.id);
-            not.extend(picks.filter(|pick| self.never.contains(pick)));
-            not.sort();
-            not.dedup();
-
-            let homes = not
-                .iter()
-                .chain([id, &choice.thing])
-                .filter_map(|id| game.home(*id));
-            let unreadable = homes
-                .map(|home| &home.name)
-                .find(|name| !spid::can_name(name));
-            if let Some(name) = unreadable {
+            let not = self.others_of(what, rules, *id, choice, chosen);
+            if let Some(name) = self.unreadable(&not, *id, choice.thing) {
                 failed.insert(
                     game.text_id(*id),
                     format!("SPID cannot read the name {name}"),
                 );
                 continue;
             }
-            let first = rule.over_others;
-            let line = lines.entry((first, choice.thing, not)).or_default();
+            let line = lines.entry((choice.first, choice.thing, not)).or_default();
             line.push(*id);
             let worn = self.worn.entry(*id).or_default();
             match what {
-                What::Outfit if share.is_some() => (),
-                What::Outfit => (worn.outfit, worn.first) = (Some(choice.thing), first),
+                What::Outfit => (worn.outfit, worn.first) = (Some(choice.thing), choice.first),
                 What::Sleep => (),
                 What::Piece => worn.pieces.push(choice.thing),
             }
-        }
-        if share.is_some()
-            && let Some((first, thing, _)) = lines.keys().next().cloned()
-        {
-            // One line for all of them. Whoever is left out of it has one outfit less to choose from.
-            let not: BTreeSet<_> = lines.keys().flat_map(|(.., not)| not).copied().collect();
-            let mut npcs: Vec<_> = lines.into_values().flatten().collect();
-            npcs.retain(|id| {
-                // SPID also sees whom they are made from.
-                let from = self.adults.get(id).and_then(|npc| npc.template);
-                let picks = self.picks(*id).iter().map(|pick| pick.id);
-                !picks.chain(from).any(|id| not.contains(&id))
-            });
-            for id in &npcs {
-                self.worn.entry(*id).or_default().or.push(thing);
-            }
-            lines = BTreeMap::from([((first, thing, not.into_iter().collect()), npcs)]);
         }
         for ((first, thing, not), npcs) in &lines {
             let text = if *first {
@@ -1717,17 +1582,81 @@ impl<'a> Planner<'a> {
                 &mut self.plan.last
             };
             let arrows = arrows(game, *thing).map(|arrows| (arrows, "|20"));
-            let rest = share.map_or(String::new(), |share| format!("|NONE|{share}!"));
             for npcs in npcs.chunks(NAMES) {
                 if combine::is_ours(game, *thing) {
                     self.used.insert(*thing);
                 }
-                for (thing, rest) in [(*thing, &*rest)].into_iter().chain(arrows) {
+                for (thing, rest) in [(*thing, "")].into_iter().chain(arrows) {
                     *text += &spid::write(game, what, thing, npcs, not, self.followers, rest);
                 }
             }
         }
         failed
+    }
+
+    /// Who is made from this one, so that SPID would reach them too, and must not get this.
+    fn others_of(
+        &self,
+        what: What,
+        rules: &[usize],
+        id: Id,
+        choice: &Chosen,
+        chosen: &BTreeMap<Id, Chosen>,
+    ) -> Vec<Id> {
+        let game = self.game;
+        // Of outfits the first one counts, but pieces add up. So nobody with a line of their own is
+        // reached by that of another.
+        let same_thing = |id: Id| {
+            let same = |own: &Chosen| own.thing == choice.thing && !own.already;
+            what != What::Piece && chosen.get(&id).is_some_and(same)
+        };
+        let wanted = |user: Id| {
+            let Some(npc) = self.adults.get(&user) else {
+                return false;
+            };
+            let picks = self.picks(user);
+            let pick = picks.iter().find(|pick| pick.id == id);
+            let picked = pick.and_then(|pick| self.adults.get(&pick.id).copied());
+            let those = game.sources_with(npc, Part::Factions, picked);
+            if self.keeps(user, can_follow(&those)).is_some() {
+                return false;
+            }
+            if npc.template == Some(id) {
+                return same_thing(user);
+            }
+            match pick {
+                // Too far away for SPID to see.
+                None => true,
+                Some(_) if what == What::Piece && chosen.contains_key(&user) => false,
+                // A placeholder. It may have got something itself from a rule before this one.
+                Some(pick) if npc.takes(Part::Inventory) => {
+                    let own = self.worn.get(&user).into_iter();
+                    let mut own = own.flat_map(|own| {
+                        let outfits = own.outfit.iter().chain(&own.or);
+                        outfits.chain(&own.pieces)
+                    });
+                    first(rules, &pick.rules) == Some(choice.rule)
+                        && !(what == What::Piece
+                            && own.any(|id| overlaps(game, *id, choice.thing) != Some(false)))
+                }
+                Some(_) => same_thing(user),
+            }
+        };
+        let users = self.users.of(id);
+        let mut not: Vec<_> = users.filter(|user| !wanted(*user)).collect();
+        // Then the game made this one of somebody who never changes.
+        let picks = self.picks(id).iter().map(|pick| pick.id);
+        not.extend(picks.filter(|pick| self.never.contains(pick)));
+        not.sort();
+        not.dedup();
+        not
+    }
+
+    /// The first name of a plugin in such a line that SPID cannot read.
+    fn unreadable(&self, not: &[Id], id: Id, thing: Id) -> Option<&str> {
+        let homes = not.iter().chain([&id, &thing]);
+        let mut names = homes.filter_map(|id| Some(&*self.game.home(*id)?.name));
+        names.find(|name| !spid::can_name(name))
     }
 
     /// What the person gets from this rule, or why it gets nothing.
@@ -1753,7 +1682,7 @@ impl<'a> Planner<'a> {
             given.filter(move |given| given.what == what)
         };
 
-        if what != What::Piece && !rule.rule.over_others {
+        if what != What::Piece && !self.wins(number, somebody, what) {
             for given in given(what) {
                 if given.fits.is_some() {
                     return Err(format!("another mod dresses them ({})", given.place));

@@ -2,7 +2,7 @@
 //! new one. The words are those of its source code from 6.8.2 to 7.3.3.
 use crate::spid::{FIRST, LAST};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufRead};
 
 const VERSION: &str = "po3_SpellPerkItemDistributor v";
@@ -10,6 +10,8 @@ const VERSION: &str = "po3_SpellPerkItemDistributor v";
 const PERSON: &str = "Distribution for ";
 /// How many names to say.
 const SOME: usize = 3;
+/// The same for those with a problem.
+const MANY: usize = 50;
 
 #[derive(Debug, Default, Serialize)]
 pub struct Played {
@@ -20,12 +22,42 @@ pub struct Played {
     /// What the user can repair.
     problems: Vec<&'static str>,
     notes: Vec<&'static str>,
+    /// Who stood there with nothing on, because an outfit is empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    naked: Vec<Naked>,
+    /// Who kept their clothes, because an outfit is not made for their race.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    refused: Vec<String>,
+}
+
+/// The log does not say who is a child, so the window only shows those that it knows as adults.
+#[derive(Debug, Default, Serialize)]
+struct Naked {
+    /// The file with the rule that gives it to them, if the log says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
+    names: Vec<String>,
+}
+
+/// Different names, and not more than this.
+fn some_of(names: impl Iterator<Item = String>, most: usize) -> Vec<String> {
+    let mut some = Vec::new();
+    for name in names {
+        let is_plain = !name.is_empty() && !name.contains(['\\', char::REPLACEMENT_CHARACTER]);
+        if some.len() < most && is_plain && !some.contains(&name) {
+            some.push(name);
+        }
+    }
+    some
 }
 
 pub fn played(log: impl BufRead) -> io::Result<Played> {
     let (mut version, mut is_read, mut is_old, mut came) = (None, false, false, false);
     let mut person = None;
     let mut people = BTreeMap::new();
+    // Who has an empty outfit, whom an outfit did not fit, and from which file somebody has theirs.
+    let (mut empty, mut refused) = (BTreeMap::new(), BTreeMap::new());
+    let mut dressed: HashMap<u32, String> = HashMap::new();
     for (at, line) in log.split(b'\n').enumerate() {
         let line = line?;
         // Names in it can be in the code page of Windows.
@@ -40,9 +72,22 @@ pub fn played(log: impl BufRead) -> io::Result<Played> {
             came = true;
             person = id_and_name(who);
         } else if let Some((_, place)) = line.rsplit_once(" @ ") {
-            if let Some((id, name)) = person.clone().filter(|_| is_ours(place)) {
+            let Some((id, name)) = person.clone() else {
+                continue;
+            };
+            if line.contains(" [OTFT:") {
+                dressed.insert(id, place.to_owned());
+            }
+            if is_ours(place) {
                 people.insert(id, (at, name));
             }
+        } else if let Some((_, who)) = line
+            .split_once(" is empty - ")
+            .filter(|(_, who)| who.ends_with(" will appear naked."))
+        {
+            empty.extend(id_and_name(who));
+        } else if line.ends_with(" that can't be worn by given actor.") {
+            refused.extend(person.clone());
         } else if let Some((place, why)) = line.split_once("] ") {
             // Something in one of our lines that is not in the game any more.
             let is_gone = why.contains(" FAIL - ") || why.contains(" SKIP - ");
@@ -69,14 +114,22 @@ pub fn played(log: impl BufRead) -> io::Result<Played> {
         Some(_) => None,
     };
     played.notes.extend(note);
+    // The next line may have fit them.
+    refused.retain(|id, _| !dressed.contains_key(id) && !empty.contains_key(id));
+    played.refused = some_of(refused.into_values(), MANY);
+    let mut by_file: BTreeMap<_, Vec<String>> = BTreeMap::new();
+    for (id, name) in empty {
+        let file = dressed.get(&id).filter(|place| !is_ours(place));
+        by_file.entry(file.cloned()).or_default().push(name);
+    }
+    let naked = by_file.into_iter().map(|(file, names)| Naked {
+        file,
+        names: some_of(names.into_iter(), MANY),
+    });
+    played.naked = naked.filter(|one| !one.names.is_empty()).collect();
     let mut last: Vec<_> = people.into_values().collect();
     last.sort_by(|a, b| b.cmp(a));
-    for (_, name) in last {
-        let is_plain = !name.is_empty() && !name.contains(['\\', char::REPLACEMENT_CHARACTER]);
-        if is_plain && !played.such_as.contains(&name) && played.such_as.len() < SOME {
-            played.such_as.push(name);
-        }
-    }
+    played.such_as = some_of(last.into_iter().map(|(_, name)| name), SOME);
     Ok(played)
 }
 
@@ -174,6 +227,59 @@ mod tests {
             nobody["notes"],
             json!(["Nobody with new clothes came near"])
         );
+    }
+
+    #[test]
+    fn it_says_who_was_left_naked() {
+        let who = |name: &str, id: u32| {
+            format!("\"{name}\" [ACHR:{id:08X}] (Base: {name} \"{name}\" [NPC_:00013BA3])")
+        };
+        let came = |name, id| format!("[📦] Distribution for {}", who(name, id));
+        let set = |file| format!("[📦] \t\tEmptySet \"\" [OTFT:FE000801] @ {file}");
+        let naked = |name, id| {
+            let who = who(name, id);
+            format!("[🧥] \t⚠️ Outfit EmptySet [OTFT:FE000801] is empty - {who} will appear naked.")
+        };
+        let refused =
+            "[🧥] \tAttempted to set Outfit Set [OTFT:FE000801] that can't be worn by given actor.";
+        let lines = [
+            came("Hulda", 1),
+            set("Some Mod_DISTR.ini"),
+            // An item from another file says nothing about the outfit.
+            "[📦] \t\tGold \"Gold\" [MISC:0000000F] @ Gifts_DISTR.ini".into(),
+            naked("Hulda", 1),
+            naked("Hulda", 1),
+            came("Belethor", 2),
+            set("Some Mod_DISTR.ini"),
+            naked("Belethor", 2),
+            // Somebody undressed this one in the game.
+            naked("Carlotta", 3),
+            came("Ri'saad", 4),
+            refused.into(),
+            // The next one fits.
+            came("Ysolda", 5),
+            refused.into(),
+            set("~Atrium clothing_DISTR.ini"),
+        ];
+        let lines: Vec<_> = START
+            .into_iter()
+            .chain(lines.iter().map(String::as_str))
+            .collect();
+        let played = of(&lines);
+        assert_eq!(
+            played["naked"],
+            json!([
+                {"names": ["Carlotta"]},
+                {"file": "Some Mod_DISTR.ini", "names": ["Hulda", "Belethor"]},
+            ])
+        );
+        assert_eq!(played["refused"], json!(["Ri'saad"]));
+        assert_eq!(
+            (&played["people"], &played["such_as"]),
+            (&json!(1), &json!(["Ysolda"]))
+        );
+        let nobody = of(&START);
+        assert_eq!((nobody.get("naked"), nobody.get("refused")), (None, None));
     }
 
     #[test]

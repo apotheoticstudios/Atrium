@@ -485,6 +485,24 @@ test('it says who came near in the last game, and what went wrong there', async 
   await press('Run NPC clothing')
   await until(() => !!last()?.includes('12'))
   expect(last()).toContain('12 people near you had new clothes, such as Hulda and Guard: Riften')
+  await press('Close')
+  // The log can also name a child, and nothing here ever does.
+  played = {
+    ...played,
+    naked: [
+      { file: 'Bath House_DISTR.ini', names: ['Dorthe', 'Guard 3'] },
+      { file: 'Kids_DISTR.ini', names: ['Dorthe'] },
+    ],
+    refused: ['Guard 5'],
+  }
+  await press('Run NPC clothing')
+  await until(() => !!last()?.includes('nothing on'))
+  expect(last()).toContain('had nothing on, because of an empty outfit from Bath House.')
+  expect(last()).toContain('not made for their race')
+  expect(last()).not.toMatch(/Dorthe|Kids/)
+  await press('Guard 5')
+  await press('Choose clothes: Guard 5')
+  expect(labelled('Clothes for Guard 5')).toBeTruthy()
   played = null
 })
 
@@ -1383,7 +1401,10 @@ const RACK: Clothing = {
 }
 
 test('the sliders say how many wear each type, and never more than all', async () => {
-  const share = (types: Record<string, number>) => ({ people: 200, all: 210, types, others: 3 })
+  const wear = { 'light/elven': 60, light: 40, simple: 100 }
+  const share = (types: Record<string, number>) => ({
+    ...{ people: 200, all: 210, types, others: 3, wear },
+  })
   const sent = await made(({ general }) => {
     const plan = general && { women: share({ light: 31 }), men: share({}) }
     return { ...RACK, plan: { ...RACK.plan!, general: plan } }
@@ -1400,10 +1421,18 @@ test('the sliders say how many wear each type, and never more than all', async (
     ...['', 'Light armor', 'Robes', 'Fine clothes', 'Simple clothes', 'Skimpy clothes'],
   ])
   expect(names('On top of their clothes')).toEqual(['', 'Hats and hoods'])
+  expect(row('Women: Light armor')).toBe('0%')
   // A slider alone changes nobody else.
   await slide('Women: Light armor', 30)
   expect(await general()).toEqual({ women: { light: 30 }, men: {}, others: false })
   expect(row('Women: Light armor')).toBe('30%31 people')
+  // All others say what people really wear, and how to get back to that.
+  expect(row('Men: Light armor')).toBe('50%Automatic')
+  expect(row('Women: Simple clothes')).toBe('50%Automatic')
+  expect(row('Men: Hats and hoods')).toBe('0%')
+  await slide('Men: Light armor', 0)
+  expect(row('Men: Light armor')).toBe('50%Automatic')
+  expect(labelled<HTMLInputElement>('Men: Light armor').value).toBe('50')
   await press('New clothes for everyone else')
   expect((await general())!.others).toBe(true)
   // Skimpy is one like all others.
@@ -1415,7 +1444,10 @@ test('the sliders say how many wear each type, and never more than all', async (
   await slide('Women: Light armor · Elven', 90)
   const women = { light: 30, skimpy: 50, 'light/elven': 20 }
   expect(await general()).toEqual({ women, men: { skimpy: 5 }, others: true })
-  expect(text('.at-pane')).toContain('Women: 100 so far. Men: 5 so far.')
+  expect(row('Women: Light armor · Elven')).toBe('20%Others have the rest')
+  expect(labelled('Women: Light armor · Elven').getAttribute('aria-valuetext')).toBe(
+    '20%, Others have the rest',
+  )
   // Masks are a subtype that has to be asked for.
   await press('Hats and hoods')
   expect(names('On top of their clothes')).toEqual(['', 'Hats and hoods', 'Mask'])

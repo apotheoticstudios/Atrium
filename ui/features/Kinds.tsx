@@ -415,6 +415,9 @@ function Slide({
 }) {
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
+  /** Somebody wanted more than there is. */
+  const [stopped, setStopped] = useState(false)
+  const why = !stopped ? '' : most ? 'Others have the rest' : 'Nothing is left for it'
   return (
     <div className="slide">
       <input
@@ -422,17 +425,25 @@ function Slide({
         min={0}
         max={100}
         aria-label={label}
-        aria-valuetext={`${draft}%`}
+        aria-valuetext={[`${draft}%`, why || about].filter(Boolean).join(', ')}
         value={draft}
         disabled={disabled}
-        onChange={(e) => setDraft(Math.min(most, +e.currentTarget.value))}
+        onChange={(e) => {
+          const to = +e.currentTarget.value
+          setStopped(to > most)
+          setDraft(Math.min(most, to))
+        }}
+        onBlur={() => setStopped(false)}
         ref={settled((text) => {
           const now = Math.min(most, +text)
-          if (now !== value) set(now)
+          if (now === value) return
+          // A new number can come to the same, such as 0 for one that is automatic.
+          setDraft(value)
+          set(now)
         })}
       />
       <span className="t-small">{draft}%</span>
-      <span className="t-small muted">{about}</span>
+      <span className="t-small muted">{why || about}</span>
     </div>
   )
 }

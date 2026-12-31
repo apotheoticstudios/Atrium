@@ -82,6 +82,10 @@ export type LooksPlayed = {
   problems: string[]
   /** What is so on purpose. */
   notes: string[]
+  /** Who had nothing on, by the file for SPID that gave them an empty outfit. It can name children. */
+  naked?: { file?: string; names: string[] }[]
+  /** Who kept their clothes, because an outfit is not made for their race. The same goes for these. */
+  refused?: string[]
 }
 
 /** Around a part of a body at one height, in thousandths of how tall it is: how high it is, its middle from left to

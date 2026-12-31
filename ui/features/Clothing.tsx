@@ -1145,6 +1145,33 @@ export function Clothing({
     )
   }
 
+  /** What went wrong for somebody there can be put right here. Only adults are in `everybody`. */
+  function lastGame() {
+    if (!played) return
+    const known = (names: string[] = []) => everybody.filter(({ name }) => names.includes(name))
+    const groups = (played.naked ?? []).map(({ file, names }) => ({
+      all: known(names),
+      why:
+        'had nothing on' +
+        (file ? `, because of an empty outfit from ${file.replace(/_DISTR\.ini$/i, '')}` : ''),
+    }))
+    const refused = 'kept their clothes, because the new ones are not made for their race'
+    const wrong = [...groups, { all: known(played.refused), why: refused }]
+    const some = wrong.filter(({ all }) => all.length > 0)
+    return (
+      (!zero || some.length > 0) && (
+        <LastGame played={played} got="new clothes">
+          {some.map(({ all, why }) => (
+            <div key={why}>
+              <p className="t-body">These people {why}. What you choose for them wins.</p>
+              <Everybody lines={lines(all, false)} query="" {...persons} />
+            </div>
+          ))}
+        </LastGame>
+      )
+    )
+  }
+
   /** The sliders, and what counts for everybody. */
   function overall() {
     const { women, men, others } = general ?? { ...ALL, others: false }
@@ -1154,14 +1181,24 @@ export function Clothing({
       for (const [kind, n] of Object.entries(common)) counts.set(kind, (counts.get(kind) ?? 0) + n)
     const tree = branches(types, counts)
     const isBody = ({ kind }: { kind: Kind }) => isForBody(types, kind)
+    const own = (sex: Side, kind: Kind) => ({ women, men })[sex][kind]
+    /** How many of 100 have it on without a number for it. */
+    const byItself = (sex: Side, kind: Kind) => {
+      const { people = 0, wear = {} } = plan?.general?.[sex] ?? {}
+      if (!people || !isBody({ kind })) return 0
+      const those = Object.entries(wear).filter(([one]) => isBelow(kind, one))
+      return Math.round((100 * those.reduce((sum, [, n]) => sum + n, 0)) / people)
+    }
     const sum = (sex: Side) =>
       Object.entries(general?.[sex] ?? {}).reduce(
         (sum, [kind, n]) => sum + (isBody({ kind }) ? n : 0),
         0,
       )
     const sliders = {
-      value: (sex: Side, kind: Kind) => ({ women, men })[sex][kind] ?? 0,
+      value: (sex: Side, kind: Kind) => own(sex, kind) ?? byItself(sex, kind),
+      own,
       told: (sex: Side, kind: Kind) => {
+        if (own(sex, kind) === undefined) return 'Automatic'
         const n = looking ? undefined : plan?.general?.[sex].types[kind]
         return n === undefined ? '' : people(n)
       },
@@ -1191,14 +1228,14 @@ export function Clothing({
             change, and people with special clothes, such as quest characters, keep them.
           </p>
         )}
-        {played && !zero && <LastGame played={played} got="new clothes" />}
+        {lastGame()}
         <Sliders
           {...sliders}
           title="Clothing types"
           icon={iconOf}
-          about={`How many of 100 people wear each type. Together they can be 100. Women: ${sum('women')} so far. Men: ${sum('men')} so far. What is made for a person, a race or a faction always comes first.`}
+          about="How many of 100 people wear each type. Move a slider to choose, or to 0 to make it automatic again. What is made for a person, a race or a faction always comes first."
           all={tree.filter(isBody)}
-          most={(sex, kind) => 100 - sum(sex) + sliders.value(sex, kind)}
+          most={(sex, kind) => 100 - sum(sex) + (own(sex, kind) ?? 0)}
         />
         <Sliders
           {...sliders}

@@ -745,6 +745,27 @@ fn can_win_over_other_mods() {
 }
 
 #[test]
+fn a_choice_for_one_person_wins_over_other_mods() {
+    let folder = folder("one-wins", town());
+    other_mod(&folder, "Mod_DISTR.ini", "Outfit = Steel|Bob");
+    let bob = json!({"npcs": ["Bob"]});
+    let (plan, first, last) = write(&folder, json!([rule("For Bob", bob.clone(), &["Iron"])]));
+    assert_eq!(told(&plan).0, ["Bob: Iron"]);
+    assert!(first.contains("0x900~Skyrim.esm"));
+    assert_eq!(last, "");
+    // Clothes for the night still go to nobody who has some, and so do those of a group.
+    other_mod(&folder, "Mod_DISTR.ini", "SleepOutfit = Steel|Bob");
+    let night = json!([{"name": "Night", "sleep_outfits": ["Rags"], "who": bob}]);
+    let (_, first, last) = write(&folder, night);
+    assert_eq!((first, last), (String::new(), String::new()));
+    // Without another mod for them, it stands behind those of others as before.
+    other_mod(&folder, "Mod_DISTR.ini", "Outfit = Steel|Gus");
+    let (_, first, last) = write(&folder, json!([rule("For Bob", bob, &["Iron"])]));
+    assert_eq!(first, "");
+    assert!(last.contains("0x900~Skyrim.esm"));
+}
+
+#[test]
 fn does_not_write_names_that_spid_breaks() {
     let folder = Folder::new("clothing-broken-names");
     let plugin = |id| {
@@ -1439,7 +1460,9 @@ fn keeps_pieces_away_from_what_other_mods_give() {
 fn warns_if_the_outfit_of_another_mod_may_win() {
     let folder = folder("may-win", shop());
     other_mod(&folder, "Mod_DISTR.ini", "Outfit = OnlyBoots|Bob|||||50");
-    let mut outfit = rule("Coat", json!({"npcs": ["Bob"]}), &["Steel"]);
+    // For more than one person by name, so it wins over nothing.
+    let bandits = json!({"npcs": ["Bob"], "factions": ["BanditFaction"]});
+    let mut outfit = rule("Coat", bandits, &["Steel"]);
     let boots = pieces(json!({"npcs": ["Bob"]}), &["Boots"]);
     let plan = run(&folder, "plan", Some(json!([outfit, boots]))).unwrap();
     let maybe = "it has something else for the same place";
@@ -2014,10 +2037,11 @@ fn a_name_also_counts_for_the_one_that_is_picked() {
     let not_bob = json!([{"name": "All", "except": {"npcs": ["Bob"]}, "outfits": ["Iron"]}]);
     let (plan, _, last) = write(&folder, not_bob);
     assert_eq!((told(&plan).0, last), (vec![], String::new()));
+    // What somebody chose for one person wins.
     let guard = json!([rule("Guard", json!({"npcs": ["Guard"]}), &["Iron"])]);
-    let (plan, _, last) = write(&folder, guard);
+    let (plan, first, _) = write(&folder, guard);
     assert_eq!(told(&plan).0, ["Guard: Iron"]);
-    assert_eq!(last, line("Outfit", IRON, "931"));
+    assert_eq!(first, line("Outfit", IRON, "931"));
 }
 
 /// A mod adds a bandit of its own to a list of the game.
@@ -5208,17 +5232,17 @@ fn bandits_do_not_all_look_the_same() {
         BTreeSet::from(["Iron", "Steel", "Gold", "Silk"].map(String::from))
     );
     assert_eq!((or.len(), boss.get("or")), (3, None));
-    // The lines for Bob leave out the guard, and with him all who are made from him. So Ned only
-    // has the line with what Bob wears anyway.
-    assert_eq!(ned["or"], json!([bob["gets"]]));
-    assert_eq!(by_luck(&plan, "Nia"), by_luck(&plan, "Ned"));
+    // The lines for Bob leave out the guard, and with him all who are made from him. So Ned has
+    // lines of his own.
+    let of_ned = ned["or"].as_array().unwrap().len();
+    assert_eq!((of_ned, by_luck(&plan, "Nia").len()), (3, 3));
     let [dice, rest] = by_dice(&last);
     let id = |thing: &Value| thing["id"].as_str().unwrap().to_string();
     let short = |thing| id(thing).split('~').next().unwrap().to_string();
     let four: BTreeSet<_> = or.iter().chain([&bob["gets"]]).map(short).collect();
     assert_eq!(
         (dice.len(), rest.contains(&&*short(&bob["gets"]))),
-        (4, true)
+        (7, true)
     );
     assert_eq!(
         BTreeSet::from_iter(dice.iter().map(ToString::to_string)),
@@ -5234,7 +5258,8 @@ fn bandits_do_not_all_look_the_same() {
         );
         let is_dice = line.ends_with('!');
         assert!(!is_dice || !line.contains("0x910~"), "{line}");
-        assert!(!is_dice || of_bob != line.contains("0x913~"), "{line}");
+        let of_tom = line.contains("0x913~") || line.contains("0x915~");
+        assert!(!is_dice || of_bob != of_tom, "{line}");
     }
     // The other file has its own.
     let mut over = rules.clone();
@@ -5548,9 +5573,172 @@ fn there_is_an_end_to_dice() {
     let npcs = plan["npcs"].as_array().unwrap();
     for npc in npcs {
         let or = npc["or"].as_array().unwrap();
-        let most = if npc["name"] == "Gus" { 6..=6 } else { 3..=5 };
+        let most = if npc["name"] == "Gus" { 6..=6 } else { 3..=6 };
         assert!(most.contains(&or.len()), "{npc}");
         assert!(!or.contains(&npc["gets"]), "{npc}");
+    }
+}
+
+/// SPID rolls its dice by the text of a line, so one that changes gives everybody in it other
+/// clothes.
+#[test]
+fn a_crowd_keeps_its_clothes_after_the_next_save() {
+    let who = json!({"factions": ["BanditFaction"]});
+    let of_mod = |start: u32, count: u32| {
+        let mut plugin = Made::new(LIGHT, &["Skyrim.esm"]);
+        for id in 0..count {
+            plugin = outfit(
+                plugin,
+                0x0100_0800 + id,
+                &format!("New{}", start + id),
+                &[0x832],
+            );
+        }
+        plugin.bytes()
+    };
+    let mut world = town();
+    for id in 0..150 {
+        world = world.man(0x2000 + id, &format!("Bandit{id}"), BANDITS);
+    }
+    let folder = Folder::new("clothing-kept-dice");
+    let with = |world: &Made, more: &[(&str, Vec<u8>)]| {
+        let own = [("Skyrim.esm", world.bytes()), ("New.esp", of_mod(0, 8))];
+        folder.plugins(&[&own[..], more].concat());
+    };
+    with(&world, &[]);
+    spid(&folder, [7, 3, 0]);
+    let rules = |more: Value| {
+        let mut all = json!({"rules": [rule("Many", who.clone(), &["New.esp"])]});
+        all.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        all
+    };
+    let dice = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| line.ends_with('!'));
+        lines.map(String::from).collect()
+    };
+    let deployed = |rules: Value| {
+        let (plan, first, last) = write(&folder, rules);
+        for (name, text) in [(FIRST, first), (LAST, last.clone())] {
+            fs::write(folder.data().join(name), format!("; Ours\n{text}")).unwrap();
+        }
+        (plan, last)
+    };
+    let (plan, before) = deployed(rules(json!({})));
+    assert_eq!(dice(&before).len(), 12);
+    // The window compares the files, so what is saved must not count as new.
+    assert_eq!(write(&folder, rules(json!({}))).2, before);
+    assert_eq!(write(&folder, rules(json!({}))).0["npcs"], plan["npcs"]);
+
+    // One more bandit gets lines of his own, before those without dice.
+    let mut more = world.man(0x2FFF, "Late", BANDITS);
+    with(&more, &[]);
+    let (plan, late) = deployed(rules(json!({})));
+    let (old, new) = (dice(&before), dice(&late));
+    assert_eq!(new[..12], old[..]);
+    assert_eq!((new.len(), by_luck(&plan, "Late").len()), (18, 6));
+    assert!(
+        new[12..]
+            .iter()
+            .all(|line| line.contains("|0x2FFF~Skyrim.esm|"))
+    );
+    assert_eq!(write(&folder, rules(json!({}))).2, late);
+
+    // Only the lines with somebody who has to be left out change.
+    let never = json!({"people": {"never": ["0x2003~Skyrim.esm"]}});
+    let (_, _, now) = write(&folder, rules(never));
+    let (his, others): (Vec<_>, Vec<_>) = new
+        .iter()
+        .cloned()
+        .partition(|line| line.contains("0x2003~"));
+    assert!((5..=6).contains(&his.len()), "{}", his.len());
+    assert_eq!(dice(&now)[..others.len()], others[..]);
+    assert!(!now.contains("0x2003~"));
+
+    // And those with an outfit that nobody shall wear any more. The others are enough.
+    let gone = plan["npcs"][0]["or"][0].clone();
+    let mut fewer = rules(json!({}));
+    let names = (0..8)
+        .map(|id| format!("New{id}"))
+        .filter(|name| gone["name"] != **name);
+    fewer["rules"][0]["outfits"] = names.collect();
+    let gone = format!("Outfit = {}|", gone["id"].as_str().unwrap());
+    let others: Vec<_> = new
+        .iter()
+        .filter(|line| !line.starts_with(&gone))
+        .cloned()
+        .collect();
+    assert_eq!((others.len(), dice(&write(&folder, fewer).2)), (15, others));
+
+    // A mod with other clothes changes nothing for those who have enough to choose from.
+    with(&more, &[("Other.esp", of_mod(50, 5))]);
+    let mut both = rules(json!({}));
+    both["rules"][0]["outfits"] = json!(["New.esp", "Other.esp"]);
+    let (_, _, now) = write(&folder, both);
+    assert_eq!(dice(&now), dice(&late));
+
+    // With far more people than before, it is better to deal anew.
+    for id in 0..900 {
+        more = more.man(0x3000 + id, &format!("Horde{id}"), BANDITS);
+    }
+    with(&more, &[]);
+    let (plan, now) = deployed(rules(json!({})));
+    assert!(dice(&now).len() <= 60);
+    assert!(by_luck(&plan, "Horde899").len() >= 3);
+    assert_eq!(write(&folder, rules(json!({}))).2, now);
+}
+
+/// What stands in our file is only a proposal. It is checked as if it were new.
+#[test]
+fn an_old_line_reaches_nobody_that_it_must_not() {
+    let world = town().man(0x910, "Rob", BANDITS).npc(
+        0x911,
+        "Tim",
+        CHILD,
+        &[link("DOFT", RAGS), member(BANDITS)],
+    );
+    let ann = [
+        text("EDID", "Ann"),
+        base(0, TRAITS),
+        link("RNAM", CHILD),
+        link("DOFT", RAGS),
+        member(BANDITS),
+        link("TPLT", 0x910),
+    ];
+    let folder = folder("old-dice", world.flagged("NPC_", 0x912, 0, &ann));
+    spid(&folder, [7, 3, 0]);
+    let rules = || {
+        json!([rule(
+            "Bandits",
+            json!({"factions": ["BanditFaction"]}),
+            &["Iron", "Steel"]
+        )])
+    };
+    let write_with = |lines: &str| {
+        fs::write(folder.data().join(LAST), lines).unwrap();
+        write(&folder, rules()).2
+    };
+    let right = write_with("");
+    let good = "Outfit = 0x804~Skyrim.esm|NONE|0x900~Skyrim.esm|NONE|-C/-T|NONE|15!";
+    assert!(write_with(good).starts_with(good));
+    for bad in [
+        // A child, one who is made from a man, a guard, somebody who is not there, and nobody.
+        good.replace("0x900~", "0x911~"),
+        good.replace("0x900~", "0x910~"),
+        good.replace("0x900~Skyrim.esm", "0x900~Skyrim.esm,0x911~Skyrim.esm"),
+        good.replace("0x900~", "0x901~"),
+        good.replace("0x900~Skyrim.esm", "0x900~Gone.esp"),
+        good.replace("0x900~Skyrim.esm", "NONE"),
+        // Another outfit, other dice, and somebody who can follow.
+        good.replace("0x804~", "0x809~"),
+        good.replace("0x804~", "0x99~"),
+        good.replace("15!", "90!"),
+        good.replace("-C/-T", "-C"),
+        good.replace("-C/-T", "NONE"),
+        good.replace("|15!", "|15! ; hello"),
+    ] {
+        assert_eq!(write_with(&bad), right, "{bad}");
     }
 }
 
@@ -5809,8 +5997,35 @@ fn sliders_give_exactly_as_many_as_they_say() {
     assert_eq!(hats[0].union(&helmets[0]).count(), of(all, 50));
     let types = json!({"light": of(women, 25), "robes": of(women, 10), "hats": of(all, 50)});
     assert_eq!(one["general"]["women"]["types"], types);
+    // What all of them have on in the end, each person once, also those who keep their clothes.
+    let wear = |plan: &Value, who: &str| -> BTreeMap<String, u64> {
+        let all = plan["general"][who]["wear"].clone();
+        serde_json::from_value(all).unwrap()
+    };
+    for (who, all, robes) in [("women", women, of(women, 10)), ("men", men, of(men, 20))] {
+        let wear = wear(&one, who);
+        assert_eq!(wear.values().sum::<u64>(), all, "{wear:?}");
+        let robes_now = wear.iter().filter(|(kind, _)| kind.starts_with("robes"));
+        assert!(
+            robes_now.map(|(_, n)| n).sum::<u64>() >= robes as u64,
+            "{wear:?}"
+        );
+    }
     // All others keep their clothes.
     let simple = plan(json!({"women": {"light": 25}, "others": true}));
+    let before = plan(json!({"women": {}, "others": false}));
+    let all_new = plan(json!({"others": true}));
+    // By itself, everybody gets the type that they wear anyway.
+    let mains = |plan| {
+        let mut all: BTreeMap<String, u64> = BTreeMap::new();
+        for (kind, n) in wear(plan, "men") {
+            *all.entry(kind.split('/').next().unwrap().into())
+                .or_default() += n;
+        }
+        all
+    };
+    assert_eq!(mains(&before), mains(&all_new));
+    assert_eq!(all_new["general"]["men"]["types"], json!({}));
     assert_eq!(count(&one, "SimpleShirt"), [0, 0]);
     let [shirts, others] = count(&simple, "SimpleShirt");
     assert!(shirts > 50 && others > 90, "{shirts} {others}");

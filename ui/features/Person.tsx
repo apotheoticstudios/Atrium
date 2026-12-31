@@ -41,7 +41,15 @@ export const Other = ({ name, n = 1, go }: { name: string; n?: number; go?: () =
   </div>
 )
 /** What a tool for people did in the last game. */
-export const LastGame = ({ played, got }: { played: LooksPlayed; got: string }) => (
+export const LastGame = ({
+  played,
+  got,
+  children,
+}: {
+  played: LooksPlayed
+  got: string
+  children?: ReactNode
+}) => (
   <Part
     title="In your last game"
     aside={<span className="t-small muted">{moment(played.at)}</span>}
@@ -64,6 +72,7 @@ export const LastGame = ({ played, got }: { played: LooksPlayed; got: string }) 
         ))}
       </ul>
     )}
+    {children}
   </Part>
 )
 /** The symbol of each group that the programs know. */

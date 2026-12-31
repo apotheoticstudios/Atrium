@@ -386,6 +386,68 @@ pub fn write(
     )
 }
 
+/// A line that gives an outfit to so many of 100 of those who are made from these NPCs. For the
+/// others the next line counts. SPID goes by the text of the line, the player and the person, so it
+/// is always the same ones as long as not one letter of it changes.
+#[derive(Clone, Debug)]
+pub struct Share {
+    /// It is in the file that comes before those of others.
+    pub first: bool,
+    pub thing: Id,
+    pub npcs: Vec<Id>,
+    pub not: Vec<Id>,
+    pub followers: bool,
+}
+
+impl Share {
+    pub fn line(&self, game: &Game) -> String {
+        const REST: &str = "|NONE|15!";
+        let (npcs, not) = (&self.npcs, &self.not);
+        write(
+            game,
+            What::Outfit,
+            self.thing,
+            npcs,
+            not,
+            self.followers,
+            REST,
+        )
+    }
+}
+
+/// The lines of our own files that are such ones, and that would still be written the same way.
+pub fn shares(game: &Game, data: &Data) -> io::Result<Vec<Share>> {
+    let files = data.files("")?;
+    let mut all = Vec::new();
+    for (name, path) in files {
+        if ![FIRST, LAST].contains(&&*name) {
+            continue;
+        }
+        let text = fs::read(path)?;
+        for text in String::from_utf8_lossy(&text).lines() {
+            let Some(line) = line(game, String::new(), text) else {
+                continue;
+            };
+            let ids = |forms: &[Form]| -> Vec<Id> {
+                let ids = forms.iter().filter_map(|form| match form {
+                    Form::Id(id, _) => Some(*id),
+                    _ => None,
+                });
+                ids.collect()
+            };
+            let share = line.gives.map(|(_, thing)| Share {
+                first: name == FIRST,
+                thing,
+                npcs: ids(&line.forms.one),
+                not: ids(&line.forms.not),
+                followers: line.traits.len() == 1,
+            });
+            all.extend(share.filter(|share| share.line(game).trim_end() == text));
+        }
+    }
+    Ok(all)
+}
+
 /// Reads a file of ours again, and says if one of its lines could reach somebody who is not
 /// surely an adult. This does not trust the code that chose the NPCs.
 pub fn reaches_children(game: &Game, text: &str) -> bool {

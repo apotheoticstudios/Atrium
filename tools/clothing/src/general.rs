@@ -48,6 +48,8 @@ pub struct Share {
     pub types: BTreeMap<Kind, usize>,
     /// Those with new clothes of the type that they wore before.
     pub others: usize,
+    /// What all of `people` have on in the end, whoever decided it.
+    pub wear: BTreeMap<Kind, usize>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -84,6 +86,8 @@ pub struct More {
     pub shares: Shares,
     /// Why somebody keeps their clothes.
     pub kept: HashMap<Id, &'static str>,
+    /// Whom the shares are about: women or men, and the same ID for all records of one person.
+    pub crowd: HashMap<Id, (bool, Id)>,
 }
 
 /// People who get the same.
@@ -200,7 +204,7 @@ impl Everybody<'_> {
         }
         drop(found);
 
-        let mut able = Able::default();
+        let (mut able, mut crowd) = (Able::default(), HashMap::new());
         let mut chosen: BTreeMap<(bool, Same), HashSet<Id>> = BTreeMap::new();
         for (female, own) in [(true, &general.women), (false, &general.men)] {
             let mut kinds: Vec<_> = own.iter().filter(|(_, share)| **share > 0).collect();
@@ -215,6 +219,10 @@ impl Everybody<'_> {
             let count = open.iter().map(|one| one.whose).collect::<HashSet<_>>();
             let count = count.len();
             shares.of(female).people = count;
+            crowd.extend(
+                open.iter()
+                    .map(|o| (o.seen.person.npc.id, (female, o.whose))),
+            );
             for (kind, share) in kinds.iter().filter(|(kind, _)| kind.is_for_body()) {
                 let mut those: Vec<_> = open
                     .iter()
@@ -289,6 +297,7 @@ impl Everybody<'_> {
             rules,
             shares,
             kept,
+            crowd,
         }
     }
 
