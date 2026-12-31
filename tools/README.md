@@ -134,7 +134,7 @@ Three other kinds of files are read too:
 
 - `src/ini.rs`: INI files, changing one line and keeping the others
 - `src/value.rs`: what the game makes of a text, and which values are allowed
-- `src/texts.rs`: the translations, loose or in the archives in Data
+- `src/texts.rs`: the translations, loose or in the archives in Data, in the language that `Skyrim.ini` has, else in English
 - `src/menus.rs`: the menus, where a setting is kept, and saving
 - `src/plugins.rs`: the INI and TOML files of SKSE plugins, and what kind of setting a value is
 - `src/letters.rs`: files in other letters than UTF-8
