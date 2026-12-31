@@ -248,6 +248,8 @@ const groups = () =>
       else all.push([undefined, one.textContent])
     return all.length ? all : [[undefined]]
   })
+/** What stands above the settings that share a key. */
+const above = (name: string) => row(name).closest('section')!.querySelector('header')!.textContent
 /** Types into a field and leaves it. */
 async function enter(el: HTMLElement, value: string) {
   await act(async () => el.focus())
@@ -635,11 +637,14 @@ test('all keys are on one page, and those that do two things come first', async 
   expect(query('.at-mcm')).not.toBe(sheet)
   expect(text('.at-logbar h2')).toBe('All keys')
   const before = [
-    ['Keys that do more than one thing', 'Other key', 'Rain key'],
+    ['“P” does 3 things', 'Other key', 'Rain key'],
     ['Other keys', 'Early key', 'Lamp key'],
     ['Without a key', 'No key yet', 'None either'],
   ]
   expect(groups()).toEqual(before)
+  // What stands below the same key does not name each other.
+  expect(above('Rain key')).toContain('Skyrim uses it for “Magic”.')
+  expect(row('Rain key').textContent).not.toContain('Also')
   // Each line says which mod it is from.
   expect(row('Rain key').textContent).toContain('Quiet Rain')
   expect(row('No key yet').textContent).not.toContain('Also')
@@ -651,15 +656,19 @@ test('all keys are on one page, and those that do two things come first', async 
   await wait()
   expect(sent).toEqual([])
   // It stays where it is, so that Undo is still below the mouse.
-  expect(groups()).toEqual(before)
-  expect(row('Rain key').textContent).not.toContain('Also')
+  const [[, ...same], ...rest] = before
+  expect(groups()).toEqual([['“P” does 2 things', ...same], ...rest])
+  expect(row('Rain key').textContent).not.toContain('Free')
   // G and H are used too, and now B.
-  expect(row('Other key').textContent).toContain('Also used by Skyrim (“Magic”). Free:VNU')
+  expect(row('Other key').textContent).toContain('Free: VNU')
+  // Now it shares a key that stands elsewhere.
+  await press('Use V for Other key')
+  expect(groups()[0][0]).toBe('“P” does one thing now')
+  await press('Undo Other key')
   await press('Undo Rain key')
   await wait()
-  expect(row('Rain key').textContent).toContain(
-    'Also used by Skyrim (“Magic”) and Magic Lamp (“Other key”)',
-  )
+  expect(groups()).toEqual(before)
+  expect(row('Rain key').textContent).toContain('Free: ')
   await type(labelled('Search all settings'), 'key')
   expect(text('.at-logbar h2')).toBe('Magic Lamp')
 })
@@ -687,7 +696,9 @@ test('keys that are held with another one belong to it', async () => {
   const says = (name: string) => row(name).querySelector('kbd')?.textContent
   // Which of the two Shift keys it is does not matter.
   expect(groups()).toEqual([
-    ['Keys that do more than one thing', 'Lamp key', 'Dry', 'Open', 'Pour', 'Rain key'],
+    ['“L” does 2 things', 'Lamp key', 'Dry'],
+    ['“Left Shift + O” does 2 things', 'Open', 'Pour'],
+    ['“P” does 2 things', 'Rain key'],
     ['Other keys', 'Stop'],
   ])
   expect([says('Open'), says('Pour'), says('Stop')]).toEqual([
@@ -695,7 +706,6 @@ test('keys that are held with another one belong to it', async () => {
     'Right Shift + O',
     'O',
   ])
-  expect(row('Open').textContent).toContain('Also used by Quiet Rain (“Pour”)')
   expect(row('Open').textContent).toContain('On the same key: O is “Stop” in Quiet Rain.')
   expect(row('Open').querySelector('.back')).toBeNull()
   expect(row('Stop').textContent).not.toContain('Also used')
@@ -755,15 +765,14 @@ test('a double key can be fine, and is a warning again with another key', async 
   expect(isWarned()).toBe(true)
   await act(async () => lineOf('All keys')!.click())
   const before = groups()
-  expect(before[0]).toEqual(['Keys that do more than one thing', 'Rain key'])
-  await act(async () => button('The key of Rain key is fine')!.focus())
-  await press('The key of Rain key is fine')
-  // Its button is gone, and the keyboard stays in the same line.
-  expect(document.activeElement).toBe(row('Rain key').querySelector('button'))
+  expect(before[0]).toEqual(['“P” does 2 things', 'Rain key'])
+  await act(async () => button('This is fine for P')!.focus())
+  await press('This is fine for P')
+  // The button to take it back is in its place, and has the keyboard.
+  expect(document.activeElement).toBe(button('Warn again about P'))
   expect(isWarned()).toBe(false)
-  expect(row('Rain key').querySelector('.warning')).toBeNull()
-  const says = 'Also used by Skyrim (“Magic”), and you said that this is fine.'
-  expect(row('Rain key').textContent).toContain(says)
+  expect(row('Rain key').textContent).not.toContain('Free')
+  expect(above('Rain key')).toContain('You said that this is fine.')
   // It only moves once the page is opened again.
   expect(groups()).toEqual(before)
   await act(async () => lines()[0].click())
@@ -826,8 +835,8 @@ test('a picture of the keyboard shows what is used, and a key in it shows only w
   expect(key('P').dataset.hint).toBe('P\nMagic, in Skyrim\nRain key, in Quiet Rain')
   expect(key('G').dataset.hint).toBe('G\nLeft Shift + G: Far, in Magic Lamp')
   await act(async () => key('P').click())
-  expect(groups()).toEqual([['Keys that do more than one thing', 'Rain key']])
-  expect(text('.at-mcm')).toContain('Skyrim uses P for “Magic”.')
+  expect(groups()).toEqual([['“P” does 2 things', 'Rain key']])
+  expect(above('Rain key')).toContain('Skyrim uses it for “Magic”.')
   await act(async () => key('G').click())
   expect(groups()).toEqual([['Other keys', 'Far']])
   await press('Show all keys')
@@ -867,10 +876,12 @@ test('the keys of ENB are in the picture, and say so if a mod has them too', asy
     'Enter\nLeft Shift + Enter: Open its window, in ENB\nNear, in Magic Lamp',
   )
   // Both Shift keys are the same to ENB. Enter alone is another key.
-  expect(row('Far').textContent).toContain('Also used by ENB (“Turn it on or off”).')
+  expect(above('Far')).toContain('ENB uses it for “Turn it on or off”.')
   expect(row('Near').textContent).not.toContain('Also used by')
   await act(async () => key('F12').click())
-  expect(text('.at-mcm')).toContain('ENB uses Left Shift + F12 for “Turn it on or off”.')
+  expect(groups()).toEqual([['“Right Shift + F12” does 2 things', 'Far']])
+  await act(async () => key('Enter').click())
+  expect(text('.at-mcm')).toContain('ENB uses Left Shift + Enter for “Open its window”.')
   const paper = [...document.querySelectorAll('.at-paper h2')].map((one) => one.textContent)
   expect(paper).toEqual(['Skyrim', 'ENB', 'Magic Lamp', 'Quiet Rain'])
 })
@@ -970,10 +981,12 @@ test('two keys that the author of a mod made the same are no mistake', async () 
   rain.push(own({ ...two, id: 'iD', title: 'Key D', value: 47, default: 47 }))
   await open({ mods })
   await act(async () => lineOf('All keys')!.click())
-  const first = () => groups()[0].slice(1)
-  const twice = ['Key A', 'Key B', 'Old key', 'New key', 'Rain key', 'Key C', 'Key D']
-  expect(first()).toEqual(twice)
-  expect(row('Key D').textContent).toContain('Also used by Magic Lamp (“Key C”)')
+  expect(groups().slice(0, 4)).toEqual([
+    ['“C” does 2 things', 'Key A', 'Key B'],
+    ['“H” does 2 things', 'Old key', 'New key'],
+    ['“P” does 2 things', 'Rain key'],
+    ['“V” does 2 things', 'Key C', 'Key D'],
+  ])
   expect(row('Larger').textContent).not.toContain('Also')
   // With a third one from another mod, all of them are named.
   const change = async (name: string, code: string) => {
@@ -999,7 +1012,7 @@ test('no key is called free if those of Skyrim are not known', async () => {
   mods.mods[0].pages[0].settings.push(own({ id: 'iB', kind: 'key', title: 'Other key', value: 25 }))
   await open({ mods })
   await act(async () => lineOf('All keys')!.click())
-  expect(row('Rain key').textContent).toContain('Also used by Magic Lamp (“Other key”)')
+  expect(groups()[0]).toEqual(['“P” does 2 things', 'Other key', 'Rain key'])
   expect(row('Rain key').textContent).not.toContain('Free')
 })
 
@@ -1322,10 +1335,10 @@ test('a key that is off now is in nobody’s way, but nobody calls it free', asy
   await open({ mods })
   await act(async () => lineOf('All keys')!.click())
   const before = groups()
-  expect(before[0]).toEqual(['Keys that do more than one thing', 'Rain key'])
+  expect(before[0]).toEqual(['“P” does 2 things', 'Rain key'])
   expect(lineOf('All keys')!.textContent).toContain('A key does two things')
   // The switch of Magic Lamp is on, so its key G does nothing.
-  expect(row('Rain key').textContent).toContain('Also used by Skyrim (“Magic”). Free:HVB')
+  expect(row('Rain key').textContent).toContain('Free: HVB')
   expect(row('Other key').textContent).not.toContain('Also')
   await act(async () => lineOf('Magic Lamp')!.click())
   await press('Lamp burns')
@@ -2088,7 +2101,7 @@ test('a key that was moved away takes its warning along', async () => {
   const marked = () => lineOf('All keys')!.textContent!.includes('A key does two things')
   await act(async () => lineOf('All keys')!.click())
   expect(marked()).toBe(true)
-  expect(groups()[0]).toEqual(['Keys that do more than one thing', 'Lamp key', 'Rain key'])
+  expect(groups()[0]).toEqual(['“L” does 2 things', 'Lamp key', 'Rain key'])
   const change = async (code: string) => {
     await act(async () => row('Lamp key').querySelector('button')!.focus())
     await act(async () => row('Lamp key').querySelector('button')!.click())
@@ -2101,11 +2114,11 @@ test('a key that was moved away takes its warning along', async () => {
   await change('KeyG')
   expect(marked()).toBe(false)
   // The lines stay where they are, and so does the keyboard.
-  expect(groups()[0]).toEqual(['Keys that did more than one thing', 'Lamp key', 'Rain key'])
+  expect(groups()[0]).toEqual(['“L” does one thing now', 'Lamp key', 'Rain key'])
   expect(row('Lamp key').contains(document.activeElement)).toBe(true)
   await change('KeyL')
   expect(marked()).toBe(true)
-  expect(groups()[0][0]).toBe('Keys that do more than one thing')
+  expect(groups()[0][0]).toBe('“L” does 2 things')
 })
 
 test('without any settings, the page for all saves is still there', async () => {

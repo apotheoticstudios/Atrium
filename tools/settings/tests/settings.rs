@@ -420,7 +420,9 @@ fn short(data: &Data, name: &str) -> Value {
             (&s["place"], &s["default"]),
             (&json!("plugin"), &json!(null))
         );
-        json!([s["id"], s["kind"], s["value"], s["help"]])
+        let why = &s["why"];
+        let said = if why.is_null() { &s["help"] } else { why };
+        json!([s["id"], s["kind"], s["value"], said])
     });
     short.collect()
 }
@@ -461,7 +463,7 @@ fn shows_the_files_of_skse_plugins() {
     assert_eq!(short(&data, "Fixes.toml"), expected);
 }
 
-const UNSURE: &str = "The file has a number for it. If this key does nothing in the game, its mod counts keys in another way.";
+const UNSURE: &str = "If this key does nothing in the game, its mod counts keys in another way.";
 
 #[test]
 fn the_files_that_belong_to_a_plugin_by_their_names_are_there_too() {

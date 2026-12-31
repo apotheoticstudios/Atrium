@@ -8,7 +8,7 @@ use serde_json::Value;
 /// So long can a name be. All of the explanation is there too.
 const LONG: usize = 60;
 /// What to know about a key if the file does not say whose code it is.
-const UNSURE: &str = "The file has a number for it. If this key does nothing in the game, its mod counts keys in another way.";
+const UNSURE: &str = "If this key does nothing in the game, its mod counts keys in another way.";
 
 /// Whether a text counts keys as Windows does. `0x24 is Home` says so, and `199 = Home` that it does
 /// as SKSE. Nothing if it says neither.
@@ -78,6 +78,7 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
         value,
         kind,
         look,
+        why,
         ..
     } = setting;
     let windows = of_windows(help).or(windows);
@@ -103,8 +104,7 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
             let is_sure = is_key(id, help, code) || windows == Some(false);
             (*kind, *value) = (Kind::KEY, code.into());
             if !is_sure {
-                let own = std::mem::take(help);
-                *help = [own.trim_end(), UNSURE].join("\n").trim_start().into();
+                *why = Some(UNSURE);
             }
             return;
         }

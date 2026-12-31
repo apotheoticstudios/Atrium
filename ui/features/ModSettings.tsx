@@ -61,7 +61,6 @@ const LATEST = 500
 /** How many changes the program gets at once. */
 const AT_ONCE = 100
 const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
-const TWICE_NOW = 'Keys that do more than one thing'
 const HARM: Worst = { icon: 'warning', name: 'Its author warns about a value', color: 'warning' }
 const DAMAGED: Worst = {
   icon: 'warning',
@@ -858,12 +857,12 @@ export function ModSettings({
       )
     })
     return {
-      count: lines(sorted).length,
-      parts: [
-        { title: TWICE_NOW, lines: lines(twice) },
+      lines: lines(sorted),
+      twice: twice.map(([code, lines]) => ({ code, lines })),
+      rest: [
         { title: 'Other keys', lines: lines(used.filter((one) => !twice.includes(one))) },
         { title: 'Without a key', lines: byKey.get('') ?? [] },
-      ].filter(({ lines }) => lines.length),
+      ],
     }
   }, [all, idle, withHeld, calm])
   const harmed = useMemo(() => {
@@ -1042,11 +1041,15 @@ export function ModSettings({
       : undefined
   /** The person said that these two can have the same key. */
   const isFine = (pair: string) => fine.includes(pair)
+  const calmDown = (some: { pair: string }[]) =>
+    setFine([...new Set([...fine, ...some.map(({ pair }) => pair)])])
+  const warnAgain = (some: { pair: string }[]) =>
+    setFine(fine.filter((own) => !some.some(({ pair }) => pair === own)))
   /** What else the key of a setting does now, and what it does if others are held or not held. */
   const alsoOf = ({ menu, setting }: Line) => {
     const value = setting.kind === 'key' ? wholeOf(menu, setting, valueOf) : null
     const { key } = chordOf(value)
-    if (!(key > 0) || idle(menu, setting)) return { same: [], near: [], pairs: [], calm: [] }
+    if (!(key > 0) || idle(menu, setting)) return { same: [], near: [], calm: [] }
     const uses = [
       ...all.game
         .filter((one) => chordOf(one.key).key === key)
@@ -1066,14 +1069,13 @@ export function ModSettings({
     ]
     const isSame = (one: { value: Value }) => pressOf(one.value) === pressOf(value)
     const both = uses.filter(isSame).map(({ id, mod, title }) => ({
+      id,
       pair: pairOf(value, id, idOf(menu, setting)),
       name: `${mod} (“${title}”)`,
     }))
-    const quiet = both.filter(({ pair }) => isFine(pair))
     return {
-      same: both.filter((one) => !quiet.includes(one)).map(({ name }) => name),
-      calm: quiet.map(({ name }) => name),
-      pairs: both.map(({ pair }) => pair),
+      same: both.filter(({ pair }) => !isFine(pair)),
+      calm: both.filter(({ pair }) => isFine(pair)),
       near: uses
         .filter((one) => !isSame(one))
         .map(({ value, mod, title }) => `${keyName(value)} is “${title}” in ${mod}`),
@@ -1107,15 +1109,44 @@ export function ModSettings({
   const rowOf = (
     menu: ModMenu,
     plainly: ModSetting,
-    more: { before?: Before; use?: Value; note?: ReactNode; game?: CSSProperties } = {},
+    more: {
+      before?: Before
+      use?: Value
+      note?: ReactNode
+      game?: CSSProperties
+      /** The key that it stands below, and all that is there with it. */
+      block?: { code: string; ids: string[] }
+    } = {},
   ) => {
-    const { before, ...rest } = more
+    const { before, block, ...rest } = more
     // An older value or one of another profile is only that of the key itself.
     const isWhole = !before && more.use === undefined
     const setting = isWhole ? withHeld(menu, plainly) : plainly
     const id = idOf(menu, setting)
     const value = isWhole ? wholeOf(menu, plainly, valueOf) : valueOf(menu, plainly)
-    const { same: others, near, calm: quiet, pairs } = alsoOf({ menu, setting: plainly })
+    const { same, near, calm } = alsoOf({ menu, setting: plainly })
+    const isBeside = (one: { id: string }) =>
+      !!block && block.code === pressOf(value) && block.ids.includes(one.id)
+    const [others, quiet] = [same, calm].map((all) => all.filter((one) => !isBeside(one)))
+    const namesOf = (some: { name: string }[]) => {
+      const names = some.map(({ name }) => name)
+      return list(names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names)
+    }
+    const offers = same.length > 0 && free.length > 0 && !isFixed(setting) && (
+      <>
+        {'Free: '}
+        {free.map((key) => (
+          <Tool
+            key={key}
+            label={`Use ${keyName(key)} for ${nameOf(setting)}`}
+            title="Use this key"
+            onClick={() => change(partsOf({ menu, setting, value: key }))}
+          >
+            <kbd>{keyName(key)}</kbd>
+          </Tool>
+        ))}
+      </>
+    )
     const off = idle(menu, setting)
     return (
       <Row
@@ -1127,23 +1158,12 @@ export function ModSettings({
         also={
           others.length > 0 && (
             <>
-              Also used by {list(others)}.{free.length > 0 && !isFixed(setting) && ' Free:'}
-              {!isFixed(setting) &&
-                free.map((key) => (
-                  <Tool
-                    key={key}
-                    label={`Use ${keyName(key)} for ${nameOf(setting)}`}
-                    title="Use this key"
-                    onClick={() => change(partsOf({ menu, setting, value: key }))}
-                  >
-                    <kbd>{keyName(key)}</kbd>
-                  </Tool>
-                ))}
+              Also used by {namesOf(others)}. {offers}
               <Tool
                 className="fine"
                 label={`The key of ${nameOf(setting)} is fine`}
                 title="No more warnings about it"
-                onClick={() => setFine([...new Set([...fine, ...pairs])])}
+                onClick={() => calmDown(others)}
               >
                 This is fine
               </Tool>
@@ -1151,15 +1171,16 @@ export function ModSettings({
           )
         }
         near={
-          (near.length > 0 || quiet.length > 0) && (
+          (near.length > 0 || quiet.length > 0 || (offers && !others.length)) && (
             <>
+              {!others.length && offers}
               {near.length > 0 && `On the same key: ${list(near)}. `}
               {quiet.length > 0 && (
                 <>
-                  Also used by {list(quiet)}, and you said that this is fine.
+                  Also used by {namesOf(quiet)}, and you said that this is fine.
                   <Tool
                     label={`Warn again about the key of ${nameOf(setting)}`}
-                    onClick={() => setFine(fine.filter((pair) => !pairs.includes(pair)))}
+                    onClick={() => warnAgain(quiet)}
                   >
                     Warn again
                   </Tool>
@@ -1177,6 +1198,64 @@ export function ModSettings({
         }
         keep={(on) => flip(id, on)}
       />
+    )
+  }
+  const lineOfKey = ({ menu, setting }: Line, block?: { code: string; ids: string[] }) => {
+    const help = [plain(menu.title), plain(setting.help)].filter(Boolean).join('\n')
+    return rowOf(menu, { ...setting, help }, { block })
+  }
+  /** A key with all that it does. A setting that got another key here stays until the next look. */
+  const doubleOf = ({ code, lines }: (typeof allKeys.twice)[number]) => {
+    const shown = lines.filter(isPicked)
+    if (!shown.length) return
+    const game = all.game.filter(({ key }) => pressOf(key) === code)
+    const now = lines.filter(
+      ({ menu, setting }) =>
+        pressOf(wholeOf(menu, setting, valueOf)) === code && !idle(menu, setting),
+    )
+    const ids = [...game.map(idBeside), ...now.map(({ menu, setting }) => idOf(menu, setting))]
+    const uses = now.map(alsoOf)
+    const [loud, quiet] = [uses.flatMap(({ same }) => same), uses.flatMap(({ calm }) => calm)]
+    const name = keyName(lines[0].own.value)
+    const quoted = `“${name}”`
+    return (
+      <Part
+        key={code}
+        title={
+          ids.length > 1
+            ? `${quoted} does ${ids.length} things`
+            : ids.length
+              ? `${quoted} does one thing now`
+              : `${quoted} is free now`
+        }
+        about={
+          (game.length > 0 || (quiet.length > 0 && !loud.length)) && (
+            <>
+              {game.map((one) => `${makerOf(one)} uses it for “${one.title}”. `)}
+              {quiet.length > 0 && !loud.length && 'You said that this is fine.'}
+            </>
+          )
+        }
+        aside={
+          loud.length > 0 ? (
+            <Tool
+              label={`This is fine for ${name}`}
+              title="No more warnings about it"
+              onClick={() => calmDown(loud)}
+            >
+              This is fine
+            </Tool>
+          ) : (
+            quiet.length > 0 && (
+              <Tool label={`Warn again about ${name}`} onClick={() => warnAgain(quiet)}>
+                Warn again
+              </Tool>
+            )
+          )
+        }
+      >
+        <ul className="at-facts">{shown.map((line) => lineOfKey(line, { code, ids }))}</ul>
+      </Part>
     )
   }
   const isOpen = (menu: ModMenu, setting: ModSetting) =>
@@ -1329,14 +1408,14 @@ export function ModSettings({
             }}
           />
           <div className="scroll" {...railKeys}>
-            {allKeys.count > 0 && pinned && (
+            {allKeys.lines.length > 0 && pinned && (
               <RailLine
                 name="All keys"
                 icon="key"
                 about="Every key that your mods use"
                 here={onKeys}
-                worst={allKeys.parts.some(({ lines }) => lines.some(isTwice)) ? TWICE : undefined}
-                end={allKeys.count.toLocaleString('en-US')}
+                worst={allKeys.lines.some(isTwice) ? TWICE : undefined}
+                end={allKeys.lines.length.toLocaleString('en-US')}
                 go={() => goTo(KEYS)}
               />
             )}
@@ -1569,30 +1648,22 @@ export function ModSettings({
                 <p className="t-small muted" role="status">
                   {all.game
                     .filter(({ key }) => chordOf(key).key === picked)
+                    .filter(({ key }) => !allKeys.twice.some(({ code }) => code === pressOf(key)))
                     .map((one) => `${makerOf(one)} uses ${keyName(one.key)} for “${one.title}”. `)}
                   <Tool onClick={() => setPicked(undefined)}>Show all keys</Tool>
                 </p>
               )}
-              {allKeys.parts
-                .map(({ title, lines }) => ({ title, lines: lines.filter(isPicked) }))
-                .filter(({ lines }) => lines.length)
-                .map(({ title, lines }, i) => (
-                  <Group
-                    key={i}
-                    title={
-                      title === TWICE_NOW && !lines.some((line) => alsoOf(line).pairs.length)
-                        ? 'Keys that did more than one thing'
-                        : title
-                    }
-                  >
-                    {lines.map(({ menu, setting }) => {
-                      const help = [plain(menu.title), plain(setting.help)]
-                        .filter(Boolean)
-                        .join('\n')
-                      return rowOf(menu, { ...setting, help })
-                    })}
-                  </Group>
-                ))}
+              {allKeys.twice.map(doubleOf)}
+              {allKeys.rest.map(({ title, lines }) => {
+                const shown = lines.filter(isPicked)
+                return (
+                  shown.length > 0 && (
+                    <Group key={title} title={title}>
+                      {shown.map((line) => lineOfKey(line))}
+                    </Group>
+                  )
+                )
+              })}
             </>
           ) : onSaves ? (
             <EverySave

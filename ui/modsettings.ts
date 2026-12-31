@@ -48,7 +48,7 @@ export type ModSetting = Kind & {
   kept?: boolean
   /** Why it could not be set the last time. */
   failed?: string
-  /** Why only the game can change it. */
+  /** Why only the game can change it, or what else to know about it. */
   why?: string
   /** The game greys it out or hides it without this. */
   needs?: Needs

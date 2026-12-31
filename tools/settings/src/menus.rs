@@ -82,7 +82,7 @@ pub struct Setting {
     /// Why it could not be set the last time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed: Option<&'static str>,
-    /// Why only the game can change it.
+    /// Why only the game can change it, or what else to know about it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<&'static str>,
     /// What must be on or off for it to count.
