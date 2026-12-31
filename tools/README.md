@@ -20,7 +20,7 @@ Atrium shows a tool as soon as its program is beside it. `together/pack.ps1` put
 
 GitHub also starts that Atrium on Windows in a made-up world and works with each tool as a user does. The download `pictures` has what it saw.
 
-- `together/world.py`: a game with 300 people, about 20 mods, and a library with all of it deployed. Nothing in it comes from Skyrim or a mod.
+- `together/world.py`: a game with 300 people, about 30 mods, and a library with all of it deployed. Nothing in it comes from Skyrim or a mod.
 - `together/bodies.py`: two plain bodies with sliders for that world, and on a Mac a script in place of BodySlide, so that outfits can be built there.
 - `together/look.mjs`: starts Atrium, presses its buttons with real clicks, and fails if a page has an error.
 
@@ -108,7 +108,8 @@ Two other kinds of files are read too:
 
 - **JSON** that belongs to a plugin by its name and has at most 300 settings, and `CommunityShaders\SettingsUser.json`, `QuickLootIE\DefaultConfig.json`, `SmoothCam.json` and the two of FSMP. Most other JSON files are rules and data. A change replaces one value, and every other byte stays, also comments.
   FSMP reads `userConfigs.json` after `configs.json`, which an update replaces, so changes only go into the first one. Since version 2, Community Shaders only writes down what somebody changed. Then the mod is `partly` there.
-  Community Shaders and some other plugins count keys as Windows does, and here they have the numbers of SKSE, as everywhere. Lists are left out, such as two keys at once.
+  Community Shaders and some other plugins count keys as Windows does, and here they have the numbers of SKSE, as everywhere. Keys that are held together are one value, such as `42+47` for Left Shift and V,
+  if one setting has them all (`combo`). If settings beside a key say what is held with it, `with` names them: the ID of each, and the key for each of its values.
 - **Pages of dMenu**, `dMenu\customSettings\*.json`. They describe settings in an INI file with names, limits and defaults, as a menu does, so these are not shown a second time from the file itself.
   Such a mod has the name `dMenu/<page>.json`, and `file` says where its settings are. Without the INI file, the first change writes one with all defaults, as dMenu does. A page that leads out of `SKSE\Plugins` is refused.
 
@@ -118,7 +119,8 @@ Two other kinds of files are read too:
 - `src/menus.rs`: the menus, where a setting is kept, and saving
 - `src/plugins.rs`: the INI and TOML files of SKSE plugins, and what kind of setting a value is
 - `src/letters.rs`: files in other letters than UTF-8
-- `src/keys.rs`: the keys of the game, and the numbers of Windows for keys
+- `src/keys.rs`: the keys of the game
+- `src/chords.rs`: one key or several at once, in each form that files have for them, and the numbers of Windows for keys
 - `src/comments.rs`: what the comments there say about a number
 - `src/json.rs`: their JSON files
 - `src/dmenu.rs`: the pages for dMenu

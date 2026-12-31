@@ -97,6 +97,9 @@ pub struct Look {
     /// SkyUI can take this key away.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub clears: bool,
+    /// Other settings that say what is held with this key: their IDs, and the key for each value.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<(String, Vec<(i64, i64)>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]

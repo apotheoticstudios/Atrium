@@ -56,5 +56,26 @@ const names = new Map([
   ...[...codes].map(([name, code]) => [code, words(name)] as const),
   ...others.flatMap((all) => all.split(',')).map((name, i) => [256 + i, name] as const),
 ])
-/** What people call the key with this number. */
-export const keyName = (code: number) => (code < 1 ? 'No key' : (names.get(code) ?? `Key ${code}`))
+/** Several keys are one value, as `42+47`: those that are held, and last the one to press. */
+export const chordOf = (value: unknown) => {
+  const keys = String(value ?? '')
+    .split('+')
+    .map(Number)
+  return { key: keys.at(-1)!, held: keys.slice(0, -1) }
+}
+/** Shift, Ctrl, Alt and the key of Windows, each left and right. */
+const HELD = [42, 54, 29, 157, 56, 184, 219, 220]
+export const isHeld = (code: number) => HELD.includes(code)
+/** The same number for both of a pair, since most mods do not care which one it is. */
+export const kindOf = (code: number) => HELD.indexOf(code) >> 1
+/** The same text for all that are the same keys to press. */
+export const pressOf = (value: unknown) => {
+  const { key, held } = chordOf(value)
+  return [...held.map((code) => 'h' + kindOf(code)).sort(), key].join('+')
+}
+/** What people call the key with this number, or the keys. */
+export const keyName = (value: unknown) => {
+  const { key, held } = chordOf(value)
+  const name = (code: number) => names.get(code) ?? `Key ${code}`
+  return key > 0 ? [...held, key].map(name).join(' + ') : 'No key'
+}

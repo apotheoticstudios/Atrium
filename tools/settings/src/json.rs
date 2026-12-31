@@ -1,6 +1,6 @@
 //! The settings files of SKSE plugins that are JSON. A change replaces one value, and every
 //! other byte stays.
-use crate::keys::from_windows;
+use crate::chords::{self, Form, from_windows};
 use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, save};
 use crate::value::Kind;
 use crate::{comments, letters, plugins};
@@ -87,17 +87,18 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&str>, menus: &mut M
                 name: name.into(),
                 title,
                 pages,
-                partly: name == SHADERS && has_only_changes(data, name),
+                partly: name == SHADERS
+                    && text(data, name)
+                        .is_ok_and(|text| is_new(&without_comments(&text.unwrap_or_default()))),
                 ..Mod::default()
             });
         }
     }
 }
 
-/// Community Shaders leaves out what is as it comes since version 2.
-fn has_only_changes(data: &Path, name: &str) -> bool {
-    let text = text(data, name).ok().flatten().unwrap_or_default();
-    let all: Value = serde_json::from_str(&without_comments(&text)).unwrap_or_default();
+/// Community Shaders leaves out what is as it comes since version 2, and has keys that are held.
+fn is_new(text: &str) -> bool {
+    let all: Value = serde_json::from_str(text).unwrap_or_default();
     let version = all["Version"].as_str().unwrap_or_default();
     let first = version.split(['-', '.']).next().unwrap_or_default();
     first.parse::<u32>().is_ok_and(|first| first >= 2)
@@ -305,7 +306,7 @@ fn text(data: &Path, name: &str) -> Result<Option<String>, String> {
 
 fn lines<'a>(name: &str, text: &'a str) -> Result<Vec<Line<'a>>, String> {
     let mut all = Vec::new();
-    collect(name, text, &[], &mut all)?;
+    collect(name, text, &[], is_new(text), &mut all)?;
     // As in the file.
     all.sort_by_key(|line| line.raw.as_ptr());
     // `a/b` can be a name too. Then nobody can say which one is meant.
@@ -319,6 +320,7 @@ fn collect<'a>(
     name: &str,
     text: &'a str,
     above: &[&str],
+    is_new: bool,
     all: &mut Vec<Line<'a>>,
 ) -> Result<(), String> {
     let inside: BTreeMap<String, &RawValue> =
@@ -331,11 +333,11 @@ fn collect<'a>(
         let raw = raw.get();
         let place = [above, &[key]].concat();
         if raw.starts_with('{') {
-            collect(name, raw, &place, all)?;
+            collect(name, raw, &place, is_new, all)?;
             continue;
         }
         let value: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-        let Some((kind, value)) = kind(name, &place, value) else {
+        let Some((kind, value)) = kind(name, &place, value, is_new) else {
             continue;
         };
         let groups: Vec<_> = above.iter().skip(1).map(|name| words(name)).collect();
@@ -390,20 +392,27 @@ fn words(name: &str) -> String {
     words
 }
 
-fn kind(name: &str, place: &[&str], value: Value) -> Option<(Kind, Value)> {
+fn kind(name: &str, place: &[&str], value: Value, is_new: bool) -> Option<(Kind, Value)> {
+    let has_many = is_new && name == SHADERS;
     Some(match value {
         Value::Bool(_) => (Kind::Toggle, value),
         Value::String(_) => (Kind::Text, value),
         Value::Number(number) => match number.as_i64() {
             Some(whole) => match key(name, place, whole) {
                 Some(key) => {
-                    let windows = name == SHADERS;
-                    (Kind::Key { windows }, key.into())
+                    let form = if has_many { Form::List } else { Form::One };
+                    (Kind::key(name == SHADERS, form), key.into())
                 }
                 None => (Kind::number(true), whole.into()),
             },
             None => (Kind::number(false), short(number.as_f64()?).into()),
         },
+        // Such as Shift and End.
+        Value::Array(keys) if has_many => {
+            let keys = keys.iter().map(|one| key(name, place, one.as_i64()?));
+            let keys: Vec<_> = keys.collect::<Option<_>>()?;
+            (Kind::key(true, Form::List), chords::together(&keys))
+        }
         _ => return None,
     })
 }

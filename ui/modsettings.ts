@@ -58,6 +58,10 @@ export type ModSetting = Kind & {
   head?: number
   /** The game can take this key away. */
   clears?: true
+  /** The value can have keys that are held with it, as in `42+47`. */
+  combo?: true
+  /** Other settings say which keys are held with it: their IDs, and the key for each value. */
+  with?: [id: string, keys: [value: number, key: number][]][]
 }
 export type ModMenu = {
   name: string

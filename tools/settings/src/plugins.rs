@@ -2,7 +2,7 @@
 //! there now says what kind of setting it is, and the comments beside it are the help.
 use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, save};
 use crate::value::Kind;
-use crate::{comments, entries, ini, letters};
+use crate::{chords, comments, entries, ini, letters};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -77,6 +77,7 @@ pub fn read(
                 settings.insert(last.map_or(settings.len(), |last| last + 1), new);
             }
         }
+        note_held(&mut settings);
         if !settings.is_empty() {
             menus.mods.push(Mod {
                 title: title(&name),
@@ -192,6 +193,59 @@ fn merged(texts: &[String], toml: bool) -> Vec<Setting> {
         }
     }
     settings
+}
+
+/// Some have Shift, Ctrl and Alt beside the key: `OpenKeyShift = 1`, or `ComboKey = 1` with an
+/// explanation in which 1 is the left Shift.
+fn note_held(settings: &mut [Setting]) {
+    let is_combo = |one: &Setting| one.title.to_lowercase().contains("combo");
+    // Of two, nobody can say which one belongs to a key.
+    let combos = |group: &str| {
+        let all = settings.iter().filter(|one| one.group == group);
+        all.filter(|one| is_combo(one)).count()
+    };
+    let mut all = Vec::new();
+    for (at, key) in settings.iter().enumerate() {
+        if !matches!(key.kind, Kind::Key { combo: false, .. }) {
+            continue;
+        }
+        let mut with = Vec::new();
+        for other in settings.iter().filter(|other| other.group == key.group) {
+            let title = other.title.to_lowercase();
+            let rest = title.strip_prefix(&key.title.to_lowercase());
+            let keys = match &other.kind {
+                _ if rest.is_some_and(|rest| !rest.is_empty()) => {
+                    let held = rest.and_then(chords::holds);
+                    held.map(|key| vec![(1, key)]).unwrap_or_default()
+                }
+                Kind::Number { names, .. } if is_combo(other) && combos(&key.group) == 1 => {
+                    let held =
+                        |(number, name): &(i64, String)| Some((*number, chords::holds(name)?));
+                    names.iter().filter_map(held).collect()
+                }
+                _ => continue,
+            };
+            if !keys.is_empty() {
+                with.push((other.id.clone(), keys));
+            }
+        }
+        all.push((at, with));
+    }
+    for (at, with) in all {
+        // Those that are only for one key are on or off.
+        let switches = with.iter().filter(|(_, keys)| keys.len() == 1);
+        for (id, _) in switches {
+            for one in settings.iter_mut().filter(|one| one.id == *id) {
+                if let Some(0 | 1) = one.value.as_i64() {
+                    one.kind = Kind::Toggle;
+                    for value in [&mut one.value, &mut one.default] {
+                        *value = value.as_i64().map(|on| on == 1).into();
+                    }
+                }
+            }
+        }
+        settings[at].look.with = with;
+    }
 }
 
 /// Whether the comments of these files say that keys are counted as in Windows.

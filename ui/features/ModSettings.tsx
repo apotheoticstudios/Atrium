@@ -31,7 +31,7 @@ import { Bench, Find, Part, Switch } from './Bench'
 import { Track } from './Downloads'
 import { failure } from './failure'
 import { hint } from './Hint'
-import { codeOf, GOOD, keyName, mouseCode } from './keys'
+import { chordOf, codeOf, GOOD, isHeld, keyName, kindOf, mouseCode, pressOf } from './keys'
 import type { Note } from './Notice'
 import { RailLine, type Worst } from './Rail'
 import { Tool } from './Toolbar'
@@ -117,7 +117,7 @@ const inWords = (setting: ModSetting, value: Value) => {
   if (value === null) return 'not known'
   const both = switchOf(setting)
   if (both?.includes(value)) return value === both[1] ? 'On' : 'Off'
-  if (setting.kind === 'key') return keyName(Number(value))
+  if (setting.kind === 'key') return keyName(value)
   return namesOf(setting).find(([own]) => own === value)?.[1] ?? written(setting, value)
 }
 const ICONS: Record<ModSetting['kind'], IconName | undefined> = {
@@ -141,7 +141,7 @@ const Shown = ({
   short?: boolean
 }) => {
   const words = inWords(setting, value) || (isSetting(setting) ? 'nothing' : '')
-  if (setting.kind === 'key' && Number(value) > 0) return <kbd>{words}</kbd>
+  if (setting.kind === 'key' && chordOf(value).key > 0) return <kbd>{words}</kbd>
   if (setting.kind !== 'color' || !value) return words
   return (
     <>
@@ -190,7 +190,9 @@ type Props = {
 export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   // In a save, the ID is its place in the menu.
   const name = plain(title).replace(/\s*:$/, '') || (id.includes('\t') ? 'Without a name' : id)
-  if (!/^[a-z]+([A-Z_]|\d+[A-Z_])\w*$|^[A-Z][a-z\d]+[A-Z_]\w*$/.test(name)) return name
+  // The last one is a word as in `lines`, since shorter ones can stand for something, as `xp`.
+  const isFromFile = /^[a-z]+([A-Z_]|\d+[A-Z_])\w*$|^[A-Z][a-z\d]+[A-Z_]\w*$|^[a-z]{4,}$/.test(name)
+  if (!isFromFile) return name
   const words = name
     .replace(/^([bfisu]|str)(?=[A-Z])/, '')
     .replace(/_+/g, ' ')
@@ -575,44 +577,92 @@ export function ModSettings({
       }),
     [switches, valueOf],
   )
+  /** A key as one value with those that other settings of its mod hold, such as Shift. */
+  const wholeOf = useCallback(
+    (menu: ModMenu, setting: ModSetting, of: typeof valueOf) => {
+      const value = of(menu, setting)
+      if (!setting.with || !(Number(value) > 0)) return value
+      const held = setting.with.flatMap(([id, keys]) => {
+        const other = byId.get(keyOf(menu, id))
+        const now = other && Number(of(menu, other.setting))
+        return keys.flatMap(([on, key]) => (on === now ? [key] : []))
+      })
+      return held.length ? [...held, value].join('+') : value
+    },
+    [byId],
+  )
+  const withHeld = useCallback(
+    (menu: ModMenu, setting: ModSetting): ModSetting =>
+      setting.with
+        ? {
+            ...setting,
+            value: wholeOf(menu, setting, (_, { value }) => value),
+            default: wholeOf(menu, setting, (_, one) => one.default),
+          }
+        : setting,
+    [wholeOf],
+  )
+  /** The other way round: which settings a key with others changes. */
+  const partsOf = ({ menu, setting, value, reset }: Use & { reset?: boolean }) => {
+    const { key, held } = chordOf(value)
+    if (!setting.with || !(key > 0)) return [{ menu, setting, value, reset }]
+    const others = setting.with.flatMap(([id, keys]) => {
+      const other = byId.get(keyOf(menu, id))
+      if (!other) return []
+      const [on] =
+        keys.find(([, one]) => held.includes(one)) ??
+        keys.find(([, one]) => held.some((code) => kindOf(code) === kindOf(one))) ??
+        []
+      return [{ ...other, value: other.setting.kind === 'toggle' ? !!on : (on ?? 0) }]
+    })
+    return [{ menu, setting: byId.get(idOf(menu, setting))!.setting, value: key }, ...others]
+  }
   /** What each key does, by its number, and those that nothing uses, also nothing that is off. */
   const [keys, free] = useMemo(() => {
-    const keys = new Map<Value, Use[]>()
-    const taken = new Set<Value>(all?.game.map(({ key }) => key))
+    const keys = new Map<number, Use[]>()
+    const taken = new Set(all?.game.map(({ key }) => key))
     // Without the keys of Skyrim, nobody knows.
     const known = taken.size > 0
     for (const menu of all?.mods ?? [])
       for (const { settings } of menu.pages)
         for (const setting of settings) {
-          const code = setting.kind === 'key' ? valueOf(menu, setting) : null
-          if (typeof code !== 'number' || code < 1) continue
-          taken.add(code)
+          const value = setting.kind === 'key' ? wholeOf(menu, setting, valueOf) : null
+          const { key } = chordOf(value)
+          if (!(key > 0)) continue
+          taken.add(key)
           if (idle(menu, setting)) continue
-          keys.set(code, [...(keys.get(code) ?? []), { menu, setting, value: code }])
+          const use = { menu, setting: withHeld(menu, setting), value }
+          keys.set(key, [...(keys.get(key) ?? []), use])
         }
     return [keys, known ? GOOD.filter((key) => !taken.has(key)).slice(0, 3) : []]
-  }, [all, valueOf, idle])
+  }, [all, valueOf, idle, wholeOf, withHeld])
   /**
    * The keys of all mods by their names, first those that do more than one thing. They stay in this
    * order until the list comes again, so that none jumps away while somebody changes it.
    */
   const allKeys = useMemo(() => {
-    const byKey = new Map<number, Line[]>()
+    const byKey = new Map<string, (Line & { own: ModSetting })[]>()
     for (const menu of all?.mods ?? [])
       for (const setting of menu.pages.flatMap(({ settings }) => settings))
-        if (setting.kind === 'key' && setting.place !== 'game' && setting.value !== null) {
-          const code = Math.max(Number(setting.value), 0)
-          byKey.set(code, [...(byKey.get(code) ?? []), { menu, setting }])
+        if (setting.kind === 'key' && setting.value !== null) {
+          const own = withHeld(menu, setting)
+          const code = chordOf(own.value).key > 0 ? pressOf(own.value) : ''
+          byKey.set(code, [...(byKey.get(code) ?? []), { menu, setting, own }])
         }
-    const sorted = [...byKey].sort(([a], [b]) => order.compare(keyName(a), keyName(b)))
+    // By the key to press, and first without others.
+    const nameOfKey = ([, [{ own }]]: [string, { own: ModSetting }[]]) => {
+      const { key, held } = chordOf(own.value)
+      return [keyName(key), ...held.map(keyName)].join('\n')
+    }
+    const sorted = [...byKey].sort((a, b) => order.compare(nameOfKey(a), nameOfKey(b)))
     const lines = (some: typeof sorted) => some.flatMap(([, lines]) => lines)
     const used = sorted.filter(([code]) => code)
     const twice = used.filter(([code, lines]) => {
       const uses = lines
         .filter(({ menu, setting }) => !idle(menu, setting, (_, { value }) => value))
-        .map((line) => ({ ...line, value: code }))
+        .map(({ menu, own }) => ({ menu, setting: own, value: own.value }))
       return (
-        (uses.length > 0 && all?.game.some(({ key }) => key === code)) ||
+        (uses.length > 0 && all?.game.some(({ key }) => String(key) === code)) ||
         uses.some((one, i) => uses.slice(i + 1).some((other) => !isMeant(one, other)))
       )
     })
@@ -621,19 +671,19 @@ export function ModSettings({
       parts: [
         { title: TWICE_NOW, lines: lines(twice) },
         { title: 'Other keys', lines: lines(used.filter((one) => !twice.includes(one))) },
-        { title: 'Without a key', lines: byKey.get(0) ?? [] },
+        { title: 'Without a key', lines: byKey.get('') ?? [] },
       ].filter(({ lines }) => lines.length),
     }
-  }, [all, idle])
+  }, [all, idle, withHeld])
   const wanted = query.trim().toLowerCase()
   const has = useCallback(
     (menu: ModMenu, page: string, setting: ModSetting, wanted: string) => {
       const { title, help, group, id } = setting
-      const key = setting.kind === 'key' ? inWords(setting, valueOf(menu, setting)) : ''
+      const key = setting.kind === 'key' ? inWords(setting, wholeOf(menu, setting, valueOf)) : ''
       const all = [nameOf(setting), title, help, group, page, id, key].join('\n').toLowerCase()
       return isSetting(setting) && wanted.split(/\s+/).every((word) => all.includes(word))
     },
-    [valueOf],
+    [valueOf, wholeOf],
   )
   /** The mods with what the search finds in each, and all of them without one. */
   const found = useMemo(() => {
@@ -788,32 +838,48 @@ export function ModSettings({
           }))
           .filter(({ settings }) => settings.length)
       : undefined
-  /** What else the key of a setting does now. */
+  /** What else the key of a setting does now, and what it does if others are held or not held. */
   const alsoOf = ({ menu, setting }: Line) => {
-    if (setting.kind !== 'key' || idle(menu, setting)) return []
-    const value = valueOf(menu, setting)
-    const same = (keys.get(value) ?? []).filter(
-      (other) =>
-        idOf(other.menu, other.setting) !== idOf(menu, setting) &&
-        !isMeant(other, { menu, setting, value }),
-    )
-    // Only the first ones have room.
-    const game = all.game.filter(({ key }) => key === value)
-    return [
-      ...game.map(({ title }) => `Skyrim (“${title}”)`),
-      ...same.map((other) => `${plain(other.menu.title)} (“${nameOf(other.setting)}”)`),
+    const value = setting.kind === 'key' ? wholeOf(menu, setting, valueOf) : null
+    const { key } = chordOf(value)
+    if (!(key > 0) || idle(menu, setting)) return { same: [], near: [] }
+    const uses = [
+      ...all.game
+        .filter((one) => one.key === key)
+        .map(({ title }) => ({ value: key as Value, mod: 'Skyrim', title })),
+      ...(keys.get(key) ?? [])
+        .filter(
+          (other) =>
+            idOf(other.menu, other.setting) !== idOf(menu, setting) &&
+            !isMeant(other, { menu, setting: withHeld(menu, setting), value }),
+        )
+        .map((other) => ({
+          value: other.value,
+          mod: plain(other.menu.title),
+          title: nameOf(other.setting),
+        })),
     ]
+    const isSame = (one: { value: Value }) => pressOf(one.value) === pressOf(value)
+    return {
+      same: uses.filter(isSame).map(({ mod, title }) => `${mod} (“${title}”)`),
+      near: uses
+        .filter((one) => !isSame(one))
+        .map(({ value, mod, title }) => `${keyName(value)} is “${title}” in ${mod}`),
+    }
   }
-  const isTwice = (line: Line) => alsoOf(line).length > 0
+  const isTwice = (line: Line) => alsoOf(line).same.length > 0
   const rowOf = (
     menu: ModMenu,
-    setting: ModSetting,
+    plainly: ModSetting,
     more: { before?: Before; use?: Value; note?: ReactNode; game?: CSSProperties } = {},
   ) => {
-    const id = idOf(menu, setting)
-    const value = valueOf(menu, setting)
-    const others = alsoOf({ menu, setting })
     const { before, ...rest } = more
+    // An older value or one of another profile is only that of the key itself.
+    const isWhole = !before && more.use === undefined
+    const setting = isWhole ? withHeld(menu, plainly) : plainly
+    const id = idOf(menu, setting)
+    const value = isWhole ? wholeOf(menu, plainly, valueOf) : valueOf(menu, plainly)
+    const { same: others, near } = alsoOf({ menu, setting: plainly })
     return (
       <Row
         key={before ? id + before.at : id}
@@ -831,7 +897,7 @@ export function ModSettings({
                     key={key}
                     label={`Use ${keyName(key)} for ${nameOf(setting)}`}
                     title="Use this key"
-                    onClick={() => change([{ menu, setting, value: key }])}
+                    onClick={() => change(partsOf({ menu, setting, value: key }))}
                   >
                     <kbd>{keyName(key)}</kbd>
                   </Tool>
@@ -839,8 +905,13 @@ export function ModSettings({
             </>
           )
         }
+        near={near.length > 0 && `On the same key: ${list(near)}.`}
         idle={idle(menu, setting)}
-        set={(value, reset) => change([{ menu, setting, value, reset }])}
+        set={(value, reset) =>
+          change(
+            isWhole ? partsOf({ menu, setting, value, reset }) : [{ menu, setting, value, reset }],
+          )
+        }
         keep={(on) => flip(id, on)}
       />
     )
@@ -849,7 +920,8 @@ export function ModSettings({
   const about = (key: string) => {
     const line = byId.get(key)
     if (!line) return
-    const { menu, setting } = line
+    const { menu } = line
+    const setting = withHeld(menu, line.setting)
     const { default: brought, why } = setting
     const isSame = setting.place === 'save' && brought === valueOf(menu, setting)
     const isKnown = isSetting(setting) && !isFixed(setting) && brought !== null && !isSame
@@ -1132,9 +1204,8 @@ export function ModSettings({
               {changed.mods.map(({ menu, settings }) => (
                 <Settings key={menu.name} settings={settings} above={plain(menu.title)}>
                   {(setting) => {
-                    const was = setting.value
-                    const now = was === valueOf(menu, setting)
-                    const { default: brought } = setting
+                    const { value: was, default: brought } = withHeld(menu, setting)
+                    const now = was === wholeOf(menu, setting, valueOf)
                     const note = (!now || brought !== null) && (
                       <>
                         {!now && (
@@ -1640,6 +1711,7 @@ function Row({
   note,
   error,
   also,
+  near,
   idle,
   set,
   keep,
@@ -1656,6 +1728,8 @@ function Row({
   error?: string
   /** What else the same key does. */
   also?: ReactNode
+  /** What it does with other keys held, which is no mistake. */
+  near?: ReactNode
   /** Why it does nothing now. */
   idle?: string
   set: (value: Value, reset?: boolean) => void
@@ -1774,6 +1848,7 @@ function Row({
         </Tool>
       )}
       {also && <div className="t-small warning also">{also}</div>}
+      {near && <p className="t-small muted also">{near}</p>}
       {idle && !fixed && (
         <p className="t-small muted idle" id={id + 'idle'}>
           {idle}
@@ -1960,19 +2035,28 @@ function Key({
 }: Control & { name: string; disabled: boolean }) {
   const [waiting, setWaiting] = useState(false)
   const [unknown, setUnknown] = useState(false)
+  /** What is held down while it waits, if the mod can have that. */
+  const [held, setHeld] = useState<number[]>([])
+  const down = useRef(held)
+  const canHold = !!(setting.combo || setting.with)
   const button = useRef<HTMLButtonElement>(null)
   const done = useRef(set)
   done.current = set
-  const now = value === null ? UNKNOWN : keyName(Number(value))
-  const none = !(Number(value) > 0)
+  const now = value === null ? UNKNOWN : keyName(value)
+  const none = !(chordOf(value).key > 0)
   // MCM Helper and SkyUI count -1 as no key, and most files of plugins 0.
   const nothing = setting.place === 'plugin' || setting.id.startsWith('u') ? 0 : -1
   // As in the game, the next thing that somebody presses is the key, wherever the pointer is.
   useEffect(() => {
     if (!waiting) return
     const all = { capture: true }
+    const hold = (codes: number[]) => {
+      down.current = codes
+      setHeld(codes)
+    }
+    hold([])
     const take = (code: number | undefined) => {
-      if (code) done.current(code)
+      if (code) done.current(down.current.length ? [...down.current, code].join('+') : code)
       setWaiting(!code)
       setUnknown(!code)
     }
@@ -1983,8 +2067,18 @@ function Key({
     const press = (e: KeyboardEvent) => {
       stop(e)
       if (e.repeat) return
+      const code = codeOf(e.code)
       if (e.code === 'Escape') setWaiting(false)
-      else take(codeOf(e.code))
+      else if (canHold && code && isHeld(code)) hold([...down.current, code])
+      else take(code)
+    }
+    // Shift alone is a key too.
+    const release = (e: KeyboardEvent) => {
+      const code = codeOf(e.code)
+      if (!code || !down.current.includes(code)) return
+      stop(e)
+      hold(down.current.filter((one) => one !== code))
+      take(code)
     }
     const click = (e: MouseEvent) => {
       if (!e.button) return button.current?.contains(e.target as Node) || setWaiting(false)
@@ -1995,14 +2089,16 @@ function Key({
     }
     const away = () => setWaiting(false)
     addEventListener('keydown', press, all)
+    addEventListener('keyup', release, all)
     addEventListener('mousedown', click, all)
     addEventListener('blur', away)
     return () => {
       removeEventListener('keydown', press, all)
+      removeEventListener('keyup', release, all)
       removeEventListener('mousedown', click, all)
       removeEventListener('blur', away)
     }
-  }, [waiting])
+  }, [waiting, canHold])
   return (
     <div className="keys">
       <button
@@ -2022,6 +2118,8 @@ function Key({
         {waiting ? (
           unknown ? (
             'Skyrim lacks this key'
+          ) : held.length ? (
+            [...held.map(keyName), '…'].join(' + ')
           ) : (
             'Press a key, or Esc'
           )

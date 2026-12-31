@@ -569,6 +569,7 @@ impl Menu {
                     head: found.head,
                     format: format.unwrap_or_default(),
                     clears: found.line.kind == Kind::Key && found.line.flags & 4 != 0,
+                    ..Look::default()
                 };
                 looks.push(([page.clone(), group.clone(), found.name.clone()], look));
                 lines.push(found.parts());

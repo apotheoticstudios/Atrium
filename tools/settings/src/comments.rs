@@ -1,6 +1,6 @@
 //! What the explanation in a settings file says about a number: what each one means, as in
 //! `0 - off, 1 - player only`, the smallest and the largest one, or that it is a key.
-use crate::keys::{from_windows, windows_of};
+use crate::chords::{self, Form, from_windows, named, windows_of};
 use crate::menus::Setting;
 use crate::value::{Kind, Limits};
 use serde_json::Value;
@@ -9,27 +9,6 @@ use serde_json::Value;
 const LONG: usize = 60;
 /// What to know about a key if the file does not say whose code it is.
 const UNSURE: &str = "The file has a number for it. If this key does nothing in the game, its mod counts keys in another way.";
-
-/// Keys whose names are words, with their numbers of SKSE. Those of F1 to F12 are below.
-const KEYS: [(&str, i64); 17] = [
-    ("esc", 1),
-    ("escape", 1),
-    ("backspace", 14),
-    ("tab", 15),
-    ("enter", 28),
-    ("return", 28),
-    ("space", 57),
-    ("spacebar", 57),
-    ("capslock", 58),
-    ("pause", 197),
-    ("home", 199),
-    ("end", 207),
-    ("insert", 210),
-    ("ins", 210),
-    ("delete", 211),
-    ("del", 211),
-    ("numlock", 69),
-];
 
 /// Whether a text counts keys as Windows does. `0x24 is Home` says so, and `199 = Home` that it does
 /// as SKSE. Nothing if it says neither.
@@ -41,7 +20,13 @@ pub fn of_windows(text: &str) -> Option<bool> {
         let is_hex = words.iter().any(|word| code(word).is_some());
         let number = |word: &&str| code(word).or_else(|| word.parse().ok());
         let numbers: Vec<i64> = words.iter().filter_map(number).collect();
-        for key in words.iter().filter_map(|word| named(word, is_hex)) {
+        // A single letter is mostly a word, so it only counts beside `0x41`.
+        let is_key = |word: &&&str| match word.as_bytes() {
+            [sign] => is_hex && sign.is_ascii_uppercase(),
+            _ => true,
+        };
+        let keys = words.iter().filter(is_key).filter_map(|word| named(word));
+        for key in keys {
             let own = windows_of(key).map(i64::from);
             windows += numbers.iter().filter(|n| own == Some(**n)).count();
             skse += numbers.iter().filter(|n| key == **n).count();
@@ -56,25 +41,6 @@ pub fn of_windows(text: &str) -> Option<bool> {
     (of_windows != has(&OF_SKSE)).then_some(of_windows)
 }
 
-/// The key with this name. A single letter is mostly a word, so it only counts beside `0x41`.
-fn named(word: &str, is_hex: bool) -> Option<i64> {
-    let small = word.to_lowercase();
-    if let Some(at) = small.strip_prefix('f').and_then(|at| at.parse().ok()) {
-        return match at {
-            1..=10 => Some(58 + at),
-            11 | 12 => Some(76 + at),
-            _ => None,
-        };
-    }
-    match word.as_bytes() {
-        [letter @ b'A'..=b'Z'] if is_hex => from_windows(i64::from(*letter)),
-        _ => KEYS
-            .iter()
-            .find(|(name, _)| *name == small)
-            .map(|(_, key)| *key),
-    }
-}
-
 /// The whole number, also of `0x1F`.
 fn whole(value: &Value) -> Option<i64> {
     value.as_str().map_or(value.as_i64(), code)
@@ -83,8 +49,15 @@ fn whole(value: &Value) -> Option<i64> {
 /// A key that was taken away is 0 in its file, and that could be anything. The file of the mod says
 /// what it is.
 pub fn is_still_a_key(old: &mut Setting, brought: &Setting) {
-    if let (Kind::Key { windows }, Some(none @ (-1 | 0))) = (&brought.kind, whole(&old.value)) {
-        (old.kind, old.value) = (Kind::Key { windows: *windows }, none.into());
+    let Kind::Key { windows, form, .. } = brought.kind else {
+        return;
+    };
+    let none = match &old.value {
+        Value::String(text) if text.is_empty() || text == "NONE" => Some(0),
+        value => whole(value).filter(|key| matches!(key, -1 | 0)),
+    };
+    if let Some(none) = none {
+        (old.kind, old.value) = (Kind::key(windows, form), none.into());
         old.help.clone_from(&brought.help);
     }
 }
@@ -100,10 +73,22 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
         ..
     } = setting;
     let windows = of_windows(help).or(windows);
+    // One key of a combination is a number too.
+    let text = match value {
+        Value::Number(number) if help.to_lowercase().contains("combination") => number.to_string(),
+        _ => value.as_str().unwrap_or("+").to_owned(),
+    };
+    let of_windows = windows == Some(true);
+    let is_named = has_name_of_key(id, help, text.contains('+'));
+    let keys = chords::read(&text, help, of_windows).filter(|_| is_named);
+    if let Some((form, keys)) = keys {
+        (*kind, *value) = (Kind::key(of_windows, form), keys);
+        return;
+    }
     if let Some(code) = whole(value) {
-        if windows == Some(true) {
-            if let Some(key) = from_windows(code).filter(|_| has_name_of_key(id, help)) {
-                (*kind, *value) = (Kind::Key { windows: true }, key.into());
+        if of_windows {
+            if let Some(key) = from_windows(code).filter(|_| has_name_of_key(id, help, false)) {
+                (*kind, *value) = (Kind::key(true, Form::One), key.into());
                 return;
             }
         } else if is_key(id, help, code) || seems_key(id, help, code) {
@@ -223,8 +208,11 @@ const COUNTED: [&str; 38] = [
 fn words(text: &str) -> Vec<String> {
     let mut words = vec![String::new()];
     let mut was_small = false;
-    for c in text.chars() {
-        let is_new = c.is_uppercase() && was_small;
+    let mut letters = text.chars().peekable();
+    while let Some(c) = letters.next() {
+        // `UIKey` is two too.
+        let is_last = letters.peek().is_some_and(|next| next.is_lowercase());
+        let is_new = c.is_uppercase() && (was_small || is_last);
         was_small = c.is_lowercase() || c.is_ascii_digit();
         if is_new || !c.is_alphanumeric() {
             words.push(String::new());
@@ -272,12 +260,13 @@ fn is_key(id: &str, help: &str, code: i64) -> bool {
 /// Whether the name says that it is a key, and the code is one of SKSE. Nearly all plugins use those.
 fn seems_key(id: &str, help: &str, code: i64) -> bool {
     let is_other = |word: &String| ["virtual", "vk"].contains(&&**word);
-    has_name_of_key(id, help)
+    has_name_of_key(id, help, false)
         && (code == -1 || code > 1 && windows_of(code).is_some())
         && ![words(id), words(help)].concat().iter().any(is_other)
 }
 
-fn has_name_of_key(id: &str, help: &str) -> bool {
+/// `has_many` if its value is several keys, as in `0x2A+0x2F`.
+fn has_name_of_key(id: &str, help: &str, has_many: bool) -> bool {
     let name = id
         .split(':')
         .next()
@@ -297,7 +286,12 @@ fn has_name_of_key(id: &str, help: &str) -> bool {
             "key" | "hotkey" | "keycode" | "keybind" | "keybinding" | "shortcut"
         )
     };
+    let has_many = has_many || help.to_lowercase().contains("combination");
     let is_named = words.last().is_some_and(is_key)
+        || has_many
+            && words
+                .last()
+                .is_some_and(|word| ["keys", "hotkeys"].contains(&&**word))
         || matches!(&words[..], [.., a, b] if is_key(a) && b == "code");
     let not = ["gamepad", "controller", "xinput"];
     let all = [self::words(id), self::words(help)].concat();

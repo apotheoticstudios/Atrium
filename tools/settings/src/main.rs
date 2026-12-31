@@ -1,4 +1,5 @@
 //! Shows and changes the settings of mods while the game is closed.
+mod chords;
 mod comments;
 mod dmenu;
 mod game;

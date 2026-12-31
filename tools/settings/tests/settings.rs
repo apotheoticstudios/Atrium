@@ -1476,7 +1476,7 @@ fn known_json_files_are_shown_and_only_one_value_changes() {
     );
     for (id, input, reason) in [
         ("Menu/ToggleKey", "256", "must be a key of the keyboard"),
-        ("Menu/ToggleKey", "End", "must be a key of the keyboard"),
+        ("Menu/ToggleKey", "End", "must be a key, or -1 for none"),
         ("Level", "1.5", "must be a whole number"),
         ("Cloud Shadows/Speed", "fast", "must be a number"),
         ("Menu/OverlayToggleKey", "35", "has no setting"),
@@ -2058,4 +2058,103 @@ fn a_json_file_can_have_comments() {
     // One that never ends hides the rest.
     data.write(file, "{ \"on\": true /* }");
     assert_eq!(data.list()["mods"], json!([]));
+}
+
+#[test]
+fn keys_that_are_held_belong_to_the_key() {
+    let data = Data::new("held");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    let write = |name: &str, text: &str| data.write(&format!("SKSE/Plugins/{name}"), text);
+    write(
+        "Beside.ini",
+        "[UI]\nuOpenUIKey = 24\nuOpenUIKeyCtrl = 0\nuOpenUIKeyShift = 1\nuOpenUIKeyAlt = 0\nuOpenUIKeyDelay = 1\n\
+         [OSD]\n; A DX scan code\n; ComboKey:\n; 0 - none\n; 1 - Left Shift\n; 2 - Right Control\n\
+         ComboKey=1\nToggleKey=0xD2\n",
+    );
+    write(
+        "One.ini",
+        "[Keys]\n; DX scan codes\nMapKeys=0x2A+0x18\n; A single key or a combination separated by '+'. DX scan codes.\nToggleKeys=\n\
+         ; Hotkey combination (VK codes): Ctrl=17, F12=123\nDump Hotkey=17, 16, 123\n\
+         [Menu]\nMenuKey = F1\nPadKey = LB\n",
+    );
+    data.write(
+        SHADERS,
+        r#"{ "Menu": { "ToggleKey": 35, "EditorKey": [16, 35], "Keys": [1, 2] }, "Version": "2-2-2-0" }"#,
+    );
+    let shown = |at: usize| {
+        let mods = data.list()["mods"].clone();
+        let all = mods[at]["pages"][0]["settings"].as_array().unwrap().clone();
+        let keys = all.into_iter().filter(|one| one["kind"] == "key");
+        keys.map(|s| json!([s["title"], s["value"], s["combo"], s["with"]]))
+            .collect::<Vec<_>>()
+    };
+    let none = Value::Null;
+    // The file from the mod says what each of them was.
+    let first = Data::new("held-first");
+    first.write(
+        "SKSE/Plugins/Beside.ini",
+        "[UI]\nuOpenUIKey = 24\nuOpenUIKeyShift = 0\n",
+    );
+    let mods = data.run("list", &[first.0.to_str().unwrap()]).unwrap();
+    let mods: Value = serde_json::from_str(&mods).unwrap();
+    let shift = &mods["mods"][0]["pages"][0]["settings"][2];
+    let all = ["kind", "value", "default"].map(|name| shift[name].clone());
+    assert_eq!(json!(all), json!(["toggle", true, false]));
+    assert_eq!(
+        shown(0),
+        [
+            json!([
+                "uOpenUIKey",
+                24,
+                none,
+                [
+                    ["uOpenUIKeyCtrl:UI", [[1, 29]]],
+                    ["uOpenUIKeyShift:UI", [[1, 42]]],
+                    ["uOpenUIKeyAlt:UI", [[1, 56]]]
+                ]
+            ]),
+            json!([
+                "ToggleKey",
+                210,
+                none,
+                [["ComboKey:OSD", [[1, 42], [2, 157]]]]
+            ]),
+        ]
+    );
+    assert_eq!(
+        shown(1),
+        [
+            json!(["MapKeys", "42+24", true, none]),
+            json!(["ToggleKeys", 0, true, none]),
+            json!(["Dump Hotkey", "29+42+88", true, none]),
+            json!(["MenuKey", 59, none, none]),
+        ]
+    );
+    assert_eq!(
+        shown(2),
+        [
+            json!(["ToggleKey", 207, true, none]),
+            json!(["EditorKey", "42+207", true, none]),
+        ]
+    );
+    let set = |name: &str, id: &str, input: &str| data.run("set", &[name, id, input]);
+    set("One.ini", "ToggleKeys:Keys", "42+47").unwrap();
+    set("One.ini", "Dump Hotkey:Keys", "29+59").unwrap();
+    set("One.ini", "MenuKey:Menu", "199").unwrap();
+    set("One.ini", "MenuKey:Menu", "42+199").unwrap_err();
+    let text = data.text("SKSE/Plugins/One.ini");
+    for line in [
+        "ToggleKeys=0x2A+0x2F\n",
+        "Dump Hotkey=17, 112\n",
+        "MenuKey = HOME\n",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+    let shaders = "CommunityShaders/SettingsUser.json";
+    set(shaders, "Menu/EditorKey", "59").unwrap();
+    set(shaders, "Menu/ToggleKey", "29+42+59").unwrap();
+    assert_eq!(
+        data.text(SHADERS),
+        r#"{ "Menu": { "ToggleKey": [17, 16, 112], "EditorKey": 112, "Keys": [1, 2] }, "Version": "2-2-2-0" }"#
+    );
 }

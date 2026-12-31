@@ -1,5 +1,5 @@
 //! Turns the text of a file into a value and back. The first letter of a name says the type.
-use crate::keys::windows_of;
+use crate::chords::{self, Form};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -35,11 +35,16 @@ pub enum Kind {
         #[serde(skip_serializing_if = "Option::is_none")]
         limits: Option<Limits>,
     },
-    /// A key code of SKSE.
+    /// A key code of SKSE, or several as in `42+47`.
     Key {
         /// The file has the number of Windows for it.
         #[serde(skip)]
         windows: bool,
+        #[serde(skip)]
+        form: Form,
+        /// Others can be held with it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        combo: bool,
     },
     Text,
     /// The game only shows it, or it is a button there.
@@ -54,7 +59,15 @@ pub struct Limits {
 }
 
 impl Kind {
-    pub const KEY: Self = Self::Key { windows: false };
+    pub const KEY: Self = Self::key(false, Form::One);
+
+    pub const fn key(windows: bool, form: Form) -> Self {
+        Self::Key {
+            windows,
+            form,
+            combo: !matches!(form, Form::One | Form::Name),
+        }
+    }
 
     pub fn number(whole: bool) -> Self {
         Self::Number {
@@ -153,16 +166,7 @@ pub fn write(kind: &Kind, name: &str, input: &str) -> Result<String, String> {
             let number = input.parse::<f64>().ok().filter(|n| n.is_finite());
             number.map(|n| n.to_string()).ok_or("a number".into())
         }
-        Kind::Key { windows: true } => {
-            let key = input.parse().ok().and_then(|key| match key {
-                -1 | 0 => Some(0),
-                _ => windows_of(key),
-            });
-            let key = key.map(|key| key.to_string());
-            key.ok_or("a key of the keyboard".into())
-        }
-        // Keyboard, mouse and controller. -1 and 0 are no key.
-        Kind::Key { .. } => whole(-1, 281),
+        Kind::Key { windows, form, .. } => chords::write(input, *form, *windows),
         Kind::Text => Ok(input.into()),
         Kind::Shown => Err("left as it is".into()),
         Kind::Slider { min, max, .. } => {

@@ -534,6 +534,15 @@ test('changes that are not saved are still there the next time', async () => {
   expect(status()).toBe('2 settings changed, all saved.')
 })
 
+test('a mod whose file only has the changes says so', async () => {
+  const mods = structuredClone(MODS)
+  mods.mods[1].partly = true
+  await open({ mods })
+  expect(text('.at-mcm')).not.toContain('only has what you changed')
+  await act(async () => lines()[1].click())
+  expect(text('.at-mcm')).toContain('Its file only has what you changed.')
+})
+
 test('a key is pressed, and says what else it does', async () => {
   const { sent } = await open()
   const hit = (code: string) =>
@@ -612,6 +621,89 @@ test('all keys are on one page, and those that do two things come first', async 
   )
   await type(labelled('Search all settings'), 'key')
   expect(text('.at-logbar h2')).toBe('Magic Lamp')
+})
+
+test('keys that are held with another one belong to it', async () => {
+  const mods = structuredClone(MODS)
+  const [lamp, rain] = mods.mods.map(({ pages }) => pages[0].settings)
+  const number = { kind: 'number', whole: true, place: 'plugin' } as const
+  const key = { kind: 'key', place: 'plugin' } as const
+  // O with Shift, which other settings say.
+  const held: ModSetting['with'] = [
+    ['openShift', [[1, 42]]],
+    ['openCtrl', [[1, 29]]],
+  ]
+  lamp.push(own({ ...key, id: 'open', title: 'Open', value: 24, default: 24, with: held }))
+  lamp.push(own({ ...number, id: 'openShift', title: 'With Shift', value: 1, default: 1 }))
+  lamp.push(own({ ...number, id: 'openCtrl', title: 'With Ctrl', value: 0, default: 0 }))
+  // Both as one text.
+  rain.push(own({ ...key, id: 'pour', title: 'Pour', value: '54+24', combo: true }))
+  rain.push(own({ ...key, id: 'stop', title: 'Stop', value: 24 }))
+  // Only the game can change this one, but it still does something.
+  rain.push(own({ ...key, id: 'dry', title: 'Dry', value: 38, place: 'game' }))
+  const { sent } = await open({ mods })
+  await act(async () => lineOf('All keys')!.click())
+  const says = (name: string) => row(name).querySelector('kbd')?.textContent
+  // Which of the two Shift keys it is does not matter.
+  expect(groups()).toEqual([
+    ['Keys that do more than one thing', 'Lamp key', 'Dry', 'Open', 'Pour', 'Rain key'],
+    ['Other keys', 'Stop'],
+  ])
+  expect([says('Open'), says('Pour'), says('Stop')]).toEqual([
+    'Left Shift + O',
+    'Right Shift + O',
+    'O',
+  ])
+  expect(row('Open').textContent).toContain('Also used by Quiet Rain (“Pour”)')
+  expect(row('Open').textContent).toContain('On the same key: O is “Stop” in Quiet Rain.')
+  expect(row('Open').querySelector('.back')).toBeNull()
+  expect(row('Stop').textContent).not.toContain('Also used')
+  expect(row('Stop').textContent).toContain(
+    'Left Shift + O is “Open” in Magic Lamp and Right Shift + O is “Pour” in Quiet Rain',
+  )
+  const hit = (name: string, code: string, type = 'keydown') =>
+    act(async () => {
+      const event = new KeyboardEvent(type, { code, bubbles: true, cancelable: true })
+      row(name).querySelector('button')!.dispatchEvent(event)
+    })
+  const start = (name: string) => act(async () => row(name).querySelector('button')!.click())
+  await start('Open')
+  await hit('Open', 'ControlRight')
+  expect(row('Open').querySelector('button')!.textContent).toBe('Right Ctrl + …')
+  await hit('Open', 'KeyV')
+  expect(says('Open')).toBe('Left Ctrl + V')
+  await press('Undo Open')
+  expect(says('Open')).toBe('Left Shift + O')
+  expect(status()).toContain('all saved.')
+  await start('Open')
+  await hit('Open', 'KeyV')
+  expect(says('Open')).toBe('V')
+  await act(async () => changed()!.click())
+  expect(row('Open').textContent).toContain('Was Left Shift + O. Default: Left Shift + O')
+  await act(async () => lineOf('All keys')!.click())
+  await start('Pour')
+  await hit('Pour', 'ControlLeft')
+  await hit('Pour', 'ShiftLeft')
+  await hit('Pour', 'F5')
+  expect(says('Pour')).toBe('Left Ctrl + Left Shift + F5')
+  // Shift alone, and nothing is held with a key that can only be one.
+  await start('Pour')
+  await hit('Pour', 'ShiftLeft')
+  await hit('Pour', 'ShiftLeft', 'keyup')
+  expect(says('Pour')).toBe('Left Shift')
+  await start('Stop')
+  await hit('Stop', 'ShiftLeft')
+  expect(says('Stop')).toBe('Left Shift')
+  await start('Pour')
+  await hit('Pour', 'ShiftLeft')
+  await hit('Pour', 'KeyB')
+  await saveAll()
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([
+    ['open', '47'],
+    ['openShift', '0'],
+    ['stop', '42'],
+    ['pour', '42+48'],
+  ])
 })
 
 test('two keys that the author of a mod made the same are no mistake', async () => {
@@ -1278,6 +1370,7 @@ test('names from files become words, and all others stay as they are', () => {
   const words = {
     ...{ bShowNumbers: 'Show numbers', fMaxHP: 'Max HP', uHotkeyDXScanCode: 'Hotkey DX scan code' },
     ...{ max_size: 'Max size', MaxSize: 'Max size', strName: 'Name', enableAE: 'Enable AE' },
+    ...{ lines: 'Lines' },
   }
   for (const [name, shown] of Object.entries(words))
     expect(nameOf({ title: name, id: 'x' })).toBe(shown)
