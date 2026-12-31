@@ -162,6 +162,7 @@ The tool **NPC looks** gives adult NPCs a shape of the body, a skin and tattoos 
 - A press on a name in the windows of NPC clothing and NPC looks says who decides the clothes, the shape, the skin and the tattoos of this person, and why (`ui/features/Person.tsx`). The request `person` asks both programs with `why`. It goes by the lists that are saved, deployed or not. Without a list of NPC looks that part is left out, but the clothes are always there, because other mods give some too. Both programs refuse whoever is not surely an adult, and then there is only that sentence.
 - A problem that another tool can repair has `open`, with the kind of that tool and maybe a place in it. The window shows a button for it if that tool is there (`opener` in `App.tsx`).
 - **Any skin mod is a choice.** Most skin mods have the same files, so the game folder only has those of the one that wins. The program gets a list with the skin files of each mod (`skins` in `looks.rs`), and names the ones that the looks need at a new place. Atrium puts them into `Looks Output`. The library has each file only once.
+- Tattoos have small pictures (`tattooPictures`): the texture on a plain ground, never on a body. They are in the library beside those of clothes, and a new texture gets a new one.
 - For each shape, skin and tattoo the program says which file it is from, and Atrium turns that into the name of the mod (`mod`).
 - The tests use `crates/storage/examples/atrium-looks.rs`.
 

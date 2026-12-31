@@ -2,7 +2,7 @@
 //! turns them into files for its engine in the game. It is not a part of Atrium. Without it, the
 //! window for that is not there.
 use crate::{
-    clothing::{self, Files, Ready},
+    clothing::{self, in_window, Files, Ready, OVER},
     health::winner,
     helper::Helper,
     library,
@@ -20,6 +20,7 @@ use std::{
     fmt::Write,
     fs,
     path::{Path, PathBuf},
+    process::Command,
     thread,
 };
 
@@ -60,6 +61,16 @@ impl Rules {
     fn is_empty(&self) -> bool {
         !self.everybody && !self.heights && self.rules.is_empty() && self.player.is_none()
     }
+}
+
+/// What a tattoo looks like, on a plain ground and never on a body.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Picture {
+    texture: String,
+    /// The program says the name of the file. The window gets what is in it.
+    file: Option<String>,
+    /// Why there is none.
+    why: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -219,6 +230,28 @@ impl Store {
         })
     }
 
+    /// Pictures of tattoos by their textures, as the program names them.
+    pub(crate) fn tattoo_pictures(
+        &mut self,
+        program: Option<PathBuf>,
+        target: &Target,
+        textures: &[String],
+    ) -> Result<Vec<Picture>> {
+        let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, false)?;
+        let folder = self.pictures()?;
+        let list = ready.folder.path().join("textures.txt");
+        fs::write(&list, textures.join("\n"))?;
+        let mut command = Command::new(&ready.program);
+        command.arg("picture").arg(&ready.data);
+        command.arg(list).arg(&folder);
+        command.arg("--over").arg(ready.folder.path().join(OVER));
+        let mut all: Vec<Picture> = ready.parse(&ready.ask(command)?)?;
+        for file in all.iter_mut().flat_map(|picture| &mut picture.file) {
+            *file = in_window(&folder.join(&*file))?;
+        }
+        Ok(all)
+    }
+
     /// Makes a mod of the files for these rules and turns it on in the profile, in place of the
     /// last one. Without rules the caller has to turn that one off.
     pub(crate) fn keep_looks(
@@ -368,16 +401,17 @@ mod tests {
             (&none["needed"], &none["plan"], &none["saved"]),
             (&json!(false), &Value::Null, &Value::Null)
         );
-        let farmers = json!({ "name": "Farmers", "npcs": 2, "women": 2, "men": 0 });
+        let farmers = json!({ "name": "Farmers", "npcs": 2, "women": 1, "men": 1 });
         assert_eq!(none["groups"][1], farmers);
         let rough = json!({ "name": "Rough", "sexes": ["female"], "fits": true, "mod": "Rough" });
         assert_eq!(none["skins"][1], rough);
         assert_eq!(none["presets"][0]["mod"], "Fair");
         // Nobody knows from where it is.
-        assert_eq!(
-            none["paints"][0],
-            json!({ "name": "Leaf", "places": ["hands"] })
-        );
+        let leaf = json!({
+            "name": "Leaf", "places": ["hands"], "sexes": ["female"], "fits": true,
+            "texture": "textures\\leaf.dds"
+        });
+        assert_eq!(none["paints"][0], leaf);
 
         let all = ask(&mut world, &guards()).unwrap();
         assert_eq!(all["needed"], true);
@@ -627,6 +661,20 @@ mod tests {
         let names: Vec<_> = skins.map(|skin| skin["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["Rough", "Oak"]);
         assert_eq!(now["plan"]["npcs"][0]["skin"], "Rough, Oak");
+    }
+
+    #[test]
+    fn tattoos_have_pictures() {
+        let mut world = world();
+        let textures = ["textures\\leaf.dds", "textures\\gone.dds"];
+        let (target, all) = (world.target(), textures.map(String::from));
+        let pictures = world.store.tattoo_pictures(stand_in(), &target, &all);
+        let (none, leaf) = (Value::Null, "data:image/png;base64,MA==");
+        let expected = json!([
+            { "texture": textures[0], "file": leaf, "why": none },
+            { "texture": textures[1], "file": none, "why": "is not there" },
+        ]);
+        assert_eq!(json!(pictures.unwrap()), expected);
     }
 
     #[test]

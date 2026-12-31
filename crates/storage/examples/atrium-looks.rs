@@ -11,6 +11,9 @@ const GROUPS: [&str; 2] = ["Guards", "Farmers"];
 
 fn main() {
     let mut args: Vec<_> = env::args().skip(1).collect();
+    if args[0] == "picture" {
+        return pictures(&args);
+    }
     let mut list = |what: &str| {
         let at = args.iter().position(|arg| arg == what).unwrap();
         let list: Vec<_> = args.drain(at..at + 2).collect();
@@ -49,7 +52,7 @@ fn main() {
                 }
                 skin
             };
-            let group = |name| json!({ "name": name, "npcs": 2, "women": 2, "men": 0 });
+            let group = |name| json!({ "name": name, "npcs": 2, "women": 1, "men": 1 });
             let answer = json!({
                 "groups": GROUPS.map(group),
                 "presets": [
@@ -57,7 +60,8 @@ fn main() {
                     { "name": "Old", "sex": "male", "fits": false }
                 ],
                 "skins": skins.iter().map(skin).collect::<Vec<_>>(),
-                "paints": [{ "name": "Leaf", "places": ["hands"], "file": "Not there.esp" }]
+                "paints": [{ "name": "Leaf", "places": ["hands"], "file": "Not there.esp",
+                    "sexes": ["female"], "fits": true, "texture": "textures\\leaf.dds" }]
             });
             println!("{answer}");
         }
@@ -151,4 +155,24 @@ fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
         "rules": counts, "left_out": 1, "notes": [], "needs": needs,
         "problems": needs.iter().map(problem).collect::<Vec<_>>(), "npcs": npcs
     })
+}
+
+/// Writes the number of the texture instead of a picture.
+fn pictures(args: &[String]) {
+    let [_, data, list, output, over, _] = args else {
+        panic!("{args:?}")
+    };
+    assert!(over == "--over" && Path::new(data).is_dir());
+    fs::create_dir_all(output).unwrap();
+    let list = fs::read_to_string(list).unwrap();
+    let picture = |(at, texture): (usize, &str)| {
+        if texture.contains("gone") {
+            return json!({ "texture": texture, "why": "is not there" });
+        }
+        let file = format!("tattoo {at}.png");
+        fs::write(Path::new(output).join(&file), at.to_string()).unwrap();
+        json!({ "texture": texture, "file": file })
+    };
+    let all: Value = list.lines().enumerate().map(picture).collect();
+    println!("{all}");
 }

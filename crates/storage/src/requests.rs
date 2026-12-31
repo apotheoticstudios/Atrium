@@ -250,6 +250,11 @@ pub enum Request {
         target: Target,
         rules: looks::Rules,
     },
+    /// Pictures of tattoos by their textures.
+    TattooPictures {
+        target: Target,
+        textures: Vec<String>,
+    },
     /// Makes a mod of the rules.
     KeepLooks {
         target: Target,
@@ -648,6 +653,9 @@ impl Store {
             }
             Request::Looks { target, rules } => {
                 json!(self.looks(looks::PROGRAM.find(), &target, rules)?)
+            }
+            Request::TattooPictures { target, textures } => {
+                json!(self.tattoo_pictures(looks::PROGRAM.find(), &target, &textures)?)
             }
             Request::KeepLooks { target, rules } => {
                 let program = looks::PROGRAM.find();

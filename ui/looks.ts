@@ -25,6 +25,14 @@ export type LooksRules = {
   /** Adults are up to 4 percent smaller or taller, always the same for each of them. */
   heights?: boolean
 }
+/** A tattoo on a plain ground, never on a body. */
+export type TattooPicture = {
+  texture: string
+  /** For `src` of an image. */
+  file: string | null
+  /** Why there is none. */
+  why: string | null
+}
 /** What the program for looks says about the deployed profile. */
 export type Looks = {
   /** What is deployed is not what the rules give now. */
@@ -35,8 +43,16 @@ export type Looks = {
   presets: { name: string; sex: Sex; fits: boolean; mod?: string }[]
   /** `now` is the one that everybody has without a list. */
   skins: { name: string; sexes: Sex[]; fits: boolean; mod?: string; now?: boolean }[]
-  /** `sexes` and `fits` go by the names. Without them a tattoo is for all. */
-  paints: { name: string; places: string[]; mod?: string; sexes?: Sex[]; fits?: boolean }[]
+  /** `sexes` and `fits` go by the names. Without them a tattoo is for all. `texture` is for its
+   * picture. */
+  paints: {
+    name: string
+    places: string[]
+    mod?: string
+    sexes?: Sex[]
+    fits?: boolean
+    texture?: string
+  }[]
   /** Null without rules. */
   plan: {
     /** How many people get something of each rule. */

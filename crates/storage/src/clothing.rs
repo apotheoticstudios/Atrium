@@ -19,7 +19,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     thread,
     time::Duration,
@@ -45,8 +45,8 @@ pub(crate) const SUBJECT: &str = "Clothing";
 /// The rules, in the mod with the clothing. So a copy of a profile has them too.
 pub(crate) const LIST: &str = "Atrium clothing.json";
 /// The files that are not deployed yet.
-const OVER: &str = "over.txt";
-/// Pictures of clothes, in the library. Each has a name of its own that never means another one.
+pub(crate) const OVER: &str = "over.txt";
+/// Pictures of clothes and tattoos, in the library. Each has a name of its own that never means another one.
 const PICTURES: &str = "pictures";
 /// More of them than a window ever shows at once. They need about 100 MB.
 const MOST_PICTURES: usize = if cfg!(test) { 9 } else { 6000 };
@@ -211,11 +211,7 @@ impl Store {
         things: &[String],
     ) -> Result<Vec<Picture>> {
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, false)?;
-        let folder = self.1.join(PICTURES);
-        // shortcut: this forgets all of them, also new ones. Drop the oldest if that is ever slow.
-        if fs::read_dir(&folder).is_ok_and(|all| all.count() > MOST_PICTURES) {
-            fs::remove_dir_all(&folder)?;
-        }
+        let folder = self.pictures()?;
         let list = ready.folder.path().join("things.txt");
         fs::write(&list, things.join("\n"))?;
         let mut command = ready.command("picture");
@@ -223,11 +219,20 @@ impl Store {
         let mut all: Vec<Picture> = ready.parse(&ready.ask(command)?)?;
         for picture in &mut all {
             for file in [&mut picture.men, &mut picture.women].into_iter().flatten() {
-                let png = base64(&fs::read(folder.join(&*file))?);
-                *file = format!("data:image/png;base64,{png}");
+                *file = in_window(&folder.join(&*file))?;
             }
         }
         Ok(all)
+    }
+
+    /// Where the pictures of clothes and tattoos are.
+    pub(crate) fn pictures(&self) -> Result<PathBuf> {
+        let folder = self.1.join(PICTURES);
+        // shortcut: this forgets all of them, also new ones. Drop the oldest if that is ever slow.
+        if fs::read_dir(&folder).is_ok_and(|all| all.count() > MOST_PICTURES) {
+            fs::remove_dir_all(&folder)?;
+        }
+        Ok(folder)
     }
 
     /// Whether these files are not the ones in the mod with this subject that is on, and the rules
@@ -385,6 +390,11 @@ impl Store {
     }
 }
 
+/// A picture as the window can show it.
+pub(crate) fn in_window(png: &Path) -> Result<String> {
+    Ok(format!("data:image/png;base64,{}", base64(&fs::read(png)?)))
+}
+
 fn base64(bytes: &[u8]) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -404,7 +414,7 @@ fn base64(bytes: &[u8]) -> String {
 
 pub(crate) struct Ready {
     helper: &'static Helper,
-    program: PathBuf,
+    pub program: PathBuf,
     pub data: PathBuf,
     /// For the load order, the rules and what the program writes.
     pub folder: TempDir,
@@ -473,7 +483,6 @@ mod tests {
         Action,
     };
     use serde_json::json;
-    use std::path::Path;
 
     const ESP: &str = "Atrium clothing.esp";
     const INI: &str = "~Atrium clothing_DISTR.ini";
