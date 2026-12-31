@@ -7,6 +7,7 @@ mod http;
 mod issues;
 mod key;
 mod links;
+mod pieces;
 mod speed;
 #[cfg(test)]
 mod tests;

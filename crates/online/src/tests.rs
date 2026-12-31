@@ -16,7 +16,7 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex,
+        mpsc, Arc, Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -43,18 +43,19 @@ pub(crate) fn reply(status: u16, headers: &str, body: impl Into<Vec<u8>>) -> Rep
         pause: Duration::ZERO,
     }
 }
-/// The rest of a file from the position that the request asks for, or all of it.
+/// The part of a file that the request asks for, or all of it.
 fn file(request: &str, body: &[u8], tag: &str) -> Reply {
     let tagged = format!("etag: \"{tag}\"\r\n");
     let same = field(request, "if-range").is_some_and(|sent| sent == format!("\"{tag}\""));
     match field(request, "range").filter(|_| same) {
         Some(range) => {
-            let start: usize = range[6..range.len() - 1].parse().unwrap();
-            let (end, total) = (body.len() - 1, body.len());
+            let (start, end) = range[6..].split_once('-').unwrap();
+            let start: usize = start.parse().unwrap();
+            let (end, total) = (end.parse().unwrap_or(body.len() - 1), body.len());
             let headers = format!("{tagged}content-range: bytes {start}-{end}/{total}\r\n");
-            reply(206, &headers, &body[start..])
+            reply(206, &headers, &body[start..=end])
         }
-        None => reply(200, &tagged, body),
+        None => reply(200, &format!("{tagged}accept-ranges: bytes\r\n"), body),
     }
 }
 pub(crate) fn field<'a>(request: &'a str, name: &str) -> Option<&'a str> {
@@ -512,7 +513,7 @@ fn shop(
 ) -> (Server, Arc<Api>) {
     nexus(move |path, request| {
         let host = field(request, "host").unwrap();
-        match path {
+        match path.split('?').next().unwrap() {
             "7.json" => reply(
                 200,
                 "",
@@ -687,6 +688,144 @@ fn a_paused_download_goes_on_after_a_restart() {
     let requests = server.requests.lock().unwrap();
     let range = field(requests.last().unwrap(), "range").unwrap();
     assert_eq!(range, format!("bytes={}-", before.done));
+}
+
+/// Enough for several connections.
+const LARGE: usize = 3_050_000;
+fn large() -> &'static [u8] {
+    static LARGE_FILE: OnceLock<Vec<u8>> = OnceLock::new();
+    LARGE_FILE.get_or_init(|| contents(LARGE))
+}
+/// Without printing all of it.
+fn same(path: &Path, expected: &[u8]) {
+    let found = fs::read(path).unwrap();
+    let other = found.iter().zip(expected).position(|(a, b)| a != b);
+    assert_eq!((found.len(), other), (expected.len(), None));
+}
+fn ranges(server: &Server) -> Vec<String> {
+    let requests = server.requests.lock().unwrap();
+    let ranges = requests.iter().filter_map(|r| field(r, "range"));
+    ranges.map(str::to_owned).collect()
+}
+
+#[test]
+fn a_large_file_comes_over_several_connections() {
+    let (server, api) = shop(PLAIN, &["cdn"], |_, request| Reply {
+        pause: Duration::from_millis(20),
+        ..file(request, large(), "a")
+    });
+    let setup = Setup::new(api);
+    let started = Instant::now();
+    setup.downloads.add(7, 8, None).unwrap();
+    let mut last = 0;
+    let ready = setup.wait(|_, event| match event {
+        Event::Ready(ready) => Some(ready),
+        Event::Progress { done, total, .. } => {
+            assert!(last <= done && done <= total);
+            last = done;
+            None
+        }
+        _ => None,
+    });
+    let took = started.elapsed();
+    same(&ready.path, large());
+    let md5 = md5(&ready.path, &AtomicBool::new(false)).unwrap();
+    assert_eq!(setup.downloads.sums(&ready.path).unwrap().md5, md5);
+    // The first piece comes with the first answer, which has no range.
+    let mut asked = ranges(&server);
+    asked.sort_by_key(|range| {
+        range[6..]
+            .split_once('-')
+            .unwrap()
+            .0
+            .parse::<u32>()
+            .unwrap()
+    });
+    assert_eq!(asked.len(), 15);
+    assert_eq!(asked[0], "bytes=200000-399999");
+    assert_eq!(asked[14], "bytes=3000000-3049999");
+    let alone = Duration::from_millis(20) * (LARGE / (64 * 1024)) as u32;
+    println!("{took:?} instead of {alone:?}");
+
+    // Nexus Mods limits free accounts, which come here with a link of the website.
+    setup.downloads.imported(&ready.path);
+    server.paths();
+    let link = "nxm://skyrimspecialedition/mods/7/files/8?key=k&expires=4102444800&user_id=1";
+    setup.downloads.add(7, 8, pass(link)).unwrap();
+    same(&setup.ready().path, large());
+    assert_eq!(ranges(&server), [""; 0]);
+}
+
+#[test]
+fn several_connections_can_fail_and_change_their_mind() {
+    // Each of them breaks off once in a while.
+    let (server, api) = shop(PLAIN, &["cdn"], |_, request| {
+        let whole = file(request, large(), "a");
+        let cut = whole.cut.min(130_000);
+        Reply { cut, ..whole }
+    });
+    let setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    same(&setup.ready().path, large());
+    assert!(ranges(&server).contains(&"bytes=330000-399999".into()));
+
+    // This server only allows one.
+    let (server, api) = shop(PLAIN, &["cdn"], |_, request| {
+        match field(request, "range").is_some_and(|range| !range.ends_with('-')) {
+            true => reply(503, "", ""),
+            false => file(request, large(), "a"),
+        }
+    });
+    let setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    same(&setup.ready().path, large());
+    assert!(ranges(&server).last().unwrap().ends_with('-'));
+
+    // The file changes while its pieces arrive.
+    let new = || [&b"new"[..], large()].concat();
+    let calls = Mutex::new(0);
+    let (_server, api) = shop(PLAIN, &["cdn"], move |_, request| {
+        let mut calls = calls.lock().unwrap();
+        *calls += 1;
+        match *calls {
+            1..=6 => file(request, large(), "a"),
+            _ => file(request, &new(), "b"),
+        }
+    });
+    let setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    same(&setup.ready().path, &new());
+}
+
+#[test]
+fn several_connections_go_on_after_a_restart() {
+    let (server, api) = shop(PLAIN, &["cdn"], |_, request| Reply {
+        pause: Duration::from_millis(20),
+        ..file(request, large(), "a")
+    });
+    let mut setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    setup.wait(|_, event| {
+        matches!(
+            event,
+            Event::Progress {
+                done: 700_000..,
+                ..
+            }
+        )
+        .then_some(())
+    });
+    setup.downloads.pause("7-8").unwrap();
+    setup.restart();
+    let before = setup.only();
+    assert!(before.state == State::Paused && before.done > 0 && before.done < LARGE as u64);
+    // What is there is the beginning of the file, without gaps.
+    let part = fs::read(setup.dir.path().join("7-8").join("part")).unwrap();
+    assert!(large().starts_with(&part) && part.len() as u64 == before.done);
+    server.requests.lock().unwrap().clear();
+    setup.downloads.resume("7-8").unwrap();
+    same(&setup.ready().path, large());
+    assert!(ranges(&server).contains(&format!("bytes={}-", before.done)));
 }
 
 const PAGE: &str = "https://mods.example/files/1";

@@ -5,6 +5,7 @@ use crate::{
     api::{Api, Revision, LINK_EXPIRED},
     http::{self, OFFLINE, UNEXPECTED},
     links::Pass,
+    pieces::{Rest, Source, LEAST},
     speed::Meter,
     Failure, Result,
 };
@@ -366,7 +367,7 @@ pub fn md5(path: &Path, stop: &AtomicBool) -> Result<String> {
 }
 
 /// Reads the start and the total of `bytes 100-199/200`.
-fn content_range(text: &str) -> Option<(u64, u64)> {
+pub(crate) fn content_range(text: &str) -> Option<(u64, u64)> {
     let (range, total) = text.strip_prefix("bytes ")?.split_once('/')?;
     let (start, _) = range.split_once('-')?;
     Some((start.parse().ok()?, total.parse().ok()?))
@@ -820,10 +821,16 @@ impl Downloads {
         let part = folder.join(PART);
         let mut best = length(&part);
         let (mut server, mut damaged) = (0, false);
+        // How often several connections may break off before one has to do. Nexus Mods limits the
+        // speed of a free account, which gets mods with a pass and can also get a collection.
+        let mut chances: u8 = match pass.is_none() && collection.is_none() {
+            true => 3,
+            false => 0,
+        };
         let mut sum = Sum::default();
         loop {
             let from = &mirrors[server % mirrors.len()];
-            let received = self.receive(&part, from, &mut details, &mut sum, stop);
+            let received = self.receive(&part, from, &mut details, &mut sum, chances > 0, stop);
             let Err(failure) = received.and_then(|()| {
                 details.sums = std::mem::take(&mut sum).finish(&part.symlink_metadata()?);
                 self.complete(&part, details.clone(), stop)
@@ -843,6 +850,10 @@ impl Downloads {
                 // everything starts over.
                 server += 1;
             }
+            chances = match failure.code == UNEXPECTED.code {
+                true => 0,
+                false => chances.saturating_sub(1),
+            };
             // The servers stop accepting their addresses after a few hours.
             let expired = failure.code == LINK_EXPIRED.code;
             self.pause_after(failure, id, &mut tries, stop)?;
@@ -1120,13 +1131,14 @@ impl Downloads {
         Ok(())
     }
 
-    /// Fetches what is missing of the file.
+    /// Fetches what is missing of the file, over `several` connections if that is worth it.
     fn receive(
         &self,
         part: &Path,
         server: &Url,
         details: &mut Details,
         sum: &mut Sum,
+        several: bool,
         stop: &AtomicBool,
     ) -> Result<()> {
         let mut done = length(part);
@@ -1180,13 +1192,23 @@ impl Downloads {
         tempfile::tempfile_in(&self.folder)?.set_len(missing)?;
 
         let id = details.id();
-        let mut body = answer.into_body().into_reader();
+        let ranges = answer.status() == 206 || header("accept-ranges") == Some("bytes");
+        let known = details.partial.as_ref();
+        let validator = known.and_then(|known| known.validator.clone());
+        let validator = validator.filter(|_| several && ranges && missing >= LEAST);
+        let rest = validator.map(|validator| Rest {
+            server: server.clone(),
+            validator,
+            from: done,
+            total,
+        });
+        let mut source = Source::new(answer, rest);
         let mut buffer = vec![0; 128 * 1024];
         let (mut told, mut first) = (None::<Instant>, true);
         let mut counted = done;
-        let mut count = |done| {
-            let (now, bytes) = (self.second(), done - counted);
-            counted = done;
+        let mut count = |done: u64| {
+            let (now, bytes) = (self.second(), done.saturating_sub(counted));
+            counted += bytes;
             self.meter().add(now, bytes);
             self.with(&id, |entry| {
                 entry.done = done;
@@ -1199,13 +1221,15 @@ impl Downloads {
             }
             if told.is_none_or(|told| told.elapsed() >= TICK) {
                 told = Some(Instant::now());
+                let done = done + source.ahead();
                 count(done)?;
                 let id = id.clone();
                 (self.tell)(Event::Progress { id, done, total });
             }
-            match body.read(&mut buffer) {
+            match source.read(&mut buffer) {
                 Ok(0) if done == total => break Ok(()),
-                Ok(0) | Err(_) => break Err(OFFLINE),
+                Ok(0) => break Err(OFFLINE),
+                Err(failure) => break Err(failure),
                 Ok(n) if n as u64 > total - done => return Err(self.start_over(part)),
                 Ok(n) => {
                     // The connection is back.
