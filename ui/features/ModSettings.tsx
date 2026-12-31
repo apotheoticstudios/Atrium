@@ -329,22 +329,33 @@ type Props = {
   /** What Atrium says meanwhile. */
   children?: ReactNode
 }
+/** Nobody reads these as words. */
+const SHORT = /\b(hud|ui|npc|fov|fps|xp|mcm)(s?)\b/gi
 /** Files have names such as `bShowNumbers` or `max_size`, with a letter for the kind before them. */
 export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   // In a save, the ID is its place in the menu.
   const name = plain(title).replace(/\s*:$/, '') || (id.includes('\t') ? 'Without a name' : id)
   // The last one is a word as in `lines`, since shorter ones can stand for something, as `xp`.
-  const isFromFile = /^[a-z]+([A-Z_]|\d+[A-Z_])\w*$|^[A-Z][a-z\d]+[A-Z_]\w*$|^[a-z]{4,}$/.test(name)
+  const isFromFile =
+    /^[a-z]+([A-Z_]|\d+[A-Z_])\w*$|^[A-Z][a-z\d]+[A-Z_]\w*$|^[a-z]{4,}$|^[A-Z][a-z]{2,}\d+$/.test(
+      name,
+    )
   if (!isFromFile) return name
   const words = name
     .replace(/^([bfirsu]|str)(?=[A-Z])/, '')
     .replace(/_+/g, ' ')
-    .replace(/([a-z\d])(?=[A-Z])/g, '$1 ')
+    .replace(/([a-z]|\d(?=[A-Z][a-z]))(?=[A-Z])/g, '$1 ')
     .replace(/([A-Z])(?=[A-Z][a-z])/g, '$1 ')
     .replace(/ [A-Z](?=[a-z])/g, (start) => start.toLowerCase())
+    .replace(/([a-z]{3})(?=\d)/g, '$1 ')
+    .replace(SHORT, (_, short: string, s: string) => short.toUpperCase() + s)
     .trim()
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
+
+/** The headline above a setting. Those of files are names too, such as `[SkillCaps]`. */
+const groupOf = ({ group, place }: ModSetting) =>
+  place === 'plugin' ? nameOf({ title: group, id: '' }) : plain(group)
 
 /** Saving goes on after its window was closed. By the ID of the profile. */
 const RUNNING = new Map<string, Promise<void>>()
@@ -892,7 +903,8 @@ export function ModSettings({
     (menu: ModMenu, page: string, setting: ModSetting, wanted: string) => {
       const { title, help, group, id } = setting
       const key = setting.kind === 'key' ? inWords(setting, wholeOf(menu, setting, valueOf)) : ''
-      const all = [nameOf(setting), title, help, group, page, id, key].join('\n').toLowerCase()
+      const names = [nameOf(setting), groupOf(setting), title, group]
+      const all = [...names, help, page, id, key].join('\n').toLowerCase()
       return isSetting(setting) && wanted.split(/\s+/).every((word) => all.includes(word))
     },
     [valueOf, wholeOf],
@@ -1869,7 +1881,7 @@ function Columns({
   return (
     <ul className="at-facts game" data-marked={marked || undefined}>
       {settings.map((setting, i) => {
-        const title = plain(setting.group)
+        const title = groupOf(setting)
         const isNew = isPlaced ? setting.head !== undefined : title !== last
         last = title
         return (
@@ -2216,7 +2228,7 @@ function Settings({
 }) {
   const groups: { title: string; settings: ModSetting[] }[] = []
   for (const setting of settings) {
-    const title = [above, plain(setting.group)].filter(Boolean).join(' · ')
+    const title = [above, groupOf(setting)].filter(Boolean).join(' · ')
     if (groups.at(-1)?.title !== title) groups.push({ title, settings: [] })
     groups.at(-1)!.settings.push(setting)
   }
