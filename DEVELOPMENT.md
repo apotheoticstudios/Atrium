@@ -386,7 +386,7 @@ This is a test version for a personal API key. Signing in through the browser co
 - Never log a full address, since it can have a key in it. `bare` takes the query off.
 - The list of sites is kept in the page, like the theme (`ui/sites.ts`).
 
-No test opens a real window. To try the whole app with its four tools on a Mac, use `node tools/together/mac.mjs start`: it builds it with another `identifier`, starts it with its own `HOME` and a made-up world, and can press, read and take pictures. How is at the top of that file.
+No test opens a real window. To try the whole app with its four tools on a Mac, use `node tools/together/mac.mjs start`: it builds it with another `identifier`, starts it with its own `HOME` and a made-up world, and can press, read and take pictures. How is at the top of that file. Whoever opens a window, a browser tab or a server closes it as soon as the check is done, at the latest before the turn ends. That window also closes by itself after ten minutes without use.
 
 ## Load order
 

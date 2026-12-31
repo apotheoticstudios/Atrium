@@ -10,6 +10,9 @@
 //   node tools/together/mac.mjs play            leaves behind what a game would, for the clothes and looks saved before
 //   node tools/together/mac.mjs stop
 //
+// Close it with `stop` as soon as the check is done. After ten minutes without a script or a picture it closes by
+// itself, and also when the session or the terminal that opened it is gone.
+//
 // A script can use, all with await: press(name, where?), type(name, text), until(text), words(), sleep(ms),
 // size(width, height).
 //   do "await press('Tools'); await press('Run NPC clothing'); return words()"
@@ -37,6 +40,7 @@ const home = join(root, 'target/mac')
 const port = 4300 + (createHash('sha256').update(root).digest().readUInt16LE() % 600)
 const at = `http://127.0.0.1:${port}`
 const [command, given] = process.argv.slice(2)
+const PATIENCE = 10 * 60_000
 
 /** Runs in the window. It asks this program for scripts, because nothing can reach into a window of WebKit. */
 async function driver() {
@@ -125,8 +129,22 @@ const read = async (stream) => {
   return all
 }
 
+/** The Claude session that this was started from, if there is one. */
+function sessionOf(pid = process.ppid) {
+  if (pid <= 1) return
+  const said = execFileSync('ps', ['-o', 'ppid=,comm=', '-p', pid], { encoding: 'utf8' }).trim()
+  return said.endsWith('/claude') ? pid : sessionOf(parseInt(said))
+}
+function isGone(pid) {
+  try {
+    return !process.kill(pid, 0)
+  } catch {
+    return true
+  }
+}
+
 /** `world` is another one for each new world. What the page kept of the last one would mislead it. */
-function serve(world) {
+function serve(world, session) {
   const kinds = {
     '.html': 'text/html',
     '.js': 'text/javascript',
@@ -138,6 +156,7 @@ function serve(world) {
   const asked = []
   const waiting = new Map()
   let next, window
+  let used = Date.now()
   const hand = () => {
     if (next && asked.length) {
       next.end(JSON.stringify(asked.shift()))
@@ -157,6 +176,10 @@ function serve(world) {
     if (path === '/try/ask') {
       const id = crypto.randomUUID()
       waiting.set(id, answer)
+      answer.on('close', () => {
+        waiting.delete(id)
+        used = Date.now()
+      })
       asked.push({ id, script: await read(question) })
       return hand()
     }
@@ -165,7 +188,10 @@ function serve(world) {
       waiting.get(JSON.parse(said).id)?.end(said)
       return answer.end()
     }
-    if (path === '/try/window') return answer.end(String(window.pid))
+    if (path === '/try/window') {
+      used = Date.now()
+      return answer.end(String(window.pid))
+    }
     if (path === '/try/stop') {
       answer.end()
       return window.kill()
@@ -186,10 +212,23 @@ function serve(world) {
   return (opened) => {
     window = opened
     window.on('exit', (code) => process.exit(code ?? 0))
+    for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM']) process.on(signal, () => window.kill())
+    const close = (why) => {
+      console.log(`Atrium closes, since ${why}.`)
+      window.kill()
+    }
+    setInterval(() => {
+      if (session && isGone(session)) close('the session that opened it is gone')
+      // A script that still runs is use too.
+      else if (!waiting.size && Date.now() - used > PATIENCE)
+        close('nobody used it for ten minutes')
+    }, 10_000)
   }
 }
 
 function start() {
+  // Before the build, while the shell that started this is still there.
+  const session = sessionOf()
   const run = (program, args, env) =>
     execFileSync(program, args, { cwd: root, stdio: 'inherit', env: { ...process.env, ...env } })
   // Atrium only opens once for each name.
@@ -233,7 +272,7 @@ function start() {
     const world = join(import.meta.dirname, 'world.py')
     run('python3', [world, library, join(examples, 'bridge'), join(examples, 'mesh'), given ?? ''])
   }
-  const opened = serve(statSync(library).birthtimeMs)
+  const opened = serve(statSync(library).birthtimeMs, session)
   opened(
     spawn(join(programs, 'atrium'), {
       stdio: 'inherit',
