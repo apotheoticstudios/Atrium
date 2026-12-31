@@ -68,6 +68,46 @@ test('changes save themselves, survive a restart and can be undone', async () =>
   expect(labelled('Oak').getAttribute('aria-checked')).toBe('false')
 })
 
+test('a mod held at the edge of the list keeps the list scrolling until it is dropped', async () => {
+  await twoMods()
+  await mount()
+  await visit('mods')
+  const list = query('.at-modlist')
+  const [first, second] = list.querySelectorAll('.at-mod')
+  const by: number[] = []
+  // The page in tests has no sizes: the list ends at 100, and the pointer is always over Snow.
+  list.getBoundingClientRect = () => new DOMRect(0, 0, 300, 100)
+  list.scrollBy = ((_: number, y: number) => void by.push(y)) as typeof list.scrollBy
+  document.elementFromPoint = () => second
+  const grip = first.querySelector<HTMLElement>('.at-grip')!
+  grip.setPointerCapture = () => {}
+  const point = (type: string, clientY: number) => {
+    const event = new MouseEvent(type, { bubbles: true, clientY })
+    return act(async () => {
+      grip.dispatchEvent(Object.assign(event, { isPrimary: true }))
+    })
+  }
+  await point('pointerdown', 60)
+  await point('pointermove', 60)
+  await wait(100)
+  expect(by).toEqual([])
+  await point('pointermove', 95)
+  await wait(200)
+  expect(by.length).toBeGreaterThan(2)
+  expect(Math.min(...by)).toBeGreaterThanOrEqual(0)
+  expect(second.className).toContain('landing')
+
+  await point('pointerup', 95)
+  const count = by.length
+  await wait(100)
+  expect(by).toHaveLength(count)
+  await saved()
+  const names = [...document.querySelectorAll('.at-modlist .at-mod .name')].map(
+    (e) => e.textContent,
+  )
+  expect(names).toEqual(['Snow', 'Oak'])
+})
+
 test('a search or another order hides the handles and changes nothing', async () => {
   await twoMods()
   await mount()
