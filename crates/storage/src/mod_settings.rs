@@ -1045,7 +1045,7 @@ mod tests {
         let first = world.rows.remove(0);
         let versions: Vec<_> = (1..=7).map(|at| version(&mut world, at)).collect();
         world.rows.insert(0, first);
-        let mut earlier = |world: &mut World, row| {
+        let earlier = |world: &mut World, row| {
             world.rows[0] = row;
             world.save();
             let target = world.target();

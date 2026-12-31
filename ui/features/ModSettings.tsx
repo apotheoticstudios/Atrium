@@ -707,6 +707,10 @@ export function ModSettings({
     )
   const busy = off ?? (state || undefined)
   const sum = changedOf(all.mods)
+  const unsaved = [...refused.keys()].flatMap((key) => {
+    const line = byId.get(key)
+    return line ? [`“${nameOf(line.setting)}” of ${plain(line.menu.title)}`] : []
+  })
   const kept = all.mods.flatMap(({ pages }) =>
     pages.flatMap(({ settings }) => settings.filter(({ kept }) => kept)),
   )
@@ -760,14 +764,12 @@ export function ModSettings({
       state={
         error || refused.size ? (
           <span className="warning" role="alert">
-            {error ||
-              refused.get('') ||
-              `${count(refused.size, 'change')} not saved. The reason is beside each.`}
+            {error || refused.get('') || `Not saved: ${list(unsaved)}. The reason is beside it.`}
           </span>
         ) : (
           busy ||
           (waiting.length
-            ? `${count(waiting.length, 'change')}. Save to use them from the next launch.`
+            ? `${count(waiting.length, 'change')}. Save to use ${waiting.length > 1 ? 'them' : 'it'} from the next launch.`
             : saved
               ? 'Saved for the next launch.'
               : sum
@@ -785,7 +787,7 @@ export function ModSettings({
           <button
             className="at-btn t-strong primary"
             disabled={!waiting.length || !!busy}
-            {...hint(busy ?? (waiting.length ? undefined : 'Change a setting first'))}
+            {...hint(busy ?? (waiting.length || saved ? undefined : 'Change a setting first'))}
             onClick={() => void saveAll()}
           >
             Save
@@ -945,7 +947,7 @@ export function ModSettings({
           <>
             <Part
               title="Share your settings"
-              about="Makes one mod with them, for a collection. Your choices in the other tools go in too."
+              about="Makes one mod with all your changes, for a collection."
               aside={
                 <Tool
                   off={busy ?? (waiting.length ? 'Save your changes first' : undefined)}

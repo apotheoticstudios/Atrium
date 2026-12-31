@@ -361,7 +361,7 @@ test('a refused value says why, and waits for a better one', async () => {
   expect(sent).toEqual([{ name: 'Lamp', id: 'fSize', value: 'big' }])
   const says = () => row('Size').querySelector('[role=alert]')?.textContent
   expect(says()).toBe('Size must be a number from 0 to 2.5.')
-  expect(status()).toBe('1 change not saved. The reason is beside each.')
+  expect(status()).toBe('Not saved: “Size” of Magic Lamp. The reason is beside it.')
   expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('big')
   expect(button('Save')!.disabled).toBe(false)
   // The next one is a number again, and what was right before is no change.
