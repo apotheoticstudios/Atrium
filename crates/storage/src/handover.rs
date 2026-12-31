@@ -3,7 +3,8 @@
 //!
 //! - What was there before is kept and comes back when the profile leaves the game.
 //! - The record is saved before a file is written, and every file is replaced in one step. A file
-//!   that still is what it was before is never taken for a change of the game.
+//!   that still is what it was before is never taken for a change of the game. So the one from
+//!   before comes back between the texts of two records.
 //! - INI files are compared by setting, and load orders by plugin. Only what the game changed goes
 //!   into the profile. A load order that lost most of its plugins is damage and is not taken over.
 //! - A profile without an INI file of its own uses the shared one.
@@ -109,6 +110,14 @@ pub(crate) fn write(path: &Path, text: &[u8]) -> Result<()> {
         logs::error(format!("Writing {name}: {error}"));
         WRITE_PROTECTED.about(name)
     })
+}
+/// Makes a file that has the text `now` what it was before.
+fn put(path: &Path, now: Option<&[u8]>, original: Option<&[u8]>) -> Result<()> {
+    match original {
+        _ if now == original => Ok(()),
+        Some(original) => write(path, original),
+        None => Ok(fs::remove_file(path)?),
+    }
 }
 
 impl Store {
@@ -303,6 +312,11 @@ impl Store {
                 }
                 continue;
             };
+            // What is there now was in the last record. If Atrium stops before it writes the new
+            // text, it would look like a change of the game, which the original never does.
+            if old.is_some() && now.as_ref() != Some(&text) {
+                put(&path, now.as_deref(), original.as_deref())?;
+            }
             self.record(&Handed {
                 path: path.clone(),
                 profile: target.id.clone(),
@@ -514,12 +528,7 @@ impl Store {
     }
     fn put_back(&self, handed: &Handed, now: Option<&[u8]>) -> Result<Option<FileChange>> {
         let original = handed.original.as_deref();
-        if now != original {
-            match original {
-                Some(original) => write(&handed.path, original)?,
-                None => fs::remove_file(&handed.path)?,
-            }
-        }
+        put(&handed.path, now, original)?;
         let sql = "DELETE FROM handed_over WHERE path=?1";
         self.0.execute(sql, [handed.path.to_string_lossy()])?;
         self.note_outside();

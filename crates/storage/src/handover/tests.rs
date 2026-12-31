@@ -428,3 +428,69 @@ fn no_settings_are_replaced_without_a_record_of_them() {
     assert_eq!(now[0].2.as_deref(), Some(&b"*Old.esp\r\n"[..]));
     assert_eq!(noted, now);
 }
+
+#[test]
+fn what_could_not_be_written_is_no_change_of_the_game() {
+    let mut lab = Lab::new();
+    let files = [("Oak.esp", &plugin(0, &[])), ("Ash.esp", &plugin(0, &[]))];
+    lab.world
+        .add("Trees", &files.map(|(name, text)| (name, &text[..])));
+    lab.write("Skyrim.ini", "[A]\nshared=1\n");
+    lab.write("Plugins.txt", "*Old.esp\r\n");
+    let own = |lab: &mut Lab, value: &str| {
+        let change = IniChange {
+            file: "Skyrim.ini".into(),
+            section: "A".into(),
+            key: "own".into(),
+            value: Some(value.into()),
+        };
+        lab.world
+            .store
+            .set_ini(&lab.world.target(), &[change])
+            .unwrap();
+    };
+    own(&mut lab, "1");
+    lab.hand_over();
+
+    let names = ["Skyrim.ini", "Plugins.txt"].map(|name| lab.path(name));
+    let protect = |on: bool| {
+        // Windows looks at the file and a Mac at its folder.
+        for path in names.iter().flat_map(|path| [path, path.parent().unwrap()]) {
+            let mut permissions = fs::metadata(path).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(on);
+            fs::set_permissions(path, permissions).unwrap();
+        }
+    };
+    let blocked = lab.world.store.catalogue();
+    let blocked = blocked.with_extension("deployed-partial");
+    for (value, protected) in [("2", true), ("3", false)] {
+        own(&mut lab, value);
+        let lines = [("Oak.esp", value == "2"), ("Ash.esp", value == "3")];
+        let lines = lines.map(|(name, enabled)| Line {
+            name: name.into(),
+            enabled,
+        });
+        lab.world.plugins(Some(lines.to_vec())).unwrap();
+        let target = lab.world.target();
+        match protected {
+            true => protect(true),
+            false => fs::create_dir(&blocked).unwrap(),
+        }
+        for _ in 0..2 {
+            assert!(lab.beside().hand_over(&target, &lab.places).is_err());
+        }
+        match protected {
+            true => protect(false),
+            false => fs::remove_dir(&blocked).unwrap(),
+        }
+        lab.hand_over();
+        assert_eq!(lab.world.store.saved_lines("default").unwrap(), lines);
+        let ini = format!("[A]\r\nown={value}\r\n");
+        assert_eq!(lab.read("Skyrim.ini").unwrap(), ini);
+        assert_eq!(fs::read_to_string(lab.mine("ini/Skyrim.ini")).unwrap(), ini);
+    }
+    lab.beside().give_back().unwrap();
+    assert_eq!(lab.read("Skyrim.ini").unwrap(), "[A]\nshared=1\n");
+    assert_eq!(lab.read("Plugins.txt").unwrap(), "*Old.esp\r\n");
+}
