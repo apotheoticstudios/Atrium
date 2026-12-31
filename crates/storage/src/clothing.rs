@@ -67,6 +67,9 @@ pub struct Rules {
     /// Only clothes that cover more of the body than they leave bare.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     covered: bool,
+    /// How many women and men wear which types of clothes, for those whom no rule is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    general: Option<Value>,
     /// The record of the profile, only for the program and in the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     people: Option<People>,
@@ -99,8 +102,23 @@ pub struct Clothing {
 struct Choices {
     /// Rules that dress everybody.
     everyone: Vec<Value>,
+    /// All types of clothes, with their names.
+    types: Value,
     groups: Vec<Value>,
     mods: Vec<Value>,
+    /// All adults, also those whom no rule is about.
+    npcs: Vec<Adult>,
+}
+#[derive(Debug, Deserialize, Serialize)]
+struct Adult {
+    #[serde(flatten)]
+    who: Who,
+    /// The outfit that they wear without any rules.
+    #[serde(default)]
+    wears: Option<String>,
+    /// The game makes others from this one, and nobody meets it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    placeholder: bool,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Plan {
@@ -113,12 +131,21 @@ struct Plan {
     /// What stays away because it covers too little.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bare: Vec<Value>,
+    /// How many people wear each type because of `general` in the rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    general: Option<Value>,
+    /// Each piece of what somebody gets, by the ID of the outfit.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    looks: BTreeMap<String, Vec<Value>>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Dressed {
     #[serde(flatten)]
     who: Who,
     rule: String,
+    /// "outfit" or "piece", which goes on top of what they wear.
+    #[serde(default)]
+    what: String,
     gets: Named,
     /// The game makes several people of this one, and some of them wear one of these instead.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -522,7 +549,7 @@ impl Ready {
     /// Who gets what, and the files for it by their keys. None of these without rules. If nobody
     /// gets anything, only the list is there, for later.
     fn write(&self, rules: &Rules) -> Result<(Option<Plan>, Files)> {
-        if rules.rules.is_empty() {
+        if rules.rules.is_empty() && rules.general.is_none() {
             return Ok(Default::default());
         }
         let [list, output] = [LIST, "output"].map(|name| self.folder.path().join(name));
@@ -724,6 +751,26 @@ mod tests {
         let gown = json!([{ "id": "0x804~Wool.esp", "name": "Gown", "men": false, "women": true }]);
         assert_eq!(bare(&mut world, &covered), gown);
         assert_eq!(bare(&mut world, &both), Value::Null);
+    }
+
+    #[test]
+    fn the_sliders_need_no_rules() {
+        let mut world = world();
+        let nothing = json!(Rules::default());
+        assert_eq!(nothing.get("general"), None);
+        let general = json!({ "women": { "light/elven": 20 }, "men": {}, "others": true });
+        let rules = json!({ "rules": [], "general": general });
+        let rules: Rules = serde_json::from_value(rules).unwrap();
+        let all = ask(&mut world, &rules).unwrap();
+        assert_eq!(all["types"]["mains"][0]["id"], "light");
+        let (plan, looks) = (&all["plan"], &all["plan"]["looks"]);
+        assert_eq!(plan["general"]["women"]["types"]["light/elven"], 1);
+        assert_eq!(looks["0x800"][0]["place"], "body");
+        assert_eq!(keep(&mut world, &rules).unwrap().made, Made::Added);
+        deploy(&mut world);
+        let now = ask(&mut world, &Rules::default()).unwrap();
+        assert_eq!(now["saved"]["general"], general);
+        assert_eq!(ask(&mut world, &rules).unwrap()["needed"], false);
     }
 
     #[test]

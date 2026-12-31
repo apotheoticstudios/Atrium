@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
-import type { Clothing, ClothingRules } from '../clothing'
+import type { Clothing, ClothingRules, ClothingTypes, Garment } from '../clothing'
 import type { LooksPlayed } from '../looks'
 import type { Desk } from '../requests'
 import type { NexusSource } from '../types'
@@ -36,7 +36,7 @@ const status = () => text('.at-bench :is(footer, .none) > [role=status]')
 /** What Tools says about it. */
 const state = () => text('.at-toollist [data-id]:has([aria-label="Edit NPC clothing"]) .status')
 const select = (label: string) => labelled<HTMLSelectElement>(label)
-/** What is in the list below this title, or of people. */
+/** What is in the list below this title, or of all people. */
 const lines = (title?: string) => {
   const parts = [...document.querySelectorAll('.at-pane .part')]
   const part = title && parts.find((part) => part.querySelector('h3')!.textContent === title)
@@ -74,9 +74,20 @@ const wardrobe = () =>
 async function sort(mod: string, kind: string) {
   await open('Your mods')
   await press(mod)
-  await choose(`What ${mod} is`, kind)
+  await type(select(`Type of ${mod}`), kind)
 }
-const find = (name: string) => type(labelled('Find somebody'), name)
+async function find(name: string) {
+  await open('People')
+  await type(labelled('Find a person or a faction'), name)
+}
+/** Moves a slider, and lets it go. */
+const slide = (label: string, to: number) =>
+  act(async () => {
+    const input = labelled<HTMLInputElement>(label)
+    const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!
+    set!.call(input, String(to))
+    for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true }))
+  })
 /** The program has looked at the last change. */
 const looked = () => until(() => !status().startsWith('Looking'))
 
@@ -132,14 +143,15 @@ test('one press dresses everyone, and nothing changes before the second one', as
   expect(status()).toBe('2 people get new clothes once you save.')
   expect(state()).toBe('Not saved yet')
   expect(document.querySelector('[aria-label="Tools, clothes not saved yet"]')).not.toBeNull()
-  expect(lines('Groups')).toEqual([
-    ['Guards', 'Same kind as now', '1 of 2 people'],
-    ['Farmers', 'Same kind as now', '1 of 2 people'],
+  await open('People')
+  expect(lines('Factions and groups')).toEqual([
+    ['Guards', 'As in General', '1 of 2 people'],
+    ['Farmers', 'As in General', '1 of 2 people'],
   ])
   await find('of the')
   expect(lines()).toEqual([
-    ['First of the Guards (Guards)', 'One of these, by your list: Silk.esp, Wool.esp; Robe'],
-    ['First of the Farmers (Farmers)', 'One of these, by your list: Silk.esp, Wool.esp; Robe'],
+    ['First of the Guards (Guards)', 'One of these, by your list: Silk.esp and Wool.esp, Robe'],
+    ['First of the Farmers (Farmers)', 'One of these, by your list: Silk.esp and Wool.esp, Robe'],
     ['Second of the Guards (Guards)', 'Keeps their clothes: They can follow you.'],
     ['Second of the Farmers (Farmers)', 'Keeps their clothes: They can follow you.'],
   ])
@@ -170,12 +182,12 @@ test('each group can have something else, or nothing', async () => {
   await until(() => status().startsWith('2 people'))
   await open('Farmers')
   await press('New clothes for Farmers')
-  expect(text('.at-pane')).toBe('They wear their own clothes from the game.')
+  expect(text('.at-pane')).toContain('They wear their own clothes from the game.')
   await open('Guards')
-  expect(chosen('Clothes for Guards')).toEqual(['Automatic'])
-  expect(chosen('Mods for Guards')).toEqual(['All new clothes'])
+  expect(chosen('Clothes for Guards')).toEqual(['As in General'])
   const go = hold('clothing')
   await choose('Clothes for Guards', 'Fine clothes')
+  expect(chosen('Mods for Guards')).toEqual(['All new clothes'])
   await choose('Mods for Guards', 'Wool')
   // What is on the page is still about the old list.
   expect(status()).toBe('Looking at who gets what')
@@ -186,7 +198,7 @@ test('each group can have something else, or nothing', async () => {
   expect(status()).toBe('1 person gets new clothes once you save.')
   expect(lines()[0]).toEqual([
     'First of the Guards',
-    'One of these, by your list: Wool.esp, fine; Robe',
+    'One of these, by your list: Wool.esp and fine, Robe',
   ])
   expect(document.querySelectorAll('nav .ln.own')).toHaveLength(1)
   await press('Save and deploy')
@@ -237,10 +249,10 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
   expect(lines()).toEqual([
     ['First of the Guards (Guards)', 'Keeps their clothes: You chose it.', 'Never changes'],
     ['Second of the Guards (Guards)', 'Keeps their clothes: You chose it.', 'Never changes'],
-    ['First of the Farmers (Farmers)', 'One of these, by your list: Silk.esp, Wool.esp; Robe'],
+    ['First of the Farmers (Farmers)', 'One of these, by your list: Silk.esp and Wool.esp, Robe'],
     ['Second of the Farmers (Farmers)', 'Keeps their clothes: They can follow you.'],
   ])
-  await open('Everyone')
+  await open('General')
   expect(followers()).toBe('Off')
   await press('New clothes for followers')
   await until(() => followers() === 'On')
@@ -272,12 +284,9 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   const kept = JSON.parse(localStorage.getItem('atrium.clothing')!) as Record<string, ClothingRules>
   expect(kept.default!.rules.map(({ name }) => name)).toEqual(['Guards', 'Farmers'])
   expect(tile('Clothes for Guards', 'Robes').disabled).toBe(true)
-  expect(tile('Clothes for Guards', 'Robes').dataset.hint).toBe('None of these mods has robes')
+  expect(tile('Clothes for Guards', 'Robes').dataset.hint).toBe('These mods have no robes')
   await open('Your mods')
-  expect(wardrobe()[0]).toEqual([
-    'Silk',
-    '2 fine clothes. Not sure about 1: its name says fine and simple.',
-  ])
+  expect(wardrobe()[0]).toEqual(['Silk', 'Fine clothes: 2. 1 without a type.'])
   await press('Clothes of Silk')
   await press('Silk')
   expect(text('.at-pane')).toBe('Nobody gets clothes of this mod.')
@@ -289,7 +298,7 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   await press('Clothes of Wool')
   await looked()
   expect(status()).toBe('Nobody gets new clothes with this list.')
-  await open('Everyone')
+  await open('General')
   expect(text('.at-pane .part li')).toBe('There is no mod with clothes.')
   // The list can be saved all the same, for when these clothes are back.
   expect(button('Save and deploy')).toBeDefined()
@@ -299,7 +308,7 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   expect((button('Dress everyone') as HTMLButtonElement).disabled).toBe(true)
   await open('Your mods')
   await press('Clothes of Silk')
-  await sort('Silk', 'Robes')
+  await sort('Silk', 'robes')
   await open('Guards')
   await press('New clothes for Guards')
   await looked()
@@ -339,6 +348,24 @@ test('changes of the profile are deployed first', async () => {
   expect(read()).toContain('Silk.esp, Wool.esp')
 })
 
+const TYPES: ClothingTypes = {
+  mains: [
+    ...['heavy Heavy armor', 'light Light armor', 'strong Strong armor', 'robes Robes'],
+    ...['fine Fine clothes', 'simple Simple clothes', 'hats Hats and hoods', 'cloaks Cloaks'],
+    'under Underwear and nightwear',
+  ].map((one) => {
+    const [id, ...name] = one.split(' ')
+    return { id: id!, name: name.join(' '), top: ['hats', 'cloaks'].includes(id!) }
+  }),
+  styles: [
+    { id: 'elven', name: 'Elven', of: ['heavy', 'light'] },
+    { id: 'mage', name: 'Mage', of: ['robes'] },
+  ],
+}
+/** This many things of a mod. */
+const some = (n: number, mod: string, name: string): Garment[] =>
+  Array.from({ length: n }, (_, i) => ({ id: `0x9${name}${i}~${mod}`, name: `${name} ${i}` }))
+const things = { clothes: {}, unsorted: {}, left_out: 0 }
 const PLAN: Clothing = {
   needed: true,
   distributor: true,
@@ -349,26 +376,35 @@ const PLAN: Clothing = {
     kinds: [],
   })),
   groups: [{ name: 'Guards', npcs: 150 }],
+  types: TYPES,
   mods: [
-    { name: 'Skyrim.esm', game: true, worn: 900, kinds: { fine: 90 }, unsure: {} },
-    { name: 'Worn.esp', game: false, worn: 1, kinds: { heavy: 1200 }, unsure: {} },
-    { name: 'New.esp', game: false, worn: 0, kinds: { strong: 1, robes: 2 }, unsure: {} },
     {
-      name: 'Odd.esp',
-      game: false,
-      worn: 0,
-      kinds: {},
-      unsure: { 'its name says fine and simple': 3 },
+      ...{ ...things, name: 'Skyrim.esm', game: true, worn: 900 },
+      clothes: { fine: some(9, 'Skyrim.esm', 'Fine') },
     },
-    { name: 'Sword.esp', game: false, worn: 0, kinds: {}, unsure: {} },
+    {
+      ...{ ...things, name: 'Worn.esp', game: false, worn: 1 },
+      clothes: { heavy: some(1200, 'Worn.esp', 'Plate') },
+    },
+    {
+      ...{ ...things, name: 'New.esp', game: false, worn: 0 },
+      clothes: { strong: some(1, 'New.esp', 'Glass'), robes: some(2, 'New.esp', 'Robe') },
+    },
+    {
+      ...{ ...things, name: 'Odd.esp', game: false, worn: 0 },
+      unsorted: { 'nothing in its name says what it is': some(3, 'Odd.esp', 'Odd') },
+    },
+    { ...things, name: 'Sword.esp', game: false, worn: 0 },
   ],
+  npcs: [],
   plan: {
     problems: [],
     npcs: Array.from({ length: 150 }, (_, i) => ({
       id: `0x${i}`,
       other_records: [],
       name: `Guard ${i}`,
-      rule: 'Guards',
+      rule: 'General',
+      group: 'Guards',
       gets: { id: '0x800~Plate.esp', name: 'Plate' },
     })),
     not: [],
@@ -395,7 +431,9 @@ async function made(
       sent.push(body.rules)
       const is = plan(body.rules)
       if (typeof is === 'string') throw { code: 'CLOTHING', message: is }
-      return body.rules.rules.length ? is : { ...is, plan: null, needed: !!is.saved }
+      return body.rules.rules.length || body.rules.general
+        ? is
+        : { ...is, plan: null, needed: !!is.saved }
     }
     if (type === 'clothingPictures') return draw((body as unknown as { things: string[] }).things)
     if (type === 'clothingModel') return model!(body)
@@ -443,18 +481,21 @@ test('it says who came near in the last game, and what went wrong there', async 
   played = null
 })
 
+/** What the first press on the main button says. */
+const ALL = { women: {}, men: {}, others: true }
+
 test('it only offers groups that are in the game, and finds somebody in a long list', async () => {
   const sent = await made(() => PLAN)
   expect(status()).toBe('1 mod has clothes that nobody wears yet.')
   await open('Your mods')
   expect(wardrobe()).toEqual([
-    ['New', '1 strong armour, 2 robes'],
-    ['Worn', '1,200 heavy armour. 1 person may wear it already.'],
-    ['Odd', 'Not sure about 3: its name says fine and simple.'],
+    ['New', 'Robes: 2 and strong armor: 1.'],
+    ['Worn', 'Heavy armor: 1,200. 1 person may wear it already.'],
+    ['Odd', '3 without a type.'],
   ])
   await press('Dress everyone')
   await looked()
-  expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Guards'])
+  expect(sent.at(-1)).toEqual({ rules: [], clothes: {}, general: ALL })
   expect(status()).toBe('150 people get new clothes once you save.')
   await open('Guards')
   expect(lines()).toHaveLength(100)
@@ -464,9 +505,9 @@ test('it only offers groups that are in the game, and finds somebody in a long l
   expect(lines()).toEqual([['Guard 149 (Guards)', 'Plate']])
   expect(text('.at-pane')).not.toContain('more. Search')
   await find('Lydia')
-  expect(text('.at-pane')).toBe('No adult in the groups that are on has this name.')
-  await sort('Odd', 'Fine clothes')
-  await sort('Odd', 'Automatic')
+  expect(text('.at-pane')).toBe('No adult has this name.')
+  await sort('Odd', 'fine')
+  await sort('Odd', '')
   await looked()
   expect(sent.at(-1)!.clothes).toEqual({})
   await press('Save and deploy')
@@ -538,28 +579,33 @@ test('what is turned off and on again is as it was, and the others can follow', 
   expect(await rules()).toEqual([])
   await press('New clothes for Guards')
   expect(await rules()).toEqual([['Guards', 'robes']])
-  await open('Everyone')
+  await open('General')
   await press('New clothes for everyone')
   expect(await rules()).toEqual([])
   await press('Dress everyone')
-  expect(await rules()).toEqual([['Jarls'], ['Guards', 'robes']])
+  expect(await rules()).toEqual([['Guards', 'robes']])
+  expect(sent.at(-1)!.general).toEqual(ALL)
   await open('Jarls')
   await press('New clothes for Jarls')
-  await open('Everyone')
+  await open('General')
+  await looked()
   await press('New clothes for everyone')
   await press('New clothes for everyone')
   expect(await rules()).toEqual([['Guards', 'robes']])
+  expect(sent.at(-1)!.general).toEqual({ ...ALL, keeps: ['Jarls'] })
+  await open('People')
   await press('Dress the others too')
-  expect(await rules()).toEqual([['Jarls'], ['Guards', 'robes']])
+  expect(await rules()).toEqual([['Guards', 'robes']])
+  expect(sent.at(-1)!.general).toEqual(ALL)
   expect(button('Dress the others too')).toBeUndefined()
 
   // A mod that Atrium is not sure about can be chosen as soon as somebody says what it is.
-  await sort('Odd', 'Fine clothes')
+  await sort('Odd', 'fine')
   await press('Clothes of Odd')
   await press('Clothes of Odd')
-  expect(chosen('What Odd is')).toEqual(['Fine clothes'])
+  expect(select('Type of Odd').value).toBe('fine')
   await open('Guards')
-  expect(tile('Mods for Guards', 'Odd').textContent).toContain('3 fine clothes')
+  expect(tile('Mods for Guards', 'Odd').textContent).toContain('Fine clothes: 3')
 })
 
 /** One mod with clothes that have pictures, and three people. */
@@ -568,8 +614,7 @@ const SHOP: Clothing = {
   everyone: PLAN.everyone.slice(1).map((one) => ({ ...one, uniform: true })),
   mods: [
     {
-      ...{ name: 'Shop.esp', game: false, worn: 0, kinds: { fine: 3 } },
-      ...{ unsure: { 'nothing says if it is fine or simple': 1, 'it is a hat': 1 } },
+      ...{ name: 'Shop.esp', game: false, worn: 0, left_out: 0 },
       clothes: {
         fine: [
           { id: '0x1~Shop.esp', name: 'SilkDressOutfit' },
@@ -578,8 +623,8 @@ const SHOP: Clothing = {
         ],
       },
       unsorted: {
-        'nothing says if it is fine or simple': [{ id: '0x4~Shop.esp', name: 'Coat' }],
-        'it is a hat': [{ id: '0x5~Shop.esp', name: 'Hat' }],
+        'it has pieces of several types': [{ id: '0x4~Shop.esp', name: 'Coat' }],
+        'it is one of a kind': [{ id: '0x5~Shop.esp', name: 'Hat', place: 'head' }],
       },
     },
   ],
@@ -613,7 +658,7 @@ test('clothes can be turned around in 3D, and without it the picture stays', asy
   )
   await press('Dress everyone')
   await open('Guards')
-  await choose('Clothes for Guards', 'Your pick')
+  await choose('Clothes for Guards', 'Specific outfits')
   await until(() => pictured('Velvet Coat'))
   await press('Turn Velvet Coat around')
   const id = '0x3~Shop.esp'
@@ -645,7 +690,7 @@ test('the keyboard stays on clothes when their picture arrives', async () => {
   )
   await press('Dress everyone')
   await open('Guards')
-  await choose('Clothes for Guards', 'Your pick')
+  await choose('Clothes for Guards', 'Specific outfits')
   const coat = tile('Outfits for Guards', 'Velvet Coat')
   await act(async () => coat.focus())
   await act(async () => arrive())
@@ -659,20 +704,23 @@ test('a group says who keeps their own clothes, and why', async () => {
   const why = 'can follow you, and keeps the gear that you give'
   const not = [{ id: '0x900', other_records: [], name: 'Lydia', rule: 'Guards', why }]
   const coat = { id: '0x3~Shop.esp', name: 'Velvet Coat' }
-  await made(({ rules }) => {
+  await made(({ rules, general }) => {
     const npcs = plan.npcs.slice(0, 100).flatMap((one) => {
       const own = rules.find(({ who }) => who.npcs?.includes(one.id))
       const rule = own?.name ?? 'Guards'
-      return own || rules.some(({ name }) => name === rule)
+      return own || !general?.keeps?.length
         ? [{ ...one, rule, group: 'Guards', or: own?.outfits?.[0] === coat.id ? [coat] : [] }]
         : []
     })
-    return { ...SHOP, groups: PLAN.groups, plan: { ...plan, npcs, not } }
+    const all = plan.npcs
+      .slice(0, 149)
+      .map(({ gets: _, rule: __, ...one }) => ({ ...one, wears: 'Rags' }))
+    return { ...SHOP, groups: PLAN.groups, npcs: all, plan: { ...plan, npcs, not } }
   })
   await press('Dress everyone')
   await looked()
   await open('Guards')
-  const kind = 'These mods have nothing of the kind that they wear now'
+  const kind = 'These mods have nothing of the type that they wear now'
   expect(text('.at-pane .part')).toContain(
     `Who keeps their own clothesCan follow you, and keeps the gear that you give: 1 person. ${kind}: 49 people.`,
   )
@@ -694,11 +742,10 @@ test('a group says who keeps their own clothes, and why', async () => {
   // They keep it if all others get their own clothes back.
   await open('Guards')
   await press('New clothes for Guards')
-  const left = 'They wear their own clothes from the game. Those below have a choice of their own.'
-  expect(text('.at-pane')).toContain(left)
   await looked()
-  expect(lines()).toEqual([['Guard 3', 'Own choice: Plate']])
-  expect(text('.at-pane')).toContain(left)
+  expect(text('.at-pane')).toContain('They wear their own clothes from the game.')
+  expect(lines()[0]).toEqual(['Guard 3', 'Own choice: Plate'])
+  expect(lines()).toContainEqual(['Guard 0', 'Their own clothes: Rags'])
   await press('New clothes for Guards')
   await open('Guard 3')
   await choose('Clothes for Guard 3', 'Velvet Coat')
@@ -727,7 +774,11 @@ test('a crowd with a choice of its own gets each outfit once, and whoever it is 
     ]
     const groups = [{ name: 'Guards', npcs: 9 }]
     const plan = { problems: [], npcs, not: [], as_picked: { Guards: 2 } }
-    return { ...SHOP, groups, plan }
+    // The game makes two more of the first of these. Nobody meets it.
+    const more = ['5', '6', '7', '8'].map((id) => ({
+      ...{ id, other_records: [], name: 'Thug', group: 'Guards', placeholder: id === '5' },
+    }))
+    return { ...SHOP, groups, npcs: more, plan }
   })
   await press('Dress everyone')
   await looked()
@@ -774,10 +825,9 @@ test('one person can get exactly one outfit, by its picture', async () => {
   await looked()
   expect(sent.at(-1)!.rules).toEqual([
     { name: 'Hilde', who: { npcs: ['1', '2'] }, mods: [], kinds: [], outfits: ['0x1~Shop.esp'] },
-    SHOP.everyone[0],
   ])
   // It is in the list at the left, and stays when all others get their own clothes back.
-  await open('Everyone')
+  await open('General')
   await press('New clothes for everyone')
   expect(text('.at-pane')).toContain('Hilde keeps what you chose')
   // One more press, and nobody has anything. It comes back with all others.
@@ -786,7 +836,8 @@ test('one person can get exactly one outfit, by its picture', async () => {
   expect(sent.at(-1)!.rules).toEqual([])
   await press('Dress everyone')
   await looked()
-  expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Hilde', 'Guards'])
+  expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Hilde'])
+  expect(sent.at(-1)!.general).toEqual(ALL)
   await press('New clothes for everyone')
   await open('Hilde')
   expect(chosen('Clothes for Hilde')).toEqual(['Silk Dress'])
@@ -828,9 +879,10 @@ test('what somebody takes back does not come again with the others', async () =>
   await open('Hilde')
   await choose('Clothes for Hilde', 'Automatic')
   expect(await names()).toEqual([])
-  await open('Everyone')
+  await open('General')
   await press('New clothes for everyone')
-  expect(await names()).toEqual(['Guards'])
+  expect(await names()).toEqual([])
+  expect(sent.at(-1)!.general).toEqual(ALL)
 })
 
 test('a group can wear what was picked for it, and single clothes can be for nobody', async () => {
@@ -841,23 +893,25 @@ test('a group can wear what was picked for it, and single clothes can be for nob
   }
   await press('Dress everyone')
   await open('Guards')
-  await choose('Clothes for Guards', 'Your pick')
+  await choose('Clothes for Guards', 'Specific outfits')
   expect(text('.at-pane')).toContain('Nothing changes before that.')
-  expect(await rule()).toEqual(SHOP.everyone[0])
+  expect(await rule()).toBeUndefined()
   await choose('Outfits for Guards', 'Velvet Coat')
   await choose('Outfits for Guards', 'Coat')
   const own = { ...SHOP.everyone[0], mods: [] }
   expect(await rule()).toEqual({ ...own, outfits: ['0x3~Shop.esp', '0x4~Shop.esp'] })
   expect(text('.at-pane')).toContain('so each hold gets one of these.')
   await choose('Outfits for Guards', 'Coat')
-  await open('Everyone')
+  await open('People')
   await looked()
-  expect(lines('Groups')).toEqual([['Guards', 'Your pick, 1 outfit', '2 of 150 people']])
+  expect(lines('Factions and groups')).toEqual([
+    ['Guards', 'Your choice: 1 outfit', '2 of 150 people'],
+  ])
   // Back and forth, nothing is lost.
   await open('Guards')
   await choose('Clothes for Guards', 'Fine clothes')
   expect(await rule()).toEqual({ ...SHOP.everyone[0], kinds: ['fine'] })
-  await choose('Clothes for Guards', 'Your pick')
+  await choose('Clothes for Guards', 'Specific outfits')
   expect(await rule()).toEqual({ ...own, kinds: [], outfits: ['0x3~Shop.esp'] })
   await choose('Outfits for Guards', 'Velvet Coat')
   expect(await rule()).toEqual({ ...SHOP.everyone[0], kinds: ['fine'] })
@@ -867,9 +921,9 @@ test('a group can wear what was picked for it, and single clothes can be for nob
   expect(tile('Fine clothes of Shop', 'Velvet Coat').textContent).toContain('For 2 people')
   await choose('Fine clothes of Shop', 'Silk Dress')
   expect(tile('Fine clothes of Shop', 'Silk Dress').textContent).toContain('Nobody wears it')
-  await type(select('What Hat is'), 'simple')
+  await type(select('Type of Coat'), 'simple')
   await looked()
-  const clothes = { '0x1~Shop.esp': null, '0x2~Shop.esp': null, '0x5~Shop.esp': 'simple' }
+  const clothes = { '0x1~Shop.esp': null, '0x2~Shop.esp': null, '0x4~Shop.esp': 'simple' }
   expect(sent.at(-1)!.clothes).toEqual(clothes)
   await open('Guards')
   expect(tile('Clothes for Guards', 'Fine clothes').textContent).toContain('1 outfit')
@@ -877,21 +931,19 @@ test('a group can wear what was picked for it, and single clothes can be for nob
   await open('Your mods')
   await press('Shop')
   await choose('Fine clothes of Shop', 'Silk Dress')
-  await type(select('What Hat is'), '')
+  await type(select('Type of Coat'), '')
   await looked()
   expect(sent.at(-1)!.clothes).toEqual({})
 })
 
-test('a cloak goes over what was picked, or over their own clothes', async () => {
-  const shop = SHOP.mods.at(-1)!
-  const cloak = { id: '0x6~Shop.esp', name: 'Fur Cloak' }
-  const cape = { id: '0x7~Shop.esp', name: 'Red Cape' }
-  const why = 'nothing says if it is fine or simple'
-  const unsorted = { ...shop.unsorted, [why]: [...shop.unsorted![why]!, cloak, cape] }
-  const mods = [
-    ...SHOP.mods.slice(0, -1),
-    { ...shop, title: 'The Shop', unsorted, cloaks: [cloak, cape] },
-  ]
+test('hats and gloves go with what was picked, or with their own clothes', async () => {
+  const [shop] = SHOP.mods
+  const cloak = { id: '0x6~Shop.esp', name: 'Fur Cloak', place: 'back' }
+  const cape = { id: '0x7~Shop.esp', name: 'Red Cape', place: 'back' }
+  const gloves = { id: '0x8~Shop.esp', name: 'Velvet Gloves', place: 'hands' }
+  const clothes = { fine: [...shop!.clothes.fine!, gloves], cloaks: [cloak, cape] }
+  const wing = { id: '0x9~Shop.esp', name: 'Harpy Wing', place: 'body' }
+  const mods = [{ ...shop!, title: 'The Shop', clothes, creatures: [wing], left_out: 4 }]
   const sent = await made(() => ({ ...SHOP, mods }))
   const picked = async () => {
     await looked()
@@ -900,37 +952,53 @@ test('a cloak goes over what was picked, or over their own clothes', async () =>
   await press('Dress everyone')
   await looked()
   await open('Guards')
-  await choose('Clothes for Guards', 'Your pick')
-  // It is no outfit of its own.
-  expect(choices('Outfits for Guards').join()).not.toContain('Cloak')
-  expect(choices('Cloak for Guards')).toEqual(['None', 'Fur CloakThe Shop', 'Red CapeThe Shop'])
-  await choose('Cloak for Guards', 'Fur Cloak')
+  expect(tile('Clothes for Guards', 'Fine clothes').textContent).toContain('2 outfits')
+  await choose('Clothes for Guards', 'Specific outfits')
+  // They are no outfits of their own.
+  expect(choices('Outfits for Guards').join()).not.toMatch(/Cloak|Gloves/)
+  expect(choices('More for Guards')).toEqual([
+    ...['None', 'Velvet GlovesThe Shop', 'Fur CloakThe Shop', 'Red CapeThe Shop', 'HatThe Shop'],
+  ])
+  await choose('More for Guards', 'Fur Cloak')
   expect(await picked()).toEqual([cloak.id])
-  expect(text('.at-pane')).toContain('with the cloak over them')
+  expect(text('.at-pane')).toContain('They keep the clothes of the game, with these on top.')
   await choose('Outfits for Guards', 'Velvet Coat')
-  await choose('Cloak for Guards', 'Red Cape')
+  await choose('More for Guards', 'Red Cape')
   expect(await picked()).toEqual(['0x3~Shop.esp', cloak.id, cape.id])
-  expect(tile('Clothes for Guards', 'Your pick').textContent).toContain('1 outfit, 2 cloaks')
-  await choose('Cloak for Guards', 'None')
+  expect(tile('Clothes for Guards', 'Specific outfits').textContent).toContain('1 outfit, 2 items')
+  await choose('More for Guards', 'None')
   expect(await picked()).toEqual(['0x3~Shop.esp'])
-  // One person has one cloak at most.
+  // One person has one thing for each place.
   await press('Hilde')
   await press('Choose clothes: Hilde')
-  await choose('Cloak for Hilde', 'Red Cape')
-  await choose('Cloak for Hilde', 'Fur Cloak')
-  expect(await picked()).toEqual([cloak.id])
+  await choose('More for Hilde', 'Red Cape')
+  await choose('More for Hilde', 'Velvet Gloves')
+  await choose('More for Hilde', 'Fur Cloak')
+  expect(await picked()).toEqual([gloves.id, cloak.id])
   expect(chosen('Clothes for Hilde')).toEqual(['Their own clothes'])
-  await choose('Cloak for Hilde', 'None')
+  await type(select('Where it is worn'), 'hands')
+  // What is chosen is always there.
+  expect(choices('More for Hilde').join()).not.toContain('Red Cape')
+  expect(chosen('More for Hilde')).toEqual(['Velvet Gloves', 'Fur Cloak'])
+  await choose('More for Hilde', 'None')
+  // What is made for creatures says so.
+  expect(tile('Clothes for Hilde', 'Harpy Wing').textContent).toContain('Made for creatures')
   await looked()
   expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Guards'])
   await open('Your mods')
   await press('The Shop')
-  expect(text('.at-pane')).toContain('Nobody gets one by itself.')
+  expect(text('.at-pane')).toContain('they can look broken on people.Harpy Wing')
+  expect(text('.at-pane')).toContain('4 things of this mod are not here')
+  // Below the name of the category, the subtypes are enough.
+  const names = [...select('Type of Velvet Coat').options].map(({ text }) => text)
+  expect(names).toEqual(expect.arrayContaining(['Fine clothes', 'Skimpy', 'Light armor · Skimpy']))
+  // The search finds what is in a mod, too.
+  await open('Your mods')
 })
 
 test('revealing clothes can stay away, and one of them can come back', async () => {
   const [shop] = SHOP.mods
-  const dress = shop!.clothes!.fine!.slice(0, 2)
+  const dress = shop!.clothes.fine!.slice(0, 2)
   const sent = await made((rules) => {
     const left = dress.filter(({ id }) => rules.covered && !rules.clothes[id])
     const bare = left.map((one) => ({ ...one, men: false, women: true }))
@@ -946,12 +1014,12 @@ test('revealing clothes can stay away, and one of them can come back', async () 
   await open('Guards')
   expect(lines()[0]).toEqual(['Hilde', 'Velvet Coat. Keeps Shield'])
   expect(tile('Clothes for Guards', 'Fine clothes').textContent).toContain('1 outfit')
-  await choose('Clothes for Guards', 'Your pick')
-  expect(tile('Outfits for Guards', 'Silk Dress').textContent).toContain('Covers too little')
-  expect(tile('Outfits for Guards', 'Velvet Coat').textContent).not.toContain('Covers')
-  await open('Everyone')
+  await choose('Clothes for Guards', 'Specific outfits')
+  expect(tile('Outfits for Guards', 'Silk Dress').textContent).toContain('Too revealing')
+  expect(tile('Outfits for Guards', 'Velvet Coat').textContent).not.toContain('Too')
+  await open('General')
   await press('1 outfit stays away')
-  const label = 'Clothes that cover too little'
+  const label = 'Revealing clothes'
   expect(text('.at-logbar h2')).toBe(label)
   expect(tile(label, 'Silk Dress').textContent).toContain('Only on women')
   expect(chosen(label)).toEqual([])
@@ -967,11 +1035,11 @@ test('revealing clothes can stay away, and one of them can come back', async () 
   await open('Your mods')
   await press('Shop')
   expect(chosen('Fine clothes of Shop')).toEqual(['Velvet Coat'])
-  expect(tile('Fine clothes of Shop', 'Silk Dress').textContent).toContain('Covers too little')
+  expect(tile('Fine clothes of Shop', 'Silk Dress').textContent).toContain('Too revealing')
   await choose('Fine clothes of Shop', 'Silk Dress')
   await looked()
   expect(chosen('Fine clothes of Shop')).toEqual(['Silk Dress', 'Velvet Coat'])
-  await open('Everyone')
+  await open('General')
   await press('New clothes for everyone')
   await looked()
   expect(button('Undo changes')).toBeUndefined()
@@ -986,7 +1054,7 @@ test('what comes back stays what the user said of its mod, and each mod has its 
   const mods = [shop!, { ...shop!, name: 'Other.esp', clothes: { fine: [other] }, unsorted: {} }]
   const coat = { id: '0x4~Shop.esp', name: 'Coat' }
   const sent = await made((rules) => {
-    const all = [...shop!.clothes!.fine!.slice(0, 2), coat, other]
+    const all = [...shop!.clothes.fine!.slice(0, 2), coat, other]
     const left = all.filter(({ id }) => rules.covered && !rules.clothes[id])
     const bare = left.map((one) => ({ ...one, men: true, women: true }))
     return { ...SHOP, mods, plan: { ...SHOP.plan!, bare } }
@@ -995,18 +1063,18 @@ test('what comes back stays what the user said of its mod, and each mod has its 
   await looked()
   await open('Your mods')
   await press('Shop')
-  await choose('What Shop is', 'Robes')
+  await type(select('Type of Shop'), 'robes')
   await looked()
-  await open('Everyone')
+  await open('General')
   await press('No revealing clothes')
   await looked()
   await press('3 outfits stay away')
-  const label = 'Clothes that cover too little'
+  const label = 'Revealing clothes'
   await choose(label, 'Coat')
   await looked()
   expect(sent.at(-1)!.clothes).toEqual({ 'Shop.esp': 'robes', [coat.id]: 'robes' })
   expect(chosen(label)).toEqual(['Coat'])
-  await open('Everyone')
+  await open('General')
   expect(button('2 outfits stay away')).toBeTruthy()
   // Without anybody to dress, nothing is known about it.
   await press('New clothes for everyone')
@@ -1020,9 +1088,8 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
     ...{ id, other_records: [], name: 'Bandit', woman, rule: 'Guards', gets },
   })
   const [shop] = SHOP.mods
-  const lace = 'it looks like something for the night, for swimming or below clothes'
   const both = {
-    'nothing says if it is fine or simple': [
+    'it has pieces of several types': [
       { id: '0x4~Shop.esp', name: 'Coat' },
       { id: '0x9~Shop.esp', name: 'CoatOutfit' },
     ],
@@ -1031,13 +1098,8 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
   const mods = [
     {
       ...shop!,
-      unsure: { ...shop!.unsure, [lace]: 1 },
-      clothes: { ...shop!.clothes, light: furs },
-      unsorted: {
-        ...shop!.unsorted,
-        [lace]: [{ id: '0x8~Shop.esp', name: 'Lace' }],
-        ...both,
-      },
+      clothes: { light: furs, ...shop!.clothes, under: [{ id: '0x8~Shop.esp', name: 'Lace' }] },
+      unsorted: { ...shop!.unsorted, ...both },
     },
   ]
   const problem = 'Rule "Bandit": You said that Velvet Coat is for nobody.'
@@ -1072,23 +1134,24 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
   // A word about the whole mod is also about what nobody was sure of, but not about underwear.
   await open('Your mods')
   await press('Shop')
-  await type(select('What Coat is'), 'heavy')
-  await sort('Shop', 'Robes')
+  await type(select('Type of Coat'), 'heavy')
+  await sort('Shop', 'robes')
   // What was said about it is still there after it was for nobody, for the piece and the outfit.
   const coats = () => ['0x4~Shop.esp', '0x9~Shop.esp'].map((id) => sent.at(-1)!.clothes[id])
-  await choose('Heavy armour of Shop', 'Coat')
+  await choose('Heavy armor of Shop', 'Coat')
   await looked()
   expect(coats()).toEqual([null, null])
-  await choose('Heavy armour of Shop', 'Coat')
+  await choose('Heavy armor of Shop', 'Coat')
   await looked()
   expect(coats()).toEqual(['heavy', 'heavy'])
   expect(chosen('Robes of Shop')).toEqual(['Fur Armor', 'Fur Armor', 'Silk Dress'])
   expect(tile('Robes of Shop', 'Velvet Coat').textContent).toContain('Nobody wears it')
-  expect(select('What Lace is').value).toBe('')
+  expect(select('Type of Lace').value).toBe('under')
+  expect(select('Type of Hat').value).toBe('')
   await open('Your mods')
   expect(wardrobe()[0]).toEqual([
     'Shop',
-    `1 heavy armour, 3 robes. Not sure about 1: it is a hat. Not sure about 1: ${lace}.`,
+    'Robes: 3, heavy armor: 1 and underwear and nightwear: 1. 1 without a type.',
   ])
 })
 
@@ -1140,8 +1203,8 @@ test('the arrow keys go through the tiles, and the Tab key stops once', async ()
     [...labelled('Clothes for Guards').querySelectorAll<HTMLElement>('[tabindex="0"]')].map(
       (tile) => tile.querySelector('.name')!.textContent,
     )
-  expect(stops()).toEqual(['Automatic'])
-  tile('Clothes for Guards', 'Automatic').focus()
+  expect(stops()).toEqual(['As in General'])
+  tile('Clothes for Guards', 'Specific outfits').focus()
   const key = (key: string) =>
     act(async () => {
       document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
@@ -1149,9 +1212,8 @@ test('the arrow keys go through the tiles, and the Tab key stops once', async ()
   await key('ArrowRight')
   // What cannot be chosen is no stop.
   expect(stops()).toEqual(['Fine clothes'])
-  await key('ArrowLeft')
-  await key('ArrowLeft')
-  expect(stops()).toEqual(['Your pick'])
+  await key('ArrowRight')
+  expect(stops()).toEqual(['As in General'])
 })
 
 test('a failure is in the window, and can be tried again', async () => {
@@ -1162,8 +1224,10 @@ test('a failure is in the window, and can be tried again', async () => {
 })
 
 test('a list that the program refuses can be cleared', async () => {
-  const sent = await made(({ rules }) => (rules.length ? 'Kind "fine" is unknown.' : PLAN))
-  await sort('Odd', 'Fine clothes')
+  const sent = await made(({ rules, general }) =>
+    rules.length || general ? 'Kind "fine" is unknown.' : PLAN,
+  )
+  await sort('Odd', 'fine')
   await press('Dress everyone')
   await until(() => status() === 'Kind "fine" is unknown.')
   await press('Clear the list')
@@ -1240,7 +1304,7 @@ test('a press on a name says who decides what somebody wears', async () => {
   await press(name)
   await until(() => card().startsWith('Clothes'))
   const later = 'This is how it is now. After you save:'
-  const gets = 'Silk.esp, Wool.esp. Keeps ShieldMany of themRobeSome of them'
+  const gets = 'Silk.esp and Wool.espBody: GownMany of themRobeSome of them'
   expect(card()).toBe('ClothesRags, their own' + 'Choose clothesNever change' + later + gets)
   await press('Save and deploy')
   await until(() => status().endsWith('it is saved.'))
@@ -1251,4 +1315,222 @@ test('a press on a name says who decides what somebody wears', async () => {
   expect(card()).toBe(`Clothes${own}. Else Rags, their ownChoose clothesNever change${gets}`)
   await press(name)
   expect(document.querySelector('.card')).toBeNull()
+})
+
+/** A mod with clothes of several types, for the sliders. */
+const RACK: Clothing = {
+  ...SHOP,
+  mods: [
+    {
+      ...{ name: 'Shop.esp', game: false, worn: 0, left_out: 0, unsorted: {} },
+      clothes: {
+        light: some(2, 'Shop.esp', 'Leather'),
+        'light/elven': some(3, 'Shop.esp', 'Leaf'),
+        'light/skimpy/elven': some(1, 'Shop.esp', 'Vine'),
+        'robes/skimpy': some(4, 'Shop.esp', 'Veil'),
+        fine: some(5, 'Shop.esp', 'Silk'),
+        hats: some(6, 'Shop.esp', 'Hat').map((one) => ({ ...one, place: 'head' })),
+      },
+    },
+  ],
+}
+
+test('the sliders say how many wear each type, and never more than all', async () => {
+  const share = (types: Record<string, number>) => ({ people: 200, all: 210, types, others: 3 })
+  const sent = await made(({ general }) => {
+    const plan = general && { women: share({ light: 31 }), men: share({}) }
+    return { ...RACK, plan: { ...RACK.plan!, general: plan } }
+  })
+  const general = async () => {
+    await looked()
+    return sent.at(-1)!.general
+  }
+  const names = (title: string) =>
+    [...labelled(title).querySelectorAll('li > :first-child')].map((name) => name.textContent)
+  const row = (label: string) => labelled(label).parentElement!.textContent
+  expect(names('Clothing types')).toEqual([
+    ...['', 'Light armor', 'Robes', 'Fine clothes', 'Skimpy clothes'],
+  ])
+  expect(names('On top of their clothes')).toEqual(['', 'Hats and hoods'])
+  // A slider alone changes nobody else.
+  await slide('Women: Light armor', 30)
+  expect(await general()).toEqual({ women: { light: 30 }, men: {}, others: false })
+  expect(row('Women: Light armor')).toBe('30%31 people')
+  await press('New clothes for everyone else')
+  expect((await general())!.others).toBe(true)
+  // Skimpy is one like all others.
+  await slide('Women: Skimpy clothes', 50)
+  await slide('Men: Skimpy clothes', 5)
+  // The subtypes are below their type, and stay there as long as they are used.
+  await press('Light armor')
+  expect(names('Clothing types').slice(1, 4)).toEqual(['Light armor', 'Elven', 'Skimpy'])
+  await slide('Women: Light armor · Elven', 90)
+  const women = { light: 30, skimpy: 50, 'light/elven': 20 }
+  expect(await general()).toEqual({ women, men: { skimpy: 5 }, others: true })
+  expect(text('.at-pane')).toContain('Women: 100 so far. Men: 5 so far.')
+  // What goes on top has its own share.
+  await slide('Women: Hats and hoods', 100)
+  await slide('Women: Light armor', 0)
+  expect((await general())!.women).toEqual({ skimpy: 50, 'light/elven': 20, hats: 100 })
+  // The mods have robes, but only skimpy ones.
+  expect(document.querySelector('[aria-label="Women: Robes"]')).toBeNull()
+  await press('Robes')
+  expect(labelled('Women: Robes · Skimpy')).toBeTruthy()
+  // Whoever has a rule of their own does not follow the sliders any more, until they do again.
+  await open('Guards')
+  await choose('Clothes for Guards', 'Fine clothes')
+  await looked()
+  expect(sent.at(-1)!.rules).toEqual([{ ...RACK.everyone[0], kinds: ['fine'] }])
+  await choose('Clothes for Guards', 'As in General')
+  await looked()
+  expect(sent.at(-1)!.rules).toEqual([])
+})
+
+test('somebody with new clothes and a hat counts once, and a hat alone leaves the clothes', async () => {
+  const [guard] = PLAN.plan!.npcs
+  const hat = { id: '0x5~Shop.esp', name: 'Fur Hat' }
+  const npcs = [
+    { ...guard!, what: 'piece', gets: hat },
+    { ...guard!, what: 'outfit' },
+    { ...guard!, id: '8', name: 'Olaf', what: 'piece', gets: hat },
+  ]
+  const looks = {
+    [guard!.gets.id]: [{ id: 'a', name: 'Plate', place: 'body' }],
+    [hat.id]: [{ ...hat, place: 'head' }],
+  }
+  const not = [{ ...guard!, why: 'keeps the clothes of their own group' }]
+  await made(() => ({ ...SHOP, plan: { problems: [], npcs, not, looks } }))
+  await press('Dress everyone')
+  await until(() => status() === '2 people get new clothes once you save.')
+  await open('Guards')
+  expect(lines()).toEqual([
+    [guard!.name, 'Plate with Fur Hat'],
+    ['Olaf', 'Their own clothes with Fur Hat'],
+  ])
+  expect(text('.at-pane')).toContain('2 of 150 people')
+  expect(text('.at-pane')).toContain('Keeps the clothes of their own group: 1 person.')
+  await press(guard!.name)
+  await until(() => document.querySelector('.card .gets'))
+  const parts = [...document.querySelectorAll('.card .gets .muted > span')]
+  expect(parts.map((part) => part.textContent)).toEqual(['Body: Plate', 'Head: Fur Hat'])
+})
+
+test('a type has its subtypes below it, and a search finds each of them', async () => {
+  const sent = await made(() => RACK)
+  await press('Dress everyone')
+  await open('Guards')
+  const kinds = async () => {
+    await looked()
+    return sent.at(-1)!.rules[0]?.kinds
+  }
+  const label = 'Clothes for Guards'
+  expect(tile(label, 'Light armor').textContent).toContain('5 outfits')
+  // Without plain ones, it says what there is.
+  expect(tile(label, 'Robes').textContent).toContain('Only skimpy ones, 4 outfits')
+  expect(tile(label, 'Heavy armor').disabled).toBe(true)
+  await choose(label, 'Light armor')
+  expect(await kinds()).toEqual(['light'])
+  const below = 'Light armor: ' + label
+  expect(chosen(below)).toEqual(['Any light armor'])
+  await choose(below, 'Elven')
+  expect(await kinds()).toEqual(['light/elven'])
+  expect(chosen(label)).toEqual(['Light armor'])
+  await choose(below, 'Skimpy')
+  expect(chosen('Skimpy light armor: ' + label)).toEqual(['Any skimpy light armor'])
+  await type(labelled('Find a type'), 'elven')
+  expect(choices(label)).toEqual([
+    'Light armor · Elven3 outfits',
+    'Light armor · Skimpy · Elven1 outfit',
+  ])
+  await choose(label, 'Light armor · Skimpy · Elven')
+  expect(await kinds()).toEqual(['light/skimpy/elven'])
+  await type(labelled('Find a type'), 'dwarven')
+  expect(text('.at-pane')).toContain('These mods have no such type.')
+  await type(labelled('Find a type'), '')
+  await choose(label, 'Match what they wear now')
+  expect(await kinds()).toEqual([])
+  await open('People')
+  expect(lines('Factions and groups')[0]![1]).toBe('Match what they wear now')
+  // The same search is there for what the mods have.
+  await open('Your mods')
+  await type(labelled('Find a mod or an item'), 'vine')
+  expect(wardrobe()).toHaveLength(1)
+  await type(labelled('Find a mod or an item'), 'daedric')
+  expect(text('.at-pane')).toBe('No mod and no item has this name.')
+})
+
+test('a list from before says the same, until a slider takes its place', async () => {
+  const names = ['Jarls', 'Guards', 'Bards', 'Mages']
+  const everyone = names.map((name) => ({ ...PLAN.everyone[0]!, name, who: { groups: [name] } }))
+  const groups = names.map((name) => ({ name, npcs: 9 }))
+  // Everybody was dressed, then the bards were turned off, and the guards got robes.
+  const rules = [everyone[0]!, { ...everyone[1]!, kinds: ['robes'] }, everyone[3]!]
+  const saved = { rules, clothes: {} }
+  const sent = await made(() => ({ ...RACK, everyone, groups, saved, needed: false }))
+  await until(() => status().endsWith('it is saved.'))
+  expect(sent.at(-1)!.rules).toEqual(rules)
+  expect(labelled('New clothes for everyone').textContent).toBe('On')
+  await open('Jarls')
+  expect(chosen('Clothes for Jarls')).toEqual(['Match what they wear now'])
+  await open('General')
+  await slide('Men: Fine clothes', 10)
+  await looked()
+  expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Guards'])
+  expect(sent.at(-1)!.general).toEqual({
+    women: {},
+    men: { fine: 10 },
+    others: true,
+    keeps: ['Bards'],
+  })
+  await open('Bards')
+  expect(text('.at-pane')).toContain('They wear their own clothes from the game.')
+  await press('Undo changes')
+  await looked()
+  expect(sent.at(-1)).toEqual(saved)
+})
+
+test('the list of people has all adults, and each piece of what they wear', async () => {
+  const one = { other_records: [], woman: null }
+  const npcs = [
+    { ...one, id: '3', name: 'Olaf' },
+    { ...one, id: '7', name: 'Ulfric', group: 'Jarls', wears: 'JarlClothes' },
+    { ...one, id: '8', name: 'Bandit', wears: null },
+    { ...one, id: '9', name: 'Bandit' },
+    { ...one, id: '10', name: 'Nobody', placeholder: true },
+  ]
+  const pieces = [
+    ['Velvet Coat', 'body'],
+    ['Velvet Shoes', 'feet'],
+    ['Fur Hat', 'head'],
+    ['Felt Hat', 'head'],
+  ].map(([name, place], i) => ({ id: `0x${i}~Shop.esp`, name: name!, place: place! }))
+  const plan = { ...SHOP.plan!, looks: { '0x3~Shop.esp': pieces } }
+  await made(() => ({ ...SHOP, npcs, plan }))
+  // Without any rules, everybody is there too.
+  await open('People')
+  expect(lines('Individual people')).toEqual([
+    ['Olaf', 'Their own clothes'],
+    ['Ulfric (Jarls)', 'Their own clothes: Jarl Clothes'],
+  ])
+  expect(lines('Several people with one name')).toEqual([
+    ['Bandit', 'Their own clothes', '2 people'],
+  ])
+  await press('Dress everyone')
+  await looked()
+  await find('felt hat')
+  expect(lines().map(([name]) => name)).toEqual(['Hilde', 'Olaf'])
+  await press('Hilde')
+  await until(() => document.querySelector('.card .gets'))
+  const all = [...document.querySelectorAll('.card .gets .muted > span')]
+  expect(all.map((part) => part.textContent)).toEqual([
+    ...['Body: Velvet Coat', 'Head: Fur Hat, Felt Hat', 'Feet: Velvet Shoes'],
+  ])
+  await find('nobody here')
+  expect(text('.at-pane')).toBe('No adult has this name.')
+  // Somebody without any rule can get one.
+  await find('ulfric')
+  await press('Ulfric (Jarls)')
+  await until(() => button('Choose clothes: Ulfric'))
+  await press('Choose clothes: Ulfric')
+  expect(text('.at-logbar h2')).toBe('Ulfric')
 })

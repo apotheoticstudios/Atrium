@@ -1,6 +1,6 @@
 // Test-only stand-in for the program with the rules for clothing. Each active plugin is a mod with
 // fine clothes. A rule is about the two people of its group. The first gets clothes, and the second
-// is a follower. Whoever never changes keeps the own ones.
+// is a follower. Whoever never changes keeps the own ones. The sliders are about both groups.
 // A file `refuse` in Data makes it refuse. The files in the list behind `--over` count as deployed.
 use serde_json::{json, Value};
 use std::{collections::HashMap, env, fs, path::Path, process::exit};
@@ -37,17 +37,34 @@ fn main() {
     let answer = match &*args[0] {
         "choices" => {
             let rule = |group| json!({ "name": group, "who": { "groups": [group] }, "mods": ["*"], "kinds": [] });
-            let own = |name| {
+            let one = |number, name: &str, what| json!({ "id": format!("0x81{number}~{name}"), "name": what });
+            let own = |name: &&str| {
                 json!({
-                    "name": name, "game": false, "worn": 0, "kinds": { "fine": 2 },
-                    "unsure": { "its name says fine and simple": 1 }, "outfits": 0
+                    "name": name, "game": false, "worn": 0, "outfits": 0, "left_out": 1,
+                    "clothes": { "fine": [one(0, name, "Gown"), one(1, name, "Suit")] },
+                    "unsorted": { "nothing in its name says what it is": [one(2, name, "Thing")] }
                 })
             };
+            let main = |id, name| json!({ "id": id, "name": name });
+            let mains = [
+                main("light", "Light armor"),
+                main("robes", "Robes"),
+                main("fine", "Fine clothes"),
+                main("simple", "Simple clothes"),
+                json!({ "id": "hats", "name": "Hats and hoods", "top": true }),
+            ];
+            let styles = [json!({ "id": "elven", "name": "Elven", "of": ["light"] })];
             let group = |name| json!({ "name": name, "npcs": 2 });
+            let npcs: Vec<_> = ["Guards", "Farmers"]
+                .iter()
+                .flat_map(|group| people(group))
+                .collect();
             json!({
                 "everyone": [rule("Guards"), rule("Farmers")],
+                "types": { "mains": mains, "styles": styles },
                 "groups": [group("Guards"), group("Farmers")],
                 "mods": active.iter().map(own).collect::<Vec<_>>(),
+                "npcs": npcs,
                 "pieces": ["Only a page that does not exist needs these"]
             })
         }
@@ -110,7 +127,20 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
     let nobody = |name: &&&str| rules["clothes"].get(**name).is_some_and(Value::is_null);
     let mods: Vec<_> = active.iter().filter(|name| !nobody(name)).collect();
     let (mut npcs, mut not) = (Vec::new(), Vec::new());
-    for rule in rules["rules"].as_array().unwrap() {
+    let mut all = rules["rules"].as_array().unwrap().clone();
+    let general = &rules["general"];
+    let shares = ["women", "men"].map(|who| &general[who]);
+    let some = |one: &Value| one.as_object().is_some_and(|all| !all.is_empty());
+    if general["others"] == true || shares.into_iter().any(some) {
+        for group in ["Guards", "Farmers"] {
+            let has = |rule: &Value| rule["who"]["groups"][0] == group;
+            let keeps = general["keeps"].as_array();
+            if !all.iter().any(has) && !keeps.is_some_and(|all| all.contains(&json!(group))) {
+                all.push(json!({ "name": "General", "who": { "groups": [group] }, "mods": ["*"], "kinds": [] }));
+            }
+        }
+    }
+    for rule in &all {
         let group = rule["who"]["groups"][0].as_str().unwrap();
         let named = |name: &&&&str| rule["mods"] == json!(["*"]) || rule["mods"] == json!([name]);
         let mut gets: Vec<_> = mods.iter().filter(named).map(|name| **name).collect();
@@ -122,14 +152,11 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
                 .map(|k| k.as_str().unwrap()),
         );
         let people = &rules["people"];
-        let id = |name: &str| format!("0x{name}~{group}.esp");
-        for (name, other) in [("First", "Second"), ("Second", "First")] {
-            let mut one = json!({
-                "id": id(name), "other_records": [id(other)],
-                "name": format!("{name} of the {group}"), "rule": group, "group": group
-            });
+        for mut one in self::people(group) {
+            one["rule"] = rule["name"].clone();
             let never = people["never"].as_array().unwrap().contains(&one["id"]);
-            if never || (name == "Second" && people["followers"] != true) {
+            let is_second = one["name"].as_str().unwrap().starts_with("Second");
+            if never || (is_second && people["followers"] != true) {
                 let why = ["They can follow you.", "You chose it."][usize::from(never)];
                 one["why"] = json!(why);
                 not.push(one);
@@ -153,7 +180,34 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
     let bare = mods.iter().filter(|_| rules["covered"] == true).map(gown);
     let bare: Vec<_> = bare.collect();
     let picked = json!({ "Bandits": 1 });
-    json!({ "problems": Vec::from_iter(none), "npcs": npcs, "not": not, "as_picked": picked, "bare": bare, "left_out": 1 })
+    let look = mods
+        .first()
+        .map(|name| json!({ "id": format!("0x801~{name}"), "name": "Gown", "place": "body" }));
+    let counts = |who: &Value| {
+        let types = who.as_object().into_iter().flatten();
+        let types: HashMap<_, _> = types.map(|(kind, _)| (kind, 1)).collect();
+        json!({ "people": 2, "all": 2, "types": types, "others": 1 })
+    };
+    let [women, men] = shares.map(counts);
+    let mut plan = json!({
+        "problems": Vec::from_iter(none), "npcs": npcs, "not": not, "as_picked": picked, "bare": bare,
+        "looks": { "0x800": Vec::from_iter(look) }, "left_out": 1
+    });
+    if general.is_object() {
+        plan["general"] = json!({ "women": women, "men": men });
+    }
+    plan
+}
+
+/// The two of a group.
+fn people(group: &str) -> [Value; 2] {
+    let id = |name: &str| format!("0x{name}~{group}.esp");
+    [("First", "Second"), ("Second", "First")].map(|(name, other)| {
+        json!({
+            "id": id(name), "other_records": [id(other)],
+            "name": format!("{name} of the {group}"), "group": group, "wears": "Rags"
+        })
+    })
 }
 
 /// The real one looks at the race.

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Card, Person, Reason } from '../people'
 import { Arrow, type IconName } from '../icons'
-import { Part } from './Bench'
+import { Find, Part } from './Bench'
+import { Track } from './Downloads'
 import { people, type Mirror, type Wardrobe } from './dress'
 import { failure } from './failure'
 import { nameOf, Picture, type Pictures } from './Garments'
@@ -17,11 +18,12 @@ type Craft = Pick<Wardrobe | Mirror, 'saving' | 'neverChange' | 'person'> & {
   is: { needed: boolean; people: { never: string[] } }
 }
 
-/** One thing that somebody gets, with the ID that a picture is of. */
-type Thing = { name: string; of: string }
+/** One thing that somebody gets, with the ID that a picture is of. If it has several pieces, `parts`
+ * says what they are, such as "Shoes: Fur Boots". */
+export type Thing = { name: string; of: string; parts?: string[] }
 /** The game makes several people of some, and those can get one of `things` that are not the first.
  * `more` starts with `OWN` if they have a rule of their own. */
-type Line = [one: Person, name: string, more: string, things?: Thing[]]
+export type Line = [one: Person, name: string, more: string, things?: Thing[]]
 export const OWN = 'Own choice: '
 /** Everybody with one name in the list, whether they are all women or men, and how many they are. */
 export type Chosen = { name: string; ids: string[]; woman?: boolean | null; size?: number }
@@ -161,6 +163,54 @@ export const Partly = ({ rule, all }: { rule?: Rule; all: Person[] }) => {
 export const sexOf = (all: Person[]) =>
   all.every(({ woman }) => woman === all[0]!.woman) ? all[0]?.woman : undefined
 
+/** All with one name, such as bandits, are one line, because a press counts for all of them. */
+function named(lines: Line[], query: string) {
+  const all = new Map<string, Line[]>()
+  for (const line of lines) {
+    const same = all.get(line[1])
+    if (same) same.push(line)
+    else all.set(line[1], [line])
+  }
+  const wanted = query.trim().toLowerCase()
+  return [...all].filter(
+    ([name, all]) =>
+      name.toLowerCase().includes(wanted) ||
+      all.some(
+        ([, , more, things]) =>
+          more.toLowerCase().includes(wanted) ||
+          things?.some(({ parts }) => parts?.some((one) => one.toLowerCase().includes(wanted))),
+      ),
+  )
+}
+/** Those whom a search finds: single people, and those who share their name with others. */
+export function parted(lines: Line[], query: string) {
+  const all = named(lines, query).map(([, all]) => all)
+  const isOne = (all: Line[]) => sizeOf(all.map(([one]) => one)) === 1
+  return { single: all.filter(isOne).flat(), crowds: all.filter((one) => !isOne(one)).flat() }
+}
+
+/** The people of a page, with a search of their own. */
+export function People({
+  title = 'People',
+  aside,
+  ...more
+}: { title?: string; aside?: ReactNode } & Omit<Parameters<typeof Everybody>[0], 'query'>) {
+  const [query, setQuery] = useState('')
+  return (
+    <Part
+      title={title}
+      aside={
+        <>
+          {aside}
+          {more.lines.length > FEW && <Find text="Find a person" value={query} set={setQuery} />}
+        </>
+      }
+    >
+      <Everybody {...more} query={query} />
+    </Part>
+  )
+}
+
 /**
  * A long list of people. A press on a name says who decides how they look.
  * Those with the same name, such as bandits, are one line, and a press says what they get.
@@ -184,19 +234,9 @@ export function Everybody({
   craft: Craft
 }) {
   const [card, setCard] = useState<{ id: string; is?: Card; error?: string }>()
-  const named = new Map<string, Line[]>()
-  for (const line of lines) {
-    const same = named.get(line[1])
-    if (same) same.push(line)
-    else named.set(line[1], [line])
-  }
-  // All with a name stay together, because a press counts for all of them.
-  const wanted = query.toLowerCase()
-  const found = [...named].filter(
-    ([name, all]) =>
-      name.toLowerCase().includes(wanted) ||
-      all.some(([, , more]) => more.toLowerCase().includes(wanted)),
-  )
+  const found = named(lines, query)
+  /** Whose card shows all that they get. */
+  const [whole, setWhole] = useState('')
   const never = new Set(is.people.never)
   async function open(id: string) {
     const next = { id }
@@ -232,7 +272,7 @@ export function Everybody({
             const stays = all.every(([{ id }]) => never.has(id))
             const text = stays ? 'Can change again' : 'Never change'
             const gets = often(all)
-            const rest = gets.slice(FEW).reduce((sum, { size }) => sum + size, 0)
+            const some = whole === name ? gets : gets.slice(0, FEW)
             const woman = sexOf(all.map(([one]) => one))
             const [, , more, things = []] = all[0]!
             const shown = many || things.length > (pictures ? 0 : 1)
@@ -251,7 +291,7 @@ export function Everybody({
                 </button>
                 <span className="t-small muted">
                   {many || things.length < 2
-                    ? several(gets.map(({ name }) => name))
+                    ? several([...new Set(gets.map(({ name }) => name))])
                     : (more.startsWith(OWN)
                         ? 'Own choice, one of these: '
                         : 'One of these, by your list: ') + few(things.map(({ name }) => name))}
@@ -273,7 +313,10 @@ export function Everybody({
                         ))}
                       </dl>
                     ) : (
-                      <p role="status">{own.error ?? 'Looking at who decides it'}</p>
+                      <>
+                        <p role="status">{own.error ?? 'Looking at who decides it'}</p>
+                        {!own.error && <Track name="Progress" at={undefined} />}
+                      </>
                     )}
                     <div className="row">
                       {give && !stays && !own.error && (
@@ -307,8 +350,8 @@ export function Everybody({
                     )}
                     {shown && (
                       <ul className={'gets' + (pictures ? ' tiles large' : '')}>
-                        {gets.slice(0, FEW).map(({ name, thing, woman, size }) => (
-                          <li key={name}>
+                        {some.map(({ name, thing, woman, size }) => (
+                          <li key={name + thing?.of}>
                             {pictures && (
                               <Picture
                                 of={thing?.of}
@@ -317,7 +360,16 @@ export function Everybody({
                                 pictures={pictures}
                               />
                             )}
-                            <span className="name">{many ? name : name.replace(OWN, '')}</span>
+                            <span className="name">
+                              {thing?.parts ? thing.name : many ? name : name.replace(OWN, '')}
+                            </span>
+                            {thing?.parts && (
+                              <span className="muted">
+                                {thing.parts.map((part) => (
+                                  <span key={part}>{part}</span>
+                                ))}
+                              </span>
+                            )}
                             {(many || things.length > 1) && (
                               <span className="muted">
                                 {!size ? 'Some of them' : many ? people(size) : 'Many of them'}
@@ -325,14 +377,12 @@ export function Everybody({
                             )}
                           </li>
                         ))}
-                        {gets.length > FEW && (
-                          <li>
-                            {pictures && <Picture pictures={pictures} />}
-                            <span className="name">Something else</span>
-                            <span className="muted">{rest ? people(rest) : 'Some of them'}</span>
-                          </li>
-                        )}
                       </ul>
+                    )}
+                    {shown && gets.length > some.length && (
+                      <button className="at-btn t-small" onClick={() => setWhole(name)}>
+                        Show all {gets.length.toLocaleString('en-US')}
+                      </button>
                     )}
                   </div>
                 )}
@@ -363,9 +413,10 @@ function often(all: Line[]) {
   type One = { name: string; thing?: Thing; woman: Person['woman']; size: number }
   const found = new Map<string, One>()
   const add = (name: string, { woman }: Person, size: number, thing?: Thing) => {
-    const same = found.get(name)
+    const key = [name, ...(thing?.parts ?? [])].join('\n')
+    const same = found.get(key)
     if (same) same.size += size
-    else found.set(name, { name, thing, woman, size })
+    else found.set(key, { name, thing, woman, size })
   }
   for (const [one, , more, things = []] of all) {
     const own = more.startsWith(OWN) ? OWN : ''

@@ -1,6 +1,15 @@
 import type { Person } from './people'
 
-export type Kind = 'strong' | 'heavy' | 'light' | 'robes' | 'fine' | 'simple'
+/** A type of clothes: its category, then `skimpy` if it is that, then the subtype, as in `robes`,
+ * `robes/mage` or `light/skimpy/elven`. `skimpy` alone is all skimpy ones. */
+export type Kind = string
+/** All types that there are. */
+export type ClothingTypes = {
+  /** The categories. Those with `top` go on top of the clothes, such as hats. */
+  mains: { id: string; name: string; top?: boolean }[]
+  /** The subtypes, with the categories that have them. */
+  styles: { id: string; name: string; of: string[] }[]
+}
 /** The first rule that is about somebody counts. */
 export type ClothingRule = {
   name: string
@@ -8,7 +17,7 @@ export type ClothingRule = {
   who: { groups?: string[]; npcs?: string[] }
   /** `*` is all mods with clothes that nobody wears yet. */
   mods: string[]
-  /** The first of these that the mods have. Without any, the kind that a person wears now. */
+  /** The first of these that the mods have. Without any, the type that a person wears now. */
   kinds: Kind[]
   /** Exactly these, by their IDs. Each person always gets the same one. Then the other two are empty. */
   outfits?: string[]
@@ -22,7 +31,20 @@ export type ClothingRules = {
   clothes: Record<string, Kind | null>
   /** Only clothes that cover more of the body than they leave bare. */
   covered?: boolean
+  /** For everybody whom no rule is about. */
+  general?: General
 }
+/** What the sliders say: how many of 100, by type. The types for the body are 100 at most. */
+export type General = {
+  women: Record<Kind, number>
+  men: Record<Kind, number>
+  /** All others get new clothes of the type that they wear now. */
+  others: boolean
+  /** The groups that keep their clothes. */
+  keeps?: string[]
+}
+/** How many people a slider is about, and how many have each type because of it. */
+export type Share = { people: number; all: number; types: Record<Kind, number>; others: number }
 export type ClothingMod = {
   /** Its plugin. */
   name: string
@@ -32,19 +54,24 @@ export type ClothingMod = {
   game: boolean
   /** How many people wear something of it without these rules. */
   worn: number
-  /** How many clothes it has of each kind. */
-  kinds: Partial<Record<Kind, number>>
-  /** Why other clothes are of no kind, and how many. Nobody gets these. */
-  unsure: Record<string, number>
-  /** The same as `kinds` and `unsure`, one by one. An older program does not say them. */
-  clothes?: Partial<Record<Kind, Garment[]>>
-  unsorted?: Record<string, Garment[]>
-  /** Cloaks, capes and scarves. In `outfits` of a rule they go over the others there, and alone
-   * over what people have on now. Nobody gets one by itself. */
-  cloaks?: Garment[]
+  /** What it has of each type, also gloves and hats. */
+  clothes: Record<Kind, Garment[]>
+  /** Why others have no type. Nobody gets these by themselves. */
+  unsorted: Record<string, Garment[]>
+  /** What is made for creatures. Nobody gets it by itself. */
+  creatures?: Garment[]
+  /** How many things are no clothes, such as bodies, hair and what mods need for their work. */
+  left_out: number
 }
 /** An outfit or a piece. `clothingPictures` draws it. */
-export type Garment = { id: string; name: string }
+export type Garment = {
+  id: string
+  name: string
+  /** Where a piece is worn. An outfit has none. */
+  place?: string
+  /** Whom it is made for. Nobody else gets it by itself. */
+  for?: string
+}
 export type Worn = Garment & { pieces?: string[] }
 /** Clothes from the front in their colours on a clear background, without anybody in them. */
 export type ClothingPicture = {
@@ -82,6 +109,13 @@ export type ClothingPerson = Person & {
   /** The first group that they are in. */
   group?: string | null
 }
+export type ClothingAdult = Person & {
+  group?: string | null
+  /** The outfit that they wear without these rules. */
+  wears?: string | null
+  /** The game makes others from this one, and nobody meets it. */
+  placeholder?: boolean
+}
 /** What the program for clothing says about the deployed profile. */
 export type Clothing = {
   /** What is deployed is not what the rules give now. */
@@ -90,16 +124,20 @@ export type Clothing = {
   distributor: boolean
   /** Rules that dress everybody. */
   everyone: ClothingRule[]
+  types: ClothingTypes
   /** In the same order. Whoever is in several is in the first one. */
   groups: { name: string; npcs: number }[]
   mods: ClothingMod[]
+  /** All adults, also those whom no rule is about. */
+  npcs: ClothingAdult[]
   /** Null without rules. */
   plan: {
     problems: string[]
     /** `pieces` is there if the program made the outfit. A picture of it is one of them all, with
      * a `|` in between, and else one of its `id`. The game makes several people of one bandit, and
      * some of them wear one of `or` instead. `keeps` are shields and weapons of the old clothes. */
-    npcs: (ClothingPerson & { gets: Worn; or?: Worn[]; keeps?: Garment[] })[]
+    /** Somebody with an outfit and a hat is there twice. The hat is a "piece". */
+    npcs: (ClothingPerson & { what?: string; gets: Worn; or?: Worn[]; keeps?: Garment[] })[]
     not: (ClothingPerson & { why: string })[]
     /** How many of a group are in neither list although they change, because the game makes them
      * from others who are there. */
@@ -107,6 +145,9 @@ export type Clothing = {
     /** Clothes that stay away because of `covered`, and on whom they cover too little. If `clothes`
      * says what one of them is, by its ID, it comes back. */
     bare?: (Garment & { men: boolean; women: boolean })[]
+    general?: { women: Share; men: Share }
+    /** Each piece of what somebody gets, by its ID. The game picks some of a list. */
+    looks?: Record<string, Garment[]>
   } | null
   /** The rules that the clothing in the profile was made with. */
   saved: ClothingRules | null

@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefCallback,
+} from 'react'
 import { Arrow, Icon } from '../icons'
 import { Dialog } from './Dialog'
 import { Track } from './Downloads'
@@ -243,6 +251,8 @@ export type Tile = {
   picture?: ReactNode
   /** Shows it from all sides. */
   turn?: () => void
+  /** What else can be done with it, below it. Only if they are large. */
+  more?: ReactNode
   /** Why it cannot be chosen. */
   off?: string
 }
@@ -299,7 +309,7 @@ export function Tiles({
       onKeyDown={onKeyDown}
     >
       {all.map((one) => {
-        const { value, name, about, picture, turn, off } = one
+        const { value, name, about, picture, turn, more, off } = one
         const goes = value === stop?.value ? 0 : -1
         const tile = (
           <button
@@ -333,6 +343,7 @@ export function Tiles({
                 <Icon name="model" />
               </button>
             )}
+            {more}
           </div>
         ) : (
           tile
@@ -470,3 +481,13 @@ export function Select({
     </select>
   )
 }
+
+/** React only knows the event of every step, and this one comes when the person is done. */
+export const settled =
+  (done: (value: string) => void): RefCallback<HTMLInputElement> =>
+  (el) => {
+    if (!el) return
+    const change = () => done(el.value)
+    el.addEventListener('change', change)
+    return () => el.removeEventListener('change', change)
+  }

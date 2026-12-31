@@ -6319,6 +6319,10 @@ body {
 .at-bench nav > p {
   padding: 0 10px;
 }
+.at-bench nav .cats > p {
+  margin: 0;
+  padding: 0 10px 4px;
+}
 .at-bench nav .pages {
   display: grid;
   gap: 1px;
@@ -6946,6 +6950,12 @@ body {
 .at-pane .card > .tiles > li {
   background: var(--ground);
 }
+.at-pane .card > .tiles.large {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+.at-pane .card .muted > span {
+  display: block;
+}
 .at-pane .card > .row {
   display: flex;
   gap: var(--space-2);
@@ -6953,6 +6963,58 @@ body {
 .at-pane .card dl > div {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
+}
+/* How many wear each type: the women, and beside them the men. */
+.at-pane .sliders > li {
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 1.2fr));
+  gap: var(--space-4);
+  min-height: 32px;
+}
+.at-pane .sliders > li > :first-child {
+  justify-self: start;
+  margin-left: calc(var(--deep, 0) * 20px);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+/* As wide as the arrow of the others. */
+.at-pane .sliders > li > .last {
+  padding-left: 28px;
+  font-weight: 600;
+}
+.at-pane .sliders > li > .at-link > svg {
+  margin-right: var(--space-2);
+  fill: var(--ink-muted);
+}
+.at-pane .sliders > li > .at-link[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+.at-pane .sliders > li > .muted:last-child:nth-child(2) {
+  grid-column: 2/-1;
+}
+.at-pane .slide {
+  display: grid;
+  grid-template-columns: minmax(60px, 1fr) 36px 72px;
+  align-items: center;
+  gap: var(--space-2);
+}
+.at-pane .slide > input {
+  width: 100%;
+  min-width: 0;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--action);
+}
+.at-pane .slide > .t-small {
+  text-align: right;
+}
+.at-pane .kids {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.at-pane .kids > p {
+  margin: 0;
 }
 .at-pane .groups > li {
   grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr) 130px;
@@ -7150,6 +7212,11 @@ button.picture:hover {
 }
 .tile > * {
   grid-area: 1 / 1;
+}
+.tile > select {
+  grid-area: 2 / 1;
+  width: 100%;
+  margin-top: 4px;
 }
 .tile > .turn {
   position: relative;

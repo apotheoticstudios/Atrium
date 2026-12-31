@@ -4,33 +4,17 @@ import type {
   ClothingModel,
   ClothingPicture,
   ClothingRules,
+  ClothingTypes,
   Garment,
   Kind,
 } from '../clothing'
 import { Icon, type IconName } from '../icons'
 import { Choices, Select, TURN, type Tile } from './Bench'
 import { hint } from './Hint'
+import { iconOf, isForBody, kindName, split, takes } from './Kinds'
 
-export const KINDS: Record<Kind, string> = {
-  strong: 'Strong armour',
-  heavy: 'Heavy armour',
-  light: 'Light armour',
-  robes: 'Robes',
-  fine: 'Fine clothes',
-  simple: 'Simple clothes',
-}
-export const kinds = Object.entries(KINDS) as [Kind, string][]
 export const title = ({ name, title }: Pick<ClothingMod, 'name' | 'title'>) =>
   title ?? name.replace(/\.es[mpl]$/i, '')
-/** Why it can be fine or simple clothes. */
-export const FINE_OR_SIMPLE = 'nothing says if it is fine or simple'
-/** Why the program cannot sort clothes that somebody can wear all the same, such as a plain coat. */
-const WEARABLE = [
-  FINE_OR_SIMPLE,
-  'its name says fine and simple',
-  'it has pieces of several kinds',
-  'it is one of a kind, such as an artifact or something for a quest',
-]
 /** Outfits only have a name such as `SteelGuardOutfit`, for the one who made the mod. */
 export function nameOf(name: string) {
   if (!/^\w*([a-z\d][A-Z]|_)\w*$/.test(name)) return name
@@ -43,13 +27,17 @@ export function nameOf(name: string) {
   return short.charAt(0).toUpperCase() + short.slice(1)
 }
 
+/** It goes with clothes, such as gloves and hats. An outfit has no place. */
+export const isOver = ({ place }: Garment) => !!place && place !== 'body'
+
 /** A mod often has a coat as a piece and as an outfit. Both have one name, and look the same. */
 export function alike<One extends Garment>(all: One[]) {
   const found: { name: string; all: One[] }[] = []
   const named = new Map<string, typeof found>()
   for (const one of all) {
     const name = nameOf(one.name)
-    const key = name.replace(/ (outfit|set)$/i, '').toLowerCase()
+    // Gloves can have the name of the outfit that they are made for.
+    const key = name.replace(/ (outfit|set)$/i, '').toLowerCase() + (isOver(one) ? one.place : '')
     const own = named.get(key) ?? []
     named.set(key, own)
     // Two that are written the same are two things, such as a "Fur Armor" with and without sleeves.
@@ -65,44 +53,53 @@ export function alike<One extends Garment>(all: One[]) {
   return found
 }
 
-type Own = Garment & {
+export type Own = Garment & {
   mod: string
   /** What that mod is called. */
   from: string
   game: boolean
   kind?: Kind
-  /** Why the program does not know its kind. */
+  /** Why the program does not know its type. */
   why?: string
+  /** It is made for creatures. */
+  creature?: boolean
   /** The user said that it is for nobody. */
   left: boolean
 }
 /** What the clothes of a mod are, with what the user says about each and about the whole mod. */
-export function sorted(is: ClothingMod, clothes: ClothingRules['clothes']): Own[] {
-  const { name: mod, game, clothes: own = {}, unsorted = {} } = is
+export function sorted(
+  types: ClothingTypes,
+  is: ClothingMod,
+  clothes: ClothingRules['clothes'],
+): Own[] {
+  const { name: mod, game, clothes: own, unsorted, creatures = [] } = is
   const from = game ? 'Skyrim' : title(is)
   const whole = clothes[mod]
-  const all: (Garment & { kind?: Kind; why?: string })[] = [
-    ...kinds.flatMap(([kind]) => (own[kind] ?? []).map((one) => ({ ...one, kind }))),
+  const all: (Garment & Partial<Own>)[] = [
+    ...Object.entries(own).flatMap(([kind, all]) => all.map((one) => ({ ...one, kind }))),
     ...Object.entries(unsorted).flatMap(([why, all]) => all.map((one) => ({ ...one, why }))),
+    ...creatures.map((one) => ({ ...one, creature: true })),
   ]
+  /** Whoever calls a whole mod fine does not mean its hats, its underwear and what is skimpy. */
+  const usual = (one: Garment, kind?: Kind) => {
+    if (!whole || (kind ? !isForBody(types, kind) : isOver(one))) return kind
+    const skimpy = !!kind && split(types, kind).skimpy && !split(types, whole).skimpy
+    return skimpy ? whole.replace(/^[^/]+/, '$&/skimpy') : whole
+  }
   return all.map(({ kind, ...one }) => {
     const said = clothes[one.id]
-    // Whoever calls a whole mod fine does not mean its underwear.
-    const usual = !one.why || WEARABLE.includes(one.why) ? (whole ?? kind) : undefined
-    return { ...one, mod, from, game, kind: said ?? usual, left: whole === null || said === null }
+    const now = one.creature ? undefined : (said ?? usual(one, kind))
+    return { ...one, mod, from, game, kind: now, left: whole === null || said === null }
   })
 }
-/** Whether its place is with those that the user said the kind of, all together. */
-export const isPlaced = ({ why, mod }: Own, clothes: ClothingRules['clothes']) =>
-  !why || (!!clothes[mod] && WEARABLE.includes(why))
-/** All that somebody can wear for the day. What is in the game already comes last. */
+/** Whether its place is with those that the user said the type of, all together. */
+export const isPlaced = ({ why, creature, mod }: Own, clothes: ClothingRules['clothes']) =>
+  !creature && (!why || !!clothes[mod])
+/** All that somebody can wear. What is in the game already comes last, and creatures after that. */
 export const garments = (all: Own[][]) =>
   all
-    .flatMap((own) => {
-      const can = ({ left, kind, why = '' }: Own) => !left && (!!kind || WEARABLE.includes(why))
-      return alike(own.filter(can)).map(({ all }) => all[0]!)
-    })
-    .sort((a, b) => +a.game - +b.game)
+    .flatMap((own) => alike(own.filter(({ left }) => !left)).map(({ all }) => all[0]!))
+    .sort((a, b) => +!!a.creature - +!!b.creature || +a.game - +b.game)
 
 /** How many pictures one question is about. Each has to be drawn the first time. */
 const AT_ONCE = 12
@@ -252,11 +249,26 @@ export function Picture({
   )
 }
 
-/** Single outfits to choose from, all with a picture. */
+/** Where something is worn. */
+const PLACES: Record<string, string> = {
+  head: 'Hats and helmets',
+  hands: 'Gloves',
+  feet: 'Shoes',
+  neck: 'Around the neck',
+  back: 'Cloaks and bags',
+  ring: 'Rings',
+  shield: 'Shields',
+  other: 'Other',
+}
+const CREATURES = 'creatures'
+
+/** Single things to choose from, all with a picture. */
 export function Pick({
   title: name = 'Clothes',
   find = 'Find clothes or a mod',
   label,
+  types,
+  kinds,
   all,
   known,
   bare,
@@ -270,6 +282,9 @@ export function Pick({
   about?: string
   find?: string
   label: string
+  types: ClothingTypes
+  /** The types to look through. Without them, it goes by the places. */
+  kinds?: [Kind, string][]
   all: Own[]
   /** What there is of all mods, also what nobody can have. */
   known: Own[][]
@@ -284,22 +299,38 @@ export function Pick({
   disabled: boolean
   press: (value: string) => void
 }) {
-  const [kind, setKind] = useState('')
-  const there = kinds.filter(([kind]) => all.some((one) => one.kind === kind))
+  const [sort, setSort] = useState('')
+  const isOf = (one: Own) =>
+    sort === CREATURES
+      ? !!one.creature
+      : kinds
+        ? !!one.kind && takes(types, sort, one.kind)
+        : one.place === sort
+  const there: [string, string][] = kinds
+    ? kinds.filter(([kind]) => all.some((one) => one.kind && takes(types, kind, one.kind)))
+    : Object.entries(PLACES).filter(([place]) => all.some((one) => one.place === place))
+  if (all.some(({ creature }) => creature)) there.push([CREATURES, 'Made for creatures'])
   // One that is chosen can be the other one of two that look the same.
   const others = chosen
     .filter((id) => !all.some((one) => one.id === id))
     .map((id) => [id, known.flat().find((one) => one.id === id)] as const)
   const tiles = [...others.flatMap(([, one]) => (one && !one.left ? [one] : [])), ...all]
-    .filter((one) => !kind || one.kind === kind || chosen.includes(one.id))
-    .map(({ id, name, from, kind }) => {
+    .filter((one) => !sort || isOf(one) || chosen.includes(one.id))
+    .map((one) => {
+      const { id, name, from, kind, place, creature } = one
       const is = pictures.all.get(id)
+      const about = [
+        creature && 'Made for creatures, so it can look broken',
+        bare(id) && 'Too revealing',
+        one.for && `Made for ${one.for}`,
+        from,
+      ]
       return {
         value: id,
         name: nameOf(name),
-        about: bare(id) ? `Covers too little. ${from}` : from,
-        words: `${name} ${kind ? KINDS[kind] : ''}`,
-        picture: <Picture of={id} woman={woman} icon={kind} pictures={pictures} />,
+        about: about.filter(Boolean).join('. '),
+        words: [name, kind && kindName(types, kind), place && PLACES[place]].join(' '),
+        picture: <Picture of={id} woman={woman} icon={iconOf(kind, place)} pictures={pictures} />,
         turn: turnOf(pictures, { of: id, name: nameOf(name), woman }),
         off:
           is?.why && !is.why.startsWith('has no mesh for')
@@ -328,10 +359,10 @@ export function Pick({
       tools={
         there.length > 1 && (
           <Select
-            label="Kind of clothes"
-            value={kind}
-            all={[['', 'All kinds'], ...there]}
-            set={setKind}
+            label={kinds ? `Type of ${name.toLowerCase()}` : 'Where it is worn'}
+            value={sort}
+            all={[['', kinds ? 'All types' : 'All places'], ...there]}
+            set={setSort}
           />
         )
       }
