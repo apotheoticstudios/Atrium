@@ -98,8 +98,11 @@ export const LastGame = ({
     about={[
       ...(played.people
         ? [
-            `${people(played.people)} near you had ${got}` +
-              (played.such_as.length ? `, such as ${list(played.such_as)}` : ''),
+            // Those are the names of all of them if there are as many.
+            played.such_as.length === played.people
+              ? `${list(played.such_as)} near you had ${got}`
+              : `${people(played.people)} near you had ${got}` +
+                (played.such_as.length ? `, such as ${list(played.such_as)}` : ''),
           ]
         : []),
       ...played.notes,

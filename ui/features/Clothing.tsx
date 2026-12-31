@@ -662,7 +662,8 @@ export function Clothing({
     const { under, over } = parted(outfits)
     const many = size > 1
     const partly = !!theirs && guest!.ids.some((id) => !theirs.who.npcs!.includes(id))
-    const usual = lines(now, false)[0]?.[3]?.[0]?.of
+    const gets = outfits.length ? [] : lines(now, false).flatMap(([, , , things = []]) => things)
+    const [usual, ...others] = new Map(gets.map((one) => [one.name, one])).values()
     if (plan && !looking && !now.length && !outfits.length)
       return <p className="t-body muted">Nobody with this name can get clothes in this profile.</p>
     return (
@@ -711,10 +712,10 @@ export function Clothing({
           first={{
             value: AUTOMATIC,
             name: over.length ? 'Their own clothes' : 'Automatic',
-            about: over.length ? 'From the game' : 'What their group gets',
-            picture: (
-              <Picture of={outfits.length ? undefined : usual} woman={woman} pictures={pictures} />
-            ),
+            about: over.length
+              ? 'From the game'
+              : 'What their group gets' + (usual && !others.length ? `: ${usual.name}` : ''),
+            picture: <Picture of={usual?.of} woman={woman} pictures={pictures} />,
           }}
           bare={bared}
           woman={woman}

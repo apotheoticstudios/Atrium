@@ -507,6 +507,10 @@ test('it says who came near in the last game, and what went wrong there', async 
   await until(() => !!last()?.includes('12'))
   expect(last()).toContain('12 people near you had new clothes, such as Hulda and Guard: Riften')
   await press('Close')
+  played = { ...played, people: 1, such_as: ['Hulda'] }
+  await press('Run NPC clothing')
+  await until(() => !!last()?.includes('Hulda near you had new clothes.'))
+  await press('Close')
   // The log can also name a child, and nothing here ever does.
   played = {
     ...played,
@@ -1133,6 +1137,7 @@ test('one person can get exactly one outfit, by its picture', async () => {
   expect(all().map((name) => name.textContent)).toEqual([
     ...['Automatic', 'Silk Dress', 'Velvet Coat', 'Coat'],
   ])
+  expect(text('.at-pane')).toContain('What their group gets: Velvet Coat')
   await until(() => pictured('Silk Dress'))
   expect(pictured('Silk Dress')).toBe('women 0x1~Shop.esp')
   await choose('Clothes for Hilde', 'Silk Dress')
