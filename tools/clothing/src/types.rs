@@ -196,7 +196,7 @@ pub const STYLES: &[Style] = &[
     style("glass", "Glass", &[Main::Strong], &["glass", "malachite"]),
     style(
         "madness",
-        "Amber and madness",
+        "Amber, madness",
         &[Main::Strong],
         &["amber", "madness"],
     ),
@@ -285,7 +285,7 @@ pub const STYLES: &[Style] = &[
     ),
     style(
         "forsworn",
-        "Forsworn and tribal",
+        "Forsworn",
         LIGHT_ARMOR,
         &[
             "forsworn",
@@ -348,7 +348,7 @@ pub const STYLES: &[Style] = &[
     ),
     style(
         "bandit",
-        "Bandit and mercenary",
+        "Bandit",
         LIGHT_ARMOR,
         &[
             "bandit",
@@ -380,7 +380,7 @@ pub const STYLES: &[Style] = &[
     ),
     style(
         "morrowind",
-        "Chitin and bonemold",
+        "Morrowind",
         ARMOR,
         &[
             "ashlander",
@@ -417,7 +417,7 @@ pub const STYLES: &[Style] = &[
     style("iron", "Iron", ARMOR, &["iron", "banded"]),
     style(
         "leather",
-        "Leather and hide",
+        "Leather",
         LIGHT_ARMOR,
         &["leather", "hide", "rawhide", "studded"],
     ),
@@ -434,7 +434,7 @@ pub const STYLES: &[Style] = &[
     // Robes.
     style(
         "necromancer",
-        "Necromancer and cult",
+        "Necromancer",
         &[Main::Robes],
         &[
             "necromancer",
@@ -560,7 +560,7 @@ pub const STYLES: &[Style] = &[
     // Simple clothes.
     style(
         "beggar",
-        "Beggar and prisoner",
+        "Beggar",
         &[Main::Simple],
         &[
             "beggar",
@@ -608,7 +608,7 @@ pub const STYLES: &[Style] = &[
     ),
     style(
         "tavern",
-        "Tavern and kitchen",
+        "Tavern",
         &[Main::Simple],
         &[
             "barkeep",
@@ -642,7 +642,7 @@ pub const STYLES: &[Style] = &[
     ),
     style(
         "sailor",
-        "Sailor and fisher",
+        "Sailor",
         &[Main::Simple],
         &[
             "sailor",
@@ -797,7 +797,7 @@ pub const STYLES: &[Style] = &[
     style("ring", "Ring", &[Main::Jewelry], &["ring", "band"]),
     style(
         "circlet",
-        "Circlet and crown",
+        "Circlet, crown",
         &[Main::Jewelry],
         &["circlet", "crown", "tiara", "diadem", "coronet", "laurel"],
     ),
@@ -873,7 +873,7 @@ pub const STYLES: &[Style] = &[
     ),
     style(
         "carried",
-        "Lantern, book and quiver",
+        "Lantern, quiver",
         &[Main::Extras],
         &[
             "lantern", "tome", "book", "scroll", "quiver", "torch", "flask", "potion",
@@ -1228,6 +1228,7 @@ const PARTS: [&str; 16] = [
 /// Whom clothes are made for by their name, with their factions or races in the game. A star
 /// stands for any ending.
 pub struct Owner {
+    /// As in "Made for the Dawnguard".
     pub name: &'static str,
     words: &'static [&'static str],
     /// One of these. With a plus it has to be both.
@@ -1301,7 +1302,7 @@ impl Owner {
 /// The first one that fits counts.
 pub const OWNERS: &[Owner] = &[
     hold(
-        "Guards of Whiterun",
+        "guards of Whiterun",
         &["whiterun"],
         &[
             "GuardFactionWhiterun",
@@ -1309,7 +1310,7 @@ pub const OWNERS: &[Owner] = &[
         ],
     ),
     hold(
-        "Guards of Solitude",
+        "guards of Solitude",
         &["solitude", "haafingar"],
         &[
             "GuardFactionSolitude",
@@ -1317,7 +1318,7 @@ pub const OWNERS: &[Owner] = &[
         ],
     ),
     hold(
-        "Guards of Windhelm",
+        "guards of Windhelm",
         &["windhelm", "eastmarch"],
         &[
             "GuardFactionWindhelm",
@@ -1325,7 +1326,7 @@ pub const OWNERS: &[Owner] = &[
         ],
     ),
     hold(
-        "Guards of Markarth",
+        "guards of Markarth",
         &["markarth"],
         &[
             "GuardFactionMarkarth",
@@ -1333,7 +1334,7 @@ pub const OWNERS: &[Owner] = &[
         ],
     ),
     hold(
-        "Guards of Riften",
+        "guards of Riften",
         &["riften"],
         &[
             "GuardFactionRiften",
@@ -1341,7 +1342,7 @@ pub const OWNERS: &[Owner] = &[
         ],
     ),
     hold(
-        "Guards of Falkreath",
+        "guards of Falkreath",
         &["falkreath"],
         &[
             "GuardFactionFalkreath",
@@ -1349,12 +1350,12 @@ pub const OWNERS: &[Owner] = &[
         ],
     ),
     hold(
-        "Guards of Morthal",
+        "guards of Morthal",
         &["morthal", "hjaalmarch"],
         &["GuardDialogueFaction+CrimeFactionHjaalmarch"],
     ),
     hold(
-        "Guards of Dawnstar",
+        "guards of Dawnstar",
         &["dawnstar"],
         &[
             "GuardFactionDawnstar",
@@ -1362,12 +1363,12 @@ pub const OWNERS: &[Owner] = &[
         ],
     ),
     hold(
-        "Guards of Winterhold",
+        "guards of Winterhold",
         &["winterhold"],
         &["GuardDialogueFaction+CrimeFactionWinterhold"],
     ),
     army(
-        "Guards of Raven Rock",
+        "guards of Raven Rock",
         &["redoran guard", "raven rock"],
         &["DLC2RavenRockGuardFaction"],
     ),
@@ -1377,7 +1378,7 @@ pub const OWNERS: &[Owner] = &[
         &["CWSonsFaction"],
     ),
     army(
-        "Penitus Oculatus",
+        "the Penitus Oculatus",
         &["penitus", "oculatus"],
         &["PenitusOculatusFaction"],
     ),
@@ -1394,33 +1395,37 @@ pub const OWNERS: &[Owner] = &[
         ],
         &["CWImperialFaction"],
     ),
-    faction("Thalmor", &["thalmor", "justiciar"], &["ThalmorFaction"]),
     faction(
-        "Dawnguard",
+        "the Thalmor",
+        &["thalmor", "justiciar"],
+        &["ThalmorFaction"],
+    ),
+    faction(
+        "the Dawnguard",
         &["dawnguard", "vampire hunter"],
         &["DLC1DawnguardFaction", "DLC1HunterFaction"],
     ),
     hold(
-        "Companions",
+        "the Companions",
         &["companions", "wolf"],
         &["CompanionsFaction"],
     ),
     faction(
-        "Thieves Guild",
+        "the Thieves Guild",
         &["thieves guild", "guild"],
         &["ThievesGuildFaction"],
     ),
     faction(
-        "Dark Brotherhood",
+        "the Dark Brotherhood",
         &["shrouded", "dark brotherhood", "assassin", "assassins"],
         &["DarkBrotherhoodFaction"],
     ),
     faction(
-        "Forsworn",
+        "the Forsworn",
         &["forsworn", "briarheart"],
         &["ForswornFaction"],
     ),
-    faction("Blades", &["blades"], &["BladesFaction"]),
+    faction("the Blades", &["blades"], &["BladesFaction"]),
     faction(
         "Vigilants of Stendarr",
         &["vigilant", "vigil", "stendarr"],
@@ -1432,21 +1437,21 @@ pub const OWNERS: &[Owner] = &[
         &["GreybeardFaction"],
     ),
     faction(
-        "College of Winterhold",
+        "the College of Winterhold",
         &["college"],
         &["CollegeofWinterholdFaction"],
     ),
-    faction("Psijic Order", &["psijic"], &[]),
-    faction("Morag Tong", &["morag"], &["DLC2MoragTongFaction"]),
-    faction("Skaal", &["skaal"], &["DLC2SkaalVillageCitizenFaction"]),
-    faction("Silver Hand", &["silver hand"], &["SilverHandFaction"]),
+    faction("the Psijic Order", &["psijic"], &[]),
+    faction("the Morag Tong", &["morag"], &["DLC2MoragTongFaction"]),
+    faction("the Skaal", &["skaal"], &["DLC2SkaalVillageCitizenFaction"]),
+    faction("the Silver Hand", &["silver hand"], &["SilverHandFaction"]),
     faction(
-        "Vampires",
+        "vampires",
         &["vampire", "vampires", "vampiric", "volkihar"],
         &["VampireFaction", "DLC1VampireFaction"],
     ),
     faction(
-        "Necromancers and cultists",
+        "necromancers and cultists",
         &[
             "necromancer",
             "necromancers",
@@ -1459,7 +1464,7 @@ pub const OWNERS: &[Owner] = &[
         &["WarlockFaction", "NecromancerFaction", "DLC2CultistFaction"],
     ),
     faction(
-        "Priests",
+        "priests",
         &["monk", "priest", "priestess", "nun", "cleric"],
         &[
             "JobPriestFaction",
@@ -1472,18 +1477,18 @@ pub const OWNERS: &[Owner] = &[
         ],
     ),
     faction(
-        "Beggars",
+        "beggars",
         &["beggar", "ragged", "rags", "prisoner"],
         &["FavorJobsBeggarsFaction"],
     ),
     faction(
-        "Bards",
+        "bards",
         &["bard", "bards"],
         &["JobBardFaction", "SolitudeBardsCollegeFaction"],
     ),
     faction("Jarls", &["jarl", "jarls"], &["JobJarlFaction"]),
     army(
-        "Guards",
+        "guards",
         &["guard", "guards armor", "guardsman"],
         &["GuardDialogueFaction", "JobGuardCaptainFaction"],
     ),
@@ -1491,12 +1496,12 @@ pub const OWNERS: &[Owner] = &[
     race("Argonians", &["argonian"], &["ArgonianRace*"]),
     race("Redguards", &["redguard"], &["RedguardRace*"]),
     race(
-        "Dark elves",
+        "dark elves",
         &["dunmer", "dunmeri", "telvanni", "redoran", "hlaalu"],
         &["DarkElfRace*"],
     ),
-    race("High elves", &["altmer"], &["HighElfRace*"]),
-    race("Wood elves", &["bosmer"], &["WoodElfRace*"]),
+    race("high elves", &["altmer"], &["HighElfRace*"]),
+    race("wood elves", &["bosmer"], &["WoodElfRace*"]),
     race("Bretons", &["breton"], &["BretonRace*"]),
     race("Dremora", &["dremora"], &["DremoraRace*"]),
 ];
@@ -1647,6 +1652,8 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), STYLES.len(), "two styles with one name");
+        // More has no room in the list below a picture.
+        assert!(STYLES.iter().all(|style| style.name.len() <= 16));
         let all = TASTES.iter().flat_map(|(_, styles)| *styles);
         for style in all {
             assert!(ids.contains(style), "{style}");
@@ -1781,13 +1788,13 @@ mod tests {
         };
         assert_eq!(
             name("Winterhold Guard's Armor", true),
-            "Guards of Winterhold"
+            "guards of Winterhold"
         );
         assert_eq!(name("Solitude Dress", false), "");
         assert_eq!(name("Stormcloak Cuirass", true), "Stormcloaks");
         assert_eq!(name("Imperial Studded Armor", true), "Imperial soldiers");
         assert_eq!(name("Wedding Dress", false), "nobody");
-        assert_eq!(name("Dawnguard Heavy Armor", true), "Dawnguard");
+        assert_eq!(name("Dawnguard Heavy Armor", true), "the Dawnguard");
         assert_eq!(name("Iron Armor", true), "");
         assert!(is_for_creatures(&words("Hagraven Feathers")));
     }

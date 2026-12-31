@@ -4289,9 +4289,12 @@ fn it_says_for_whom_the_clothes_are_instead() {
         let plan = run(&folder, "plan", Some(rules)).unwrap();
         problems(&plan)[0].split('.').next().unwrap().to_owned()
     };
-    assert_eq!(says(1), "The mods have robes only for Thalmor");
-    assert_eq!(says(2), "The mods have robes only for Priests and Thalmor");
-    let all = "The mods have robes only for Necromancers and cultists, Priests and others";
+    assert_eq!(says(1), "The mods have robes only for the Thalmor");
+    assert_eq!(
+        says(2),
+        "The mods have robes only for priests and the Thalmor"
+    );
+    let all = "The mods have robes only for necromancers and cultists, priests and others";
     assert_eq!(says(3), all);
 }
 
