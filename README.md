@@ -1,12 +1,14 @@
 # Atrium
 
-Atrium 0.5.0 is a desktop mod library for Skyrim Special Edition. Import archives, find mods on Nexus Mods, organise profiles, resolve conflicts and try deployment without installing Skyrim. Everything but Nexus Mods works offline. **Deploy** works with disposable folders only, so your mods do not reach the real game folder yet. On Windows, Atrium starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet. Nexus Mods is a test version that uses your personal API key. A button that cannot do its work yet is greyed out and says why when you point at it.
+**New to modding? Start with the [beginner’s guide](docs/guide.md).** It goes from the first start to a game with mods, and back again. This page describes everything in more detail.
+
+Atrium 0.5.0 is a desktop mod library for Skyrim Special Edition. Import archives, find mods on Nexus Mods, organise profiles, resolve conflicts and try deployment without installing Skyrim. Everything but Nexus Mods works offline. **Deploy** works with disposable folders only, so your mods do not reach the real game folder yet. On Windows, Atrium starts Skyrim, SKSE and your tools. That was only tried in a virtual machine so far. Nexus Mods is a test version that uses your personal API key. A button that cannot do its work yet is greyed out and says why when you point at it.
 
 On macOS, double-click `Start-Atrium.command` after building. It opens the debug app if available, then falls back to the release app. The separate developer launcher `Start-Atrium-Team.command` runs two Claude Code sessions with editing and shell access. It uses your subscriptions and refuses a second run of the same assignment.
 
 ## Import mods
 
-1. Open **Library** and choose **Import**, or drop up to 32 ZIP, 7z, RAR or self-extracting EXE archives onto the app. Atrium installs them into the library and the open profile, one after another. Name, version, author and category come from Nexus Mods, or from the file name. **Edit** in **Mods** changes them. The corner of the window shows how far it is, and you can cancel each mod there or drop more.
+1. **Import** in **Library** takes ZIP, 7z, RAR and self-extracting EXE archives. You can also drop up to 32 of them onto the app. Atrium installs them into the library and the open profile, one after another. Name, version, author and category come from Nexus Mods, or from the file name. **Edit** in **Mods** changes them. The corner of the window shows how far it is, and you can cancel each mod there or drop more.
 2. Only a mod with a FOMOD installer asks you something. Atrium then shows its pages and marks the options that go with the mods in your profile. Only the files you choose are imported. Atrium never runs a script from a mod. For an archive with one of the older script installers, Atrium goes by the names of the folders, and some files can end up in the wrong place.
 3. Give two different ZIPs the same mod name and different version numbers to group them. A new version takes the place of the old one in the profile, and the old one stays in the library. Importing the same ZIP twice returns the existing version. It also repairs library files of that version that are missing or damaged.
 4. Select a mod to add it to profiles or to change its version there. **Delete** also takes the mod out of every profile that uses it, and names those before it does. It deletes Atrium’s ZIP copy and any files unique to it. Your original ZIP stays in place. **Clean up** does the same for old versions and unused mods, one by one or a whole group at once. **Delete all unused mods** in the menu of a mod opens it with every mod ticked that no profile has. A mod from Nexus Mods has its picture at the top.
@@ -18,11 +20,9 @@ Profiles share a single copy of each extracted file.
 
 **Browse** shows the mods for Skyrim Special Edition. Looking around needs no account. Search, choose an order or open **Filters**, or paste the link of a mod into the search field. Adult mods are shown. **Settings** has a switch that hides them. Atrium does not use your account to look around, so the content settings of your account only count on the website. Links that you saved in an earlier version are under **Saved links**. If the library has a mod that is not on in the open profile, **Enable** turns it on.
 
-To download inside Atrium you need a Premium account:
+The guide shows how to [sign in](docs/guide.md#sign-in-to-nexus-mods). Atrium checks your key with Nexus Mods and keeps it in the Windows Credential Manager, or in the Keychain on a Mac. **Sign out** deletes it.
 
-1. In **Settings**, choose **Get a key** next to **Nexus Mods**. Your browser opens your account page. Copy the personal API key from there.
-2. Paste it into the field and choose **Sign in**. Atrium checks the key with Nexus Mods and keeps it in the Windows Credential Manager, or in the Keychain on a Mac. **Sign out** deletes it.
-3. Choose **Install** on a mod, in the list or on its page. Atrium downloads its main file with the mods that it requires and that you do not have yet, and installs all of them. **Files** has the others.
+**Install** on a mod gets its main file with the mods that it requires and that you do not have yet. With a Premium account, all of that happens inside Atrium. **Files** has the other files.
 
 The page of a mod lists what it needs and what is optional. Nexus Mods does not tell the two apart, so Atrium goes by the note of the author, such as “optional” or “only for the patch”. It only installs what is needed. If it cannot tell, the page says **Check this one**, and you decide.
 
@@ -41,7 +41,7 @@ Without an account in Atrium, or after **Use my browser**, the pages open in you
 ### Downloads and updates
 
 - **Downloads** shows how fast files arrive, what is on its way, and what you downloaded before. Five files download at once and the others wait. **Downloads at once** in **Settings** changes that to between 1 and 10. Pause, resume or cancel each download, or try again after an error. A download goes on where it stopped, also after a restart. Past ones have **Install**, **Reinstall** or **Download**, whatever they need. **Install all** installs all new files, and **Clear list** never deletes a file that is not in the library yet. You can paste a link of **Mod manager download** at the top.
-- **Check** next to **Updates** asks Nexus Mods about every mod in the library whose page is known. **Library** and **Mods** then show the newer version beside yours, unless its author says that it is for another version of Skyrim. Right-click a mod in **Library** and choose **Update** to install it, or **Update all** for every mod.
+- **Check** next to **Updates** asks Nexus Mods about every mod in the library whose page is known. **Library** and **Mods** then show the newer version beside yours, unless its author says that it is for another version of Skyrim. The guide shows how to [update](docs/guide.md#update-your-mods).
 - If Atrium does not know the page of a mod, open it in **Library**. **Find** looks for the exact file on Nexus Mods, or paste the link to its page. **Page** changes a wrong one.
 - **Endorse** and **Track** do that on Nexus Mods with your account.
 
@@ -106,9 +106,9 @@ Leave enough free space for backups and the files that are copied. The library k
 
 ## Run Skyrim and tools
 
-1. In **Settings**, choose your Skyrim folder, which contains `SkyrimSE.exe` and `Data/Skyrim.esm`. **Auto-find** looks in the folder that Steam registered on Windows, common Steam folders and the libraries listed by Steam.
-2. Choose **Launch**. If the profile is not deployed, Atrium does that first. Without a folder to deploy to, you can choose one or launch without mods. Atrium uses SKSE if it is there. It does not start an SKSE that is made for another version of Skyrim. If your copy of Skyrim is from Steam, start Steam first.
-3. In **Tools**, choose **Add tool** to register a program. Pin up to three of them to have them above **Launch**. When a mod with Pandora, FNIS, Nemesis or BodySlide goes into a profile, Atrium asks whether to set it up. Such a tool is only in the list while its mod is on, and it runs once the mod is deployed. **Edit** changes the name and the command line. Known tools come with the one they need, and Atrium fills in the folders for `{game}`, `{data}`, `{plugins}` and `{output}`. Removing a tool leaves the program itself in place.
+1. The Skyrim folder in **Settings** contains `SkyrimSE.exe` and `Data/Skyrim.esm`. **Auto-find** looks in the folder that Steam registered on Windows, common Steam folders and the libraries listed by Steam.
+2. **Launch** deploys the profile first if it has to. Without a folder to deploy to, you can choose one or launch without mods. Atrium uses SKSE if it is there. It does not start an SKSE that is made for another version of Skyrim. If your copy of Skyrim is from Steam, start Steam first.
+3. In **Tools**, choose **Add tool** to register a program. The pin of a tool puts it above **Launch**. There is room for four, and **Purge mods** has one of them at first. When a mod with Pandora, FNIS, Nemesis or BodySlide goes into a profile, Atrium asks whether to set it up. Such a tool is only in the list while its mod is on, and it runs once the mod is deployed. **Edit** changes the name and the command line. Known tools come with the one they need, and Atrium fills in the folders for `{game}`, `{data}`, `{plugins}` and `{output}`. Removing a tool leaves the program itself in place.
 4. SSEEdit and DynDOLOD, which has TexGen with it, are programs and not mods. Install their archive like a mod, and Atrium asks whether to set them up. Each version gets its own folder in `Atrium Tools`, at the top of the drive that has your library. If that place does not work, you choose another one. No profile gets them as a mod. A new version goes into a new folder, and the old one stays. DynDOLOD needs DynDOLOD Resources SE, DynDOLOD DLL NG, the Visual C++ Redistributable and the .NET Desktop Runtime 10. **Tools** says which one is missing. Run TexGen first and deploy, then run DynDOLOD. Atrium makes a mod of what each of them wrote.
 
 Skyrim starts with the files that are already in its folder. Atrium does not put your mods there yet. Skyrim and SKSE only start on Windows, and only while no check fails. The checks compare every file, which can take minutes with a big mod list. Tools start without these checks. Windows programs only run on Windows and Mac apps only on a Mac.
@@ -123,7 +123,7 @@ When Skyrim or a tool ends badly, Atrium says so. **Show report** has the likely
 
 ### Bodies, clothes and settings
 
-Four tools of Atrium itself are in **Tools** from the start. None of them has been tried in Skyrim yet.
+Four tools of Atrium itself are in **Tools** from the start. None of them has been tried in Skyrim yet. The guide says [how to use them](docs/guide.md#the-four-tools-of-atrium).
 
 - **Outfit builder** builds the clothes and armour of all your mods with BodySlide, for the body that you use, such as 3BA or HIMBO.
 - **NPC clothing** gives people clothes from your mods. It needs Spell Perk Item Distributor.
