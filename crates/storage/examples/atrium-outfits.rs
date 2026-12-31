@@ -57,6 +57,7 @@ fn main() {
     let question = json!({ "answer": "--preset", "body": "3BA", "choices": presets });
     let build = json!({
         "body": "3BA", "preset": preset, "presets": presets, "sets": meshes.len(),
+        "sizes": { "Mine": -4, "Other": 12 },
         "changed": if same { 0 } else { meshes.len() }
     });
     let without = fs::read_to_string(sets.join("without")).ok();

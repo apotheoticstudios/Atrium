@@ -16,6 +16,8 @@ export type Outfits = {
     automatic?: Automatic
     /** The mods of these presets, as far as they are known. */
     from?: Record<string, string>
+    /** How much more room each gives the body than it has without a preset, in percent. */
+    sizes?: Record<string, number>
     sets: number
     /** How many of them are new, or not as they were at the last build. */
     changed: number | null
