@@ -23,6 +23,7 @@ import {
 } from '../modsettings'
 import type { Desk } from '../requests'
 import type { Profile, Target } from '../types'
+import { Icon } from '../icons'
 import { Bench, Find, Part, Switch } from './Bench'
 import { failure } from './failure'
 import { hint } from './Hint'
@@ -277,7 +278,7 @@ export function ModSettings({
       ]
       const text = [
         `It is in your list of mods now, with ${what.filter(Boolean).join(' and ')}.`,
-        'A collection can bring it along.',
+        'Add it to a collection to share it. After later changes, press the button again.',
       ]
       if (made.private.length)
         text.push(
@@ -492,6 +493,12 @@ export function ModSettings({
     )
   }
 
+  // Where the search finds nothing, the pages for all mods are still there.
+  const pinned = !wanted || !found.length
+  const goTo = (page: string) => {
+    setQuery('')
+    setChosen(page)
+  }
   const onKeys = chosen === KEYS && !wanted
   const onChanged = chosen === CHANGED && !wanted && changed.mods.length > 0
   const onEarlier = chosen === EARLIER && !wanted && earlier.length > 0
@@ -578,6 +585,11 @@ export function ModSettings({
     : running && open && (open.menu.leftOut || inASave(open.menu))
       ? { name: open.menu.name, on: !open.menu.leftOut }
       : undefined
+  /** Settings in files are the same for all saves. For those in a save, there is a switch. */
+  const counts =
+    open && open.menu.pages.some(({ settings }) => settings.some(isInAFile))
+      ? 'Counts in every save'
+      : undefined
   const title = onKeys
     ? 'All keys'
     : onChanged
@@ -628,11 +640,11 @@ export function ModSettings({
             className="at-btn t-strong"
             disabled={!!off || state === 'Saving'}
             {...hint(
-              'Puts all changed settings, and your choices in the tools for outfits and NPCs, into one mod. A collection can bring it along.',
+              'Your settings are already saved. This puts them, and your choices in the tools for outfits and NPCs, into one mod that a collection can bring to others.',
             )}
             onClick={() => void makeMod()}
           >
-            Save as a mod
+            Make a mod to share
           </button>
         </>
       }
@@ -647,59 +659,59 @@ export function ModSettings({
             }}
           />
           <div className="scroll">
-            {allKeys.count > 0 && !wanted && (
+            {allKeys.count > 0 && pinned && (
               <RailLine
                 name="All keys"
                 about="The keys of all mods, first those that do more than one thing"
                 here={onKeys}
                 worst={allKeys.parts.some(({ lines }) => lines.some(isTwice)) ? TWICE : undefined}
                 end={allKeys.count.toLocaleString('en-US')}
-                go={() => setChosen(KEYS)}
+                go={() => goTo(KEYS)}
               />
             )}
-            {saves && !wanted && (
+            {saves && pinned && (
               <RailLine
                 name="In every save"
                 about="Settings that a mod keeps in the save, set in all your saves"
                 here={onSaves}
                 worst={troubled ? NOT_SET : undefined}
                 end={running ? kept.length.toLocaleString('en-US') : 'Off'}
-                go={() => setChosen(SAVES)}
+                go={() => goTo(SAVES)}
               />
             )}
-            {fresh.length > 0 && !wanted && (
+            {fresh.length > 0 && pinned && (
               <RailLine
                 name="New from updates"
                 about="What an update of a mod changed, and you never did"
                 here={onFresh}
                 end={leftOf(fresh).toLocaleString('en-US')}
-                go={() => setChosen(FRESH)}
+                go={() => goTo(FRESH)}
               />
             )}
-            {changed.mods.length > 0 && !wanted && (
+            {changed.mods.length > 0 && pinned && (
               <RailLine
                 name="Changed"
                 about="All settings that are not as their mods brought them"
                 here={onChanged}
                 end={changed.total.toLocaleString('en-US')}
-                go={() => setChosen(CHANGED)}
+                go={() => goTo(CHANGED)}
               />
             )}
-            {earlier.length > 0 && !wanted && (
+            {earlier.length > 0 && pinned && (
               <RailLine
                 name="Earlier changes"
                 about="What you changed here before, the newest first"
                 here={onEarlier}
                 end={earlier.filter(({ differs }) => differs).length.toLocaleString('en-US')}
-                go={() => setChosen(EARLIER)}
+                go={() => goTo(EARLIER)}
               />
             )}
-            {others.length > 0 && !wanted && (
+            {others.length > 0 && pinned && (
               <RailLine
                 name="From another profile"
                 about="What is set differently in your other profiles"
                 here={onTheirs}
-                go={() => setChosen(THEIRS)}
+                go={() => goTo(THEIRS)}
               />
             )}
             {found.map(({ menu, total }) => (
@@ -743,6 +755,11 @@ export function ModSettings({
       head={
         <>
           <h2 className="t-strong">{title ?? 'Settings'}</h2>
+          {counts && (
+            <div className="every">
+              <span className="t-small muted">{counts}</span>
+            </div>
+          )}
           {every && (
             <div className="every">
               {!onSaves && <span className="t-small muted">In every save</span>}
@@ -770,7 +787,17 @@ export function ModSettings({
         {onChanged ? (
           changed.mods.map(({ menu, settings }) => (
             <Settings key={menu.name} settings={settings} above={plain(menu.title)}>
-              {(setting) => rowOf(menu, setting)}
+              {(setting) => {
+                const was = first.get(idOf(menu, setting))
+                const before = [
+                  was !== undefined && was !== valueOf(menu, setting) && ['Was', was],
+                  setting.default !== null && ['From the mod:', setting.default],
+                ].flatMap((one) =>
+                  one ? `${one[0]} ${inWords(setting, one[1] as Value) || 'nothing'}` : [],
+                )
+                const help = [before.join('. '), plain(setting.help)].filter(Boolean).join('\n')
+                return rowOf(menu, { ...setting, help })
+              }}
             </Settings>
           ))
         ) : onEarlier ? (
@@ -852,6 +879,8 @@ export function ModSettings({
   )
 }
 
+const isInAFile = ({ place, value }: ModSetting) =>
+  place !== 'game' && place !== 'save' && value !== null
 const inASave = ({ pages }: ModMenu) =>
   pages.some(({ settings }) => settings.some(({ place, kept }) => place === 'save' || kept))
 
@@ -1319,6 +1348,7 @@ function Field({ id, setting, value, disabled, idle, set }: Control) {
         {...says}
         type="range"
         {...{ min, max }}
+        {...hint(`From ${min} to ${max}`)}
         step={step || 'any'}
         value={draft}
         onChange={(e) => setDraft(e.currentTarget.value)}
@@ -1404,44 +1434,58 @@ function Field({ id, setting, value, disabled, idle, set }: Control) {
   }
 }
 
-function Key({ id, value, disabled, set, name }: Control & { name: string }) {
+function Key({ id, setting, value, disabled, set, name }: Control & { name: string }) {
   const [waiting, setWaiting] = useState(false)
   const [unknown, setUnknown] = useState(false)
   const now = keyName(Number(value))
+  // MCM Helper and SkyUI count -1 as no key, and most files of plugins 0.
+  const none = setting.place === 'plugin' || setting.id.startsWith('u') ? 0 : -1
   return (
-    <button
-      id={id}
-      className="at-use t-small key"
-      disabled={disabled}
-      aria-label={waiting ? `Press a key for ${name}` : `${name}, now ${now}`}
-      aria-pressed={waiting}
-      onClick={() => {
-        setWaiting(true)
-        setUnknown(false)
-      }}
-      onBlur={() => setWaiting(false)}
-      onKeyDown={(e) => {
-        if (!waiting) return
-        // Enter and Space would press the button again.
-        e.preventDefault()
-        e.stopPropagation()
-        const code = codeOf(e.code)
-        if (e.code !== 'Escape' && !code) return setUnknown(true)
-        setWaiting(false)
-        if (e.code !== 'Escape') set(code!)
-      }}
-    >
-      {waiting ? (
-        unknown ? (
-          'Skyrim has no such key'
+    <div className="keys">
+      <button
+        id={id}
+        className="at-use t-small key"
+        disabled={disabled}
+        aria-label={waiting ? `Press a key for ${name}` : `${name}, now ${now}`}
+        aria-pressed={waiting}
+        onClick={() => {
+          setWaiting(true)
+          setUnknown(false)
+        }}
+        onBlur={() => setWaiting(false)}
+        onKeyDown={(e) => {
+          if (!waiting) return
+          // Enter and Space would press the button again.
+          e.preventDefault()
+          e.stopPropagation()
+          const code = codeOf(e.code)
+          if (e.code !== 'Escape' && !code) return setUnknown(true)
+          setWaiting(false)
+          if (e.code !== 'Escape') set(code!)
+        }}
+      >
+        {waiting ? (
+          unknown ? (
+            'Skyrim has no such key'
+          ) : (
+            'Press a key, Esc to cancel'
+          )
         ) : (
-          'Press a key'
-        )
-      ) : (
-        <>
-          <kbd>{now}</kbd> Change
-        </>
+          <>
+            <kbd>{now}</kbd> Change
+          </>
+        )}
+      </button>
+      {Number(value) > 0 && setting.place !== 'save' && (
+        <Tool
+          label={'No key for ' + name}
+          title="No key"
+          disabled={disabled}
+          onClick={() => set(none)}
+        >
+          <Icon name="cross" />
+        </Tool>
       )}
-    </button>
+    </div>
   )
 }

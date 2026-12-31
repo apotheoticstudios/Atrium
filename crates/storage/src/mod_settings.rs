@@ -14,7 +14,7 @@ use crate::{
     runs::Gathered,
     unpack,
     update::{Own, OWN},
-    Failure, Inspect, Result, Store, Target,
+    Failure, Inspect, Result, Row, Store, Target,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -400,14 +400,23 @@ impl Store {
             files.insert(key, (path.clone(), file, path, false));
             lists.push(own.kind);
         }
+        let rows = read_rows(&self.0, &target.id)?;
         if files.is_empty() {
-            return Err(Failure::new(
-                "NO_CHANGED_SETTINGS",
-                "All settings are as the mods brought them.",
-            ));
+            let is_old = |row: &Row| row.enabled && saved.contains_key(&row.variant_id);
+            let why = match rows.iter().any(is_old) {
+                _ if !private.is_empty() => {
+                    "What you changed has a key, a password or a folder with your name in it, so \
+                     it stays on this PC."
+                }
+                true => {
+                    "All settings are as the mods brought them. The mod to share still has older \
+                     ones, so turn it off in Mods."
+                }
+                false => "All settings are as the mods brought them.",
+            };
+            return Err(Failure::new("NO_CHANGED_SETTINGS", why));
         }
         private.sort();
-        let rows = read_rows(&self.0, &target.id)?;
         let before = rows.iter().find_map(|row| saved.get(&row.variant_id));
         let sql = "SELECT 'Settings of ' || name FROM profiles WHERE id=?1";
         let name = match before {
@@ -1327,8 +1336,7 @@ mod tests {
         // What another mod brought stays with that mod.
         assert_eq!(again(&mut world).unwrap_err().code, "NO_CHANGED_SETTINGS");
 
-        let outfits =
-            r#"{"bodies":["3BA"],"leave":["meshes\\b"],"noFiles":["meshes\\a"],"presets":["3BA=Mine"],"sets":["Robe"],"without":[]}"#;
+        let outfits = r#"{"bodies":["3BA"],"leave":["meshes\\b"],"noFiles":["meshes\\a"],"presets":["3BA=Mine"],"sets":["Robe"],"without":[]}"#;
         decide(&mut world, 0, outfits);
         let made = again(&mut world).unwrap();
         let expected = json!({
@@ -1440,6 +1448,23 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_with_older_settings_is_named_when_all_are_undone() {
+        let mut world = world();
+        let ash = data(&world).join("MCM/Settings/Ash.ini");
+        fs::remove_file(ash).unwrap();
+        let why = |world: &mut World| save(world).unwrap_err().message;
+        assert!(!why(&mut world).contains("turn it off"));
+        set(&mut world, "Lamp.ini", "fSize", Some("9")).unwrap();
+        save(&mut world).unwrap();
+        set(&mut world, "Lamp.ini", "fSize", Some("2")).unwrap();
+        assert!(why(&mut world).contains("still has older ones, so turn it off in Mods"));
+        world.rows = read_rows(&world.store.0, "default").unwrap();
+        world.rows.last_mut().unwrap().enabled = false;
+        world.save();
+        assert!(!why(&mut world).contains("turn it off"));
+    }
+
+    #[test]
     fn a_mod_of_settings_has_nothing_private() {
         let mut world = world();
         let folder = data(&world);
@@ -1451,6 +1476,8 @@ mod tests {
         };
         write("Talk.ini", "[Voice]\nsApi_Key = \"abc\"");
         write("Shots.toml", r#"Folder = "C:\\Users\\somebody\\Pictures""#);
+        let refused = save(&mut world).unwrap_err();
+        assert!(refused.message.contains("so it stays on this PC"));
         write(
             "Rain.ini",
             "iDrops=3\n; password = in a comment\nsToken=\nsPath=Data\\Users",

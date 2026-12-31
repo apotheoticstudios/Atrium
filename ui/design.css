@@ -6327,7 +6327,13 @@ body {
 .at-mcm li > .at-tool {
   justify-self: end;
 }
-.at-mcm li > .key {
+.at-mcm li > .keys {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  overflow: visible;
+}
+.at-mcm .key {
   width: auto;
   height: 28px;
   padding: 0 10px 0 4px;

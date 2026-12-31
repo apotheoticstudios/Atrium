@@ -407,7 +407,7 @@ test('a key is pressed, and says what else it does', async () => {
   await press('Escape')
   expect(says()).toBe('L')
   await act(async () => row('Lamp key').querySelector('button')!.click())
-  expect(says()).toBe('Press a key')
+  expect(says()).toBe('Press a key, Esc to cancel')
   // The same key again is no change.
   await press('KeyL')
   expect(sent).toEqual([])
@@ -542,7 +542,7 @@ test('changed settings can be saved as a mod', async () => {
     private: [],
   })
   await open({ made: () => made() })
-  await press('Save as a mod')
+  await press('Make a mod to share')
   // The window stays open and says it itself, because nothing behind it can be pressed.
   expect(text('.at-bench .at-note')).toContain('Made the mod “Settings of Default”')
   const where = 'It is in your list of mods now, with 2 files with changed settings.'
@@ -551,7 +551,7 @@ test('changed settings can be saved as a mod', async () => {
   expect(text('body')).not.toContain('Not in it')
   expect(button('Show files')).toBeUndefined()
   made = () => ({ name: 'Mine', files: 1, lists: [], private: ['SKSE/Plugins/Talk.ini'] })
-  await press('Save as a mod')
+  await press('Make a mod to share')
   expect(text('body')).toContain('Not in it: SKSE/Plugins/Talk.ini, because of a key')
   expect(button('Show files')).toBeUndefined()
   made = () => ({
@@ -560,23 +560,23 @@ test('changed settings can be saved as a mod', async () => {
     lists: [],
     private: ['1.ini', '2.ini', '3.ini', '4.ini'],
   })
-  await press('Save as a mod')
+  await press('Make a mod to share')
   expect(text('body')).toContain('Not in it: 1.ini, 2.ini and 2 more, because of a key')
   expect(button('Show files')).toBeTruthy()
   made = () => ({ name: 'Mine', files: 0, lists: ['outfits', 'clothing', 'looks'], private: [] })
-  await press('Save as a mod')
+  await press('Make a mod to share')
   const three = 'Outfit builder, NPC clothing and NPC looks'
   expect(text('body')).toContain(`now, with your choices in ${three}.`)
   expect(text('body')).not.toContain('0 files')
   made = () => ({ name: 'Mine', files: 1, lists: ['looks'], private: [] })
-  await press('Save as a mod')
+  await press('Make a mod to share')
   expect(text('body')).toContain('1 file with changed settings and your choices in NPC looks.')
   made = () => {
     throw { code: 'NO_CHANGED_SETTINGS', message: 'All settings are as the mods brought them.' }
   }
-  await press('Save as a mod')
+  await press('Make a mod to share')
   expect(text('.at-bench')).toContain('All settings are as the mods brought them.')
-  expect(button('Save as a mod')!.disabled).toBe(false)
+  expect(button('Make a mod to share')!.disabled).toBe(false)
 })
 
 test('it is a window that Tools and its pin open, and that closes without losing anything', async () => {
@@ -1069,7 +1069,7 @@ test('it works with the library and a program, from the file and back into it', 
   await wait(300)
   const file = join(folder, 'SKSE', 'Plugins', 'Rain.ini')
   expect(readFileSync(file, 'utf8')).toBe('iDrops=9')
-  await press('Save as a mod')
+  await press('Make a mod to share')
   await wait(300)
   expect(text('body')).toContain('2 files with changed settings')
   const { variants } = await dispatch({ type: 'load' })
@@ -1212,6 +1212,86 @@ test('settings in saves say what is missing', async () => {
   expect(say()).not.toContain('nothing was set there')
   expect(button('Update')).toBeDefined()
   expect(say()).toContain('Stay as each save has them: Frost')
+})
+
+test('the page of a mod says whether its settings count in every save', async () => {
+  const mods: ModSettings = { ...MODS, mods: [...MODS.mods, FROST], saves: { ...SAVES } }
+  mods.mods[0].pages[0].settings[0].value = true
+  const here = () => text('.at-bench .at-logbar')
+  await open({ mods, list: async () => {} })
+  await act(async () => lineOf('Magic Lamp')!.click())
+  expect(here()).toBe('Magic LampCounts in every save')
+  await act(async () => lineOf('Frost')!.click())
+  expect(here()).toBe('FrostIn every saveOn')
+  await act(async () => lineOf('All keys')!.click())
+  expect(here()).toBe('All keys')
+  // Without the part in the game, these stay as each save has them.
+  mods.saves = { ...SAVES, on: false }
+  await act(async () => dispatchEvent(new Event('focus')))
+  await wait(50)
+  await act(async () => lineOf('Frost')!.click())
+  expect(here()).toBe('Frost')
+})
+
+test('a key can be taken away, in the way of its file', async () => {
+  const mods = structuredClone(MODS)
+  const lamp = mods.mods[0].pages[0].settings
+  lamp.push(own({ id: 'uKey', kind: 'key', title: 'No sign', value: 30, place: 'file' }))
+  lamp.push(own({ id: 'iKey2', kind: 'key', title: 'With sign', value: 31, place: 'file' }))
+  lamp.push(own({ id: 'k3', kind: 'key', title: 'In a save', value: 32, place: 'save' }))
+  Object.assign(mods.mods[1].pages[0].settings[1], { place: 'plugin' })
+  const { sent } = await open({ mods })
+  await act(async () => lineOf('Magic Lamp')!.click())
+  for (const name of ['No sign', 'With sign', 'Lamp key']) {
+    await press('No key for ' + name)
+    await wait()
+    expect(row(name).textContent).toContain('No key Change')
+    expect(button('No key for ' + name)).toBeUndefined()
+  }
+  expect(button('No key for In a save')).toBeUndefined()
+  await act(async () => lineOf('Quiet Rain')!.click())
+  await press('No key for Rain key')
+  await wait()
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([
+    ['uKey', '0'],
+    ['iKey2', '-1'],
+    ['iKey', '-1'],
+    ['iRainKey', '0'],
+  ])
+})
+
+test('where the search finds nothing, the pages for all mods are still there', async () => {
+  await open()
+  const find = document.querySelector<HTMLInputElement>(
+    '.at-bench input[type=search], .find input',
+  )!
+  await type(find, 'drops')
+  expect(lineOf('All keys')).toBeUndefined()
+  await type(find, 'nothing like this')
+  expect(text('.at-mcm')).toBe('No settings match.')
+  await act(async () => lineOf('All keys')!.click())
+  expect(find.value).toBe('')
+  expect(text('.at-bench h2.t-strong')).toContain('All keys')
+})
+
+test('the page with the changes says what each setting was, and what the mod has', async () => {
+  await open()
+  await act(async () => lineOf('Changed')!.click())
+  const about = (name: string) => row(name).querySelector('span.muted')?.textContent
+  expect(about('Size')).toBe('From the mod: 1\nOf the light')
+  await enter(row('Size').querySelectorAll('input')[1], '2')
+  await wait()
+  expect(about('Size')).toBe('Was 1.5. From the mod: 1\nOf the light')
+  await press('Undo Size')
+  await wait()
+  expect(about('Size')).toBe('From the mod: 1\nOf the light')
+  await act(async () => lineOf('Magic Lamp')!.click())
+  await type(row('Shape').querySelector('select')!, '0')
+  await wait()
+  await act(async () => lineOf('Changed')!.click())
+  // Nobody knows what the mod has there.
+  expect(about('Shape')).toBe('Was Square')
+  expect(row('Size').querySelector('input')!.dataset.hint).toBe('From 0 to 2.5')
 })
 
 test('without SkyUI, the page for all saves says so and leads to it', async () => {
