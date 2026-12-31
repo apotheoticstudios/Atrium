@@ -17,6 +17,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
+- Session Outfit builder, 2026-12-31, rounds of improvement until the owner stops them: `tools/outfits`, `crates/storage/src/outfits.rs`, `crates/storage/examples/atrium-outfits.rs`, only `restore_profile` in `history.rs` and the request `LastOutfits` in `requests.rs`, in `ui` `outfits.ts`, `features/Outfits.tsx`, `features/builds.ts`, `features/Turned.tsx`, `features/model.ts` and their tests, and in `tools/together` the new `bodies.py` with its lines in `world.py` and `mesh.rs`.
 - Session NPC clothing, 2026-12-31, rounds of improvement: `tools/clothing`, `tools/plugins`, `crates/storage/src/clothing.rs`, `crates/storage/examples/atrium-clothing.rs`, `ui/clothing.ts`, `ui/features` `Clothing.tsx`, `Kinds.tsx`, `Person.tsx` and `dress.ts`, `ui/tests/clothing.test.tsx`, and the part `.at-pane .sliders` of `ui/design.css`.
 - Session Mod settings, 2026-12-31, rounds of improvement: `tools/settings`, `crates/storage/src/mod_settings.rs`, `ui/modsettings.ts`, `ui/features/ModSettings.tsx`, `ui/features/keys.ts`, `ui/tests/modsettings.test.tsx`, the parts `.at-mcm` and `.at-told` of `ui/design.css`, and in `tools/together` the new `menus.py` with its two lines in `world.py`.
 - A faster **Move library** and **Check library files**, 2026-12-31: in `crates/storage/src` `place.rs`, `unpack/threads.rs` and only `verify` with its tests in `health.rs`; in `ui/features` `CheckFiles.tsx`, `Rescue.tsx` and only `Bar` in `Dialog.tsx`.
