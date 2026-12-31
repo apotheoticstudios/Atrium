@@ -14,6 +14,7 @@ import {
   dispatch,
   hold,
   isOff,
+  key,
   labelled,
   mount,
   press,
@@ -1960,6 +1961,15 @@ test('a shape is on a plain dummy, which can be turned around', async () => {
     await go('Guards')
     expect(document.querySelector('.crowd')).toBeNull()
     await go('General')
+    // The Tab key stops once in the row, and the arrows go on from there.
+    const row = () => [...document.querySelectorAll<HTMLElement>('.crowd button')]
+    const stops = () => row().map((one) => one.tabIndex)
+    expect(stops()).toEqual([0, -1])
+    row()[0]!.focus()
+    await key(document.activeElement!, 'ArrowRight')
+    expect([document.activeElement, stops()]).toEqual([row()[1], [-1, 0]])
+    await key(document.activeElement!, 'ArrowRight')
+    expect(document.activeElement).toBe(row()[0])
     await press('Hilde')
     expect(text('.at-bench h2.t-strong')).toBe('Hilde')
     await go('Guards')

@@ -1065,7 +1065,7 @@ fn the_body_that_is_installed_decides() {
     setup.write(file, &mesh.bytes());
     let (code, _, text) = setup.for_everybody();
     assert_eq!(code, 2, "{text}");
-    let wrong = text.split_once("with \"Build Morphs\":\n").unwrap().1;
+    let wrong = text.split_once("in Outfit builder:\n").unwrap().1;
     assert!(
         wrong.contains("the body cannot change its shape in the game"),
         "{text}"
@@ -1744,7 +1744,7 @@ fn clothing_without_morphs_is_named() {
     ] });
     let (code, text) = setup.run(&rules);
     assert_eq!(code, 0, "{text}");
-    let pieces = "\"Build Morphs\":\n  Plain: 3\n  0xD15~Skyrim.esm: 1\n  Lost: 1\n  Packed: 1\n";
+    let pieces = "in Outfit builder:\n  Plain: 3\n  0xD15~Skyrim.esm: 1\n  Lost: 1\n  Packed: 1\n";
     assert!(
         text.contains("\nThe clothes of 3 of 7 people may not fit"),
         "{text}"
@@ -1773,7 +1773,7 @@ fn clothing_without_morphs_is_named() {
         text.contains("\nThe clothes of 3 of 7 people may not fit"),
         "{text}"
     );
-    let pieces = "\"Build Morphs\":\n  Plain: 2\n  Lost: 1\n  Packed: 1\n";
+    let pieces = "in Outfit builder:\n  Plain: 2\n  Lost: 1\n  Packed: 1\n";
     assert!(text.ends_with(pieces), "{text}");
 
     // The rules of other mods, as SPID reads them.
@@ -1807,7 +1807,7 @@ fn clothing_without_morphs_is_named() {
         "{text}"
     );
     assert!(!text.contains("mods from before"), "{text}");
-    let pieces = "\"Build Morphs\":\n  Plain: 5\n  Lost: 4\n  0xD15~Skyrim.esm: 2\n  Packed: 2\n";
+    let pieces = "in Outfit builder:\n  Plain: 5\n  Lost: 4\n  0xD15~Skyrim.esm: 2\n  Packed: 2\n";
     assert!(text.ends_with(pieces), "{text}");
 
     // SkyPatcher changes what they have before SPID comes. The last line counts.
@@ -1834,7 +1834,7 @@ fn clothing_without_morphs_is_named() {
         text.contains("\nThe clothes of 4 of 7 people may not fit"),
         "{text}"
     );
-    let pieces = "\"Build Morphs\":\n  Plain: 4\n  Lost: 2\n  0xD15~Skyrim.esm: 1\n  Packed: 1\n";
+    let pieces = "in Outfit builder:\n  Plain: 4\n  Lost: 2\n  0xD15~Skyrim.esm: 1\n  Packed: 1\n";
     assert!(text.ends_with(pieces), "{text}");
 }
 

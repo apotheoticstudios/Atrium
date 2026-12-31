@@ -134,10 +134,7 @@ impl Data {
 
     /// The same, and right again with a new body.
     fn needs_new_body(&self, why: &str) {
-        self.has(
-            "The body must be built again, in BodySlide with \"Build Morphs\":\n",
-            why,
-        );
+        self.has("The body must be built again, in Outfit builder:\n", why);
     }
 
     fn has(&self, title: &str, why: &str) {

@@ -7103,6 +7103,8 @@ body {
   align-items: center;
   justify-content: flex-end;
   gap: 0 var(--space-2);
+  /* Else it cuts the ring off that shows where the keyboard is. */
+  overflow: visible;
 }
 .at-pane .slide > input {
   flex: 1 1 60px;
@@ -7466,6 +7468,9 @@ button.picture:hover {
 }
 .at-pane .crowd > li > button:hover {
   background: var(--hover);
+}
+.at-pane .crowd > li > button:focus-visible {
+  outline-offset: -2px;
 }
 .at-pane .crowd .picture {
   width: 100%;

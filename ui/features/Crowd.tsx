@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type KeyboardEvent } from 'react'
 import type { IconName } from '../icons'
 import type { Looks, Sex } from '../looks'
 import { Part } from './Bench'
@@ -65,8 +65,18 @@ export function Row({
   go: (one: Figure) => void
 }) {
   const [round, setRound] = useState(0)
+  // The Tab key stops once here, and the arrows go on from there.
+  const [at, setAt] = useState(0)
   const some = useMemo(() => few(all, round, room), [all, round, room])
   if (some.length < 2) return null
+  const stop = Math.min(at, some.length - 1)
+  function onKeyDown(e: KeyboardEvent<HTMLUListElement>) {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+    if (!step) return
+    const next = (stop + step + some.length) % some.length
+    e.currentTarget.querySelectorAll('button')[next]?.focus()
+    e.preventDefault()
+  }
   return (
     <Part
       title="A few of them"
@@ -84,11 +94,13 @@ export function Row({
         )
       }
     >
-      <ul className="crowd" aria-label="A few of them">
-        {some.map((one) => (
-          <li key={one.id}>
+      <ul className="crowd" role="toolbar" aria-label="A few of them" onKeyDown={onKeyDown}>
+        {some.map((one, i) => (
+          <li key={one.id} role="none">
             <button
               aria-label={one.name}
+              tabIndex={i === stop ? 0 : -1}
+              onFocus={() => setAt(i)}
               {...hint(`${one.name}: ${one.about}`)}
               onClick={() => go(one)}
             >

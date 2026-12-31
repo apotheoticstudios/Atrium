@@ -1578,9 +1578,7 @@ function Problems({
             const text = tool && OPEN[tool.kind]
             const mod = title.startsWith(SKELETON.name) && supply(SKELETON.page, SKELETON.name)
             // The button beside it says how.
-            const what = go
-              ? title.replace(/[.,][^.,]* in BodySlide with "Build Morphs"$/, '')
-              : title
+            const what = go ? title.replace(/[.,][^.,]* in Outfit builder$/, '') : title
             // Such as "KnightSet: 132", the clothes with how many can wear them.
             const clothes = lines.some((line) => /: \d+$/.test(line))
             const own = lines.map((line) =>

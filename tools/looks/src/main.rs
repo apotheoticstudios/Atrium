@@ -683,7 +683,7 @@ fn write(
     }
     let title = format!(
         "The clothes of {} of {} people may not fit their new shape yet. Build them in \
-         BodySlide with \"Build Morphs\"",
+         Outfit builder",
         with_commas(clothes.people),
         with_commas(shaped.len())
     );
@@ -878,7 +878,7 @@ fn shapes_of(
 
 /// Of the clothing without morphs.
 const SHOWN: usize = 10;
-const BUILD: &str = "The body must be built again, in BodySlide with \"Build Morphs\"";
+const BUILD: &str = "The body must be built again, in Outfit builder";
 const DAMAGED: &str = "Damaged settings of other mods";
 const GUESS: &str = "Look at this in the game, it is a guess";
 
