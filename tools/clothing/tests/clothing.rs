@@ -3184,6 +3184,7 @@ fn choices_name_groups_and_mods() {
         let of_game = one["name"] == "Skyrim.esm";
         assert_eq!(one.remove("game"), Some(json!(of_game)));
         assert_eq!(one.remove("creatures").is_some(), of_game);
+        assert_eq!(one.remove("common").is_some(), of_game);
         for own_test in ["clothes", "unsorted", "left_out"] {
             assert!(one.remove(own_test).is_some());
         }
@@ -3547,7 +3548,7 @@ fn city() -> Made {
     }
     for (name, id) in [
         ("JobJarlFaction", 0x9A0),
-        ("IsGuardFaction", 0x9A1),
+        ("GuardDialogueFaction", 0x9A1),
         ("JobCourtWizardFaction", 0x9A2),
         ("JobFarmerFaction", 0x9A3),
         ("TownHereFaction", 0x9A4),
@@ -4455,7 +4456,7 @@ fn war() -> Made {
     ];
     let mut world = clothes(world(), 0, &now);
     for (name, id) in [
-        ("IsGuardFaction", 0x9A1),
+        ("GuardDialogueFaction", 0x9A1),
         ("CWImperialFaction", 0x9A2),
         ("CWSonsFaction", 0x9A3),
     ] {
@@ -4590,7 +4591,7 @@ fn fits(test: &str, sets: bool, stiff: &[&str], other: &[&str]) -> Folder {
     for (name, id) in names.iter().zip(0xC00..).filter(|_| sets) {
         new = outfit(new, own | (id + 0x200), &format!("{name}Set"), &[own | id]);
     }
-    let mut world = town().record("FACT", 0x9A1, "IsGuardFaction", &[]);
+    let mut world = town().record("FACT", 0x9A1, "GuardDialogueFaction", &[]);
     for id in 0..50 {
         let faction = if id < 40 { BANDITS } else { 0x9A1 };
         let sex = base(id % 2, 0);
@@ -4912,7 +4913,7 @@ fn a_uniform_is_one_that_all_can_wear() {
         for (name, id) in names.iter().zip(0xC00..).filter(|_| sets) {
             new = outfit(new, own | (id + 0x200), &format!("{name}Set"), &[own | id]);
         }
-        let mut world = town().record("FACT", 0x9A1, "IsGuardFaction", &[]);
+        let mut world = town().record("FACT", 0x9A1, "GuardDialogueFaction", &[]);
         let elf = [race_data(false, 1.0), link("KWDA", PEOPLE)];
         world = world.record("RACE", 0x9B0, "ElfRace", &elf);
         for id in 0..12 {
@@ -4964,7 +4965,7 @@ fn a_uniform_is_more_than_shoes() {
         let fields = [place, link("MODL", id + 0x100), link("DNAM", 3000)];
         new = new.record("ARMO", id, name, &fields);
     }
-    let mut world = town().record("FACT", 0x9A1, "IsGuardFaction", &[]);
+    let mut world = town().record("FACT", 0x9A1, "GuardDialogueFaction", &[]);
     let of_elf = [race_data(false, 1.0), link("KWDA", PEOPLE)];
     world = world.record("RACE", elf, "ElfRace", &of_elf);
     let addon = [link("RNAM", NORD), link("MODL", elf)];
@@ -6049,4 +6050,253 @@ fn people_wear_one_set() {
     }
     assert_eq!(seen.len(), 4, "{seen:?}");
     assert!(helmets > 5);
+}
+
+/// The game marks a job that somebody only gets later, or has without the faction, with -1.
+fn later(faction: u32) -> Vec<u8> {
+    field(
+        "SNAM",
+        &[&faction.to_le_bytes()[..], &[255, 0, 0, 0]].concat(),
+    )
+}
+
+/// People of the game that need care, and a mod with clothes for some of them.
+fn odd_people(test: &str) -> Folder {
+    let mut world = city()
+        .record("FACT", 0x9C0, "CrimeFactionWinterhold", &[])
+        .record("FACT", 0x9C1, "IsGuardFaction", &[])
+        .record(
+            "RACE",
+            0x851,
+            "SexyHagravenRace",
+            &[race_data(false, 1.0), link("KWDA", PEOPLE)],
+        );
+    let watch = [member(0x9A1), member(0x9C0), member(0x9A5)].concat();
+    for (id, name, race, wears, faction) in [
+        (0, "Watch", NORD, 0xE04, watch),
+        (1, "Uncle", NORD, 0xE00, later(0x9A0)),
+        (2, "PlayerMannequin", NORD, 0xE03, Vec::new()),
+        (3, "Hag", 0x851, 0xE04, Vec::new()),
+        (4, "Fighter", NORD, 0xE03, member(BANDITS)),
+        (5, "Neighbour", NORD, 0xE01, member(0x9A4)),
+        (6, "Orc", NORD, 0xE04, member(0x9C1)),
+    ] {
+        let fields = [link("DOFT", wears), faction];
+        world = world.npc(0x2000 + id, name, race, &fields);
+    }
+    let own = 0x0100_0000;
+    let new: [Wear; 7] = [
+        ("WinterholdGuardArmor", 0x4, 0, 2500, 50, 0),
+        ("StormcloakArmor", 0x4, 0, 2500, 50, 0),
+        ("LeatherArmor", 0x4, 0, 2000, 50, 0),
+        ("StrawHat", HAT, NO_ARMOUR, 0, 5, 0),
+        ("SteelMask", HAT, HEAVY, 900, 5, 0),
+        ("ClothMask", HAT, NO_ARMOUR, 0, 5, 0),
+        ("LeatherArmor (No Top)", 0x4, 0, 2000, 50, 0),
+    ];
+    // Somebody too young for new clothes wears this one, so nobody else gets it.
+    let kids = clothes(of_mod(), own, &[("HideArmor", 0x4, 0, 2000, 50, 0)]);
+    let kids = outfit(kids, own | 0xE00, "KidOutfit", &[own | 0xC00]);
+    let kids = kids.npc(own | 0xB80, "Kid", CHILD, &[link("DOFT", own | 0xE00)]);
+    let folder = Folder::new(&format!("clothing-{test}"));
+    folder.plugins(&[
+        ("Skyrim.esm", world.bytes()),
+        ("New.esp", clothes(of_mod(), own, &new).bytes()),
+        ("Kids.esp", kids.bytes()),
+    ]);
+    folder
+}
+
+#[test]
+fn a_guard_has_the_clothes_of_the_hold_and_not_of_the_army() {
+    let folder = odd_people("winterhold");
+    let light = json!({"men": {"light": 100}, "others": true});
+    let plan = run(&folder, "plan", Some(general(light))).unwrap();
+    let men = |piece: &str| wearers(&plan, piece)[1].clone();
+    // Winterhold has no faction for its guards. They are also in the one of the Stormcloaks.
+    assert_eq!(men("WinterholdGuardArmor"), ["Watch".into()].into());
+    assert_eq!(men("StormcloakArmor"), ["Soldier".into()].into());
+    assert!(men("LeatherArmor").contains("Neighbour"));
+    assert!(!plan.to_string().contains("HideArmor"), "{plan}");
+}
+
+#[test]
+fn a_job_for_later_counts_for_the_group() {
+    let folder = odd_people("later");
+    let choices = run(&folder, "choices", None).unwrap();
+    let groups = choices["groups"].as_array().unwrap();
+    let jarls = groups
+        .iter()
+        .find(|one| one["name"] == "Jarls and stewards");
+    assert_eq!(jarls.unwrap()["npcs"], 2, "{groups:?}");
+}
+
+/// The game has the Companions and all orcs in strongholds in `IsGuardFaction` too.
+#[test]
+fn only_guards_are_guards() {
+    let folder = odd_people("guards");
+    let choices = run(&folder, "choices", None).unwrap();
+    let groups = choices["groups"].as_array().unwrap();
+    let guards = groups.iter().find(|one| one["name"] == "Guards");
+    // The two of the city and the one of Winterhold.
+    assert_eq!(guards.unwrap()["npcs"], 3, "{groups:?}");
+    let who = json!({"groups": ["Guards"]});
+    let plan = run(
+        &folder,
+        "plan",
+        Some(json!([rule("G", who, &["LeatherArmor"])])),
+    )
+    .unwrap();
+    let dressed = told(&plan).0;
+    assert!(
+        dressed.contains(&"Watch: LeatherArmor".into()),
+        "{dressed:?}"
+    );
+    assert!(!plan["npcs"].to_string().contains("Orc"), "{dressed:?}");
+}
+
+#[test]
+fn dolls_and_creatures_get_nothing_by_themselves() {
+    let folder = odd_people("dolls");
+    let all = json!({"light": 100, "hats/hat": 100});
+    let plan = run(&folder, "plan", Some(general(json!({"men": all})))).unwrap();
+    let npcs = plan["npcs"].to_string();
+    assert!(!npcs.contains("Mannequin") && !npcs.contains("\"Hag\""));
+    let why = "is not human, and keeps the clothes of their kind";
+    let not = told(&plan).1;
+    assert_eq!(not.iter().filter(|one| one.ends_with(why)).count(), 1);
+    // A doll is nobody whom a window could show.
+    let choices = run(&folder, "choices", None).unwrap();
+    let people = choices["npcs"].to_string();
+    assert!(people.contains("\"Hag\"") && !people.contains("Mannequin"));
+    // The user can still give something to the creature.
+    let rule = rule("A", json!({"npcs": ["Hag"]}), &["StrawHat"]);
+    let plan = run(&folder, "plan", Some(json!([rule]))).unwrap();
+    assert!(!told(&plan).1[0].contains(why), "{plan}");
+}
+
+#[test]
+fn masks_have_to_be_asked_for() {
+    let folder = odd_people("masks");
+    let men = |kind: &str, piece: &str| {
+        let plan = run(&folder, "plan", Some(general(json!({"men": {kind: 100}}))));
+        wearers(&plan.unwrap(), piece)[1].clone()
+    };
+    assert!(men("hats", "StrawHat").contains("Neighbour"));
+    for mask in ["SteelMask", "ClothMask"] {
+        assert!(men("hats", mask).is_empty());
+    }
+    let (steel, cloth) = (men("hats/mask", "SteelMask"), men("hats/mask", "ClothMask"));
+    assert!(cloth.contains("Neighbour"));
+    // Nobody has hoods, and the window can say so.
+    let hoods = general(json!({"men": {"hats/hood": 50}}));
+    let hoods = run(&folder, "plan", Some(hoods)).unwrap();
+    assert_eq!(hoods["general"]["men"]["types"], json!({"hats/hood": 0}));
+    // One of steel only goes with armor.
+    assert!(!steel.contains("Neighbour") && !steel.contains("Merchant"));
+    let choices = run(&folder, "choices", None).unwrap();
+    let skimpy = &choices["mods"][0]["clothes"];
+    let text = choices["mods"].to_string();
+    assert!(text.contains("\"light/skimpy/leather\""), "{skimpy}");
+}
+
+#[test]
+fn a_slider_without_a_mod_gives_what_many_wear_in_the_game() {
+    // Four people wear elven armor already, a fifth has one for a hero, and only one has scaled armor.
+    let game: [Wear; 5] = [
+        ("ElvenArmor", 0x4, 0, 2000, 50, 0),
+        ("ScaledArmor", 0x4, 0, 2500, 90, 0),
+        ("FalmerArmor", 0x4, 0, 2500, 90, 0),
+        ("PlainRing", 0x40, NO_ARMOUR, 0, 5, 0),
+        ("ElvenBoots", 0x80, 0, 500, 5, 0),
+    ];
+    let mut world = clothes(city(), 0x300, &game);
+    // It looks the same as the armor of the four, and only one has it.
+    let hero = [link("BOD2", 0x4), link("MODL", 0x1000), link("DNAM", 2000)];
+    world = world.record("ARMO", 0x2F0, "ElvenHeroArmor", &hero);
+    world = outfit(world, 0xEF3, "OneSet", &[0x2F0]);
+    world = world.npc(0x2200, "Hero", NORD, &[link("DOFT", 0xEF3)]);
+    world = outfit(world, 0xEF0, "ElvenSet", &[0xF00, 0xF03, 0xF04]);
+    world = outfit(world, 0xEF1, "HeroSet", &[0xF01]);
+    for id in 0..40 {
+        let wears = match id {
+            0..4 => 0xEF0,
+            4 => 0xEF1,
+            _ => 0xE01,
+        };
+        let of = [link("DOFT", wears), member(0x9A4)];
+        world = world.npc(0x2000 + id, &format!("Folk{id}"), NORD, &of);
+    }
+    // Many wear this too, but none of them is a person.
+    world = outfit(world, 0xEF2, "FalmerSet", &[0xF02]);
+    for id in 0..5 {
+        world = world.npc(
+            0x2100 + id,
+            &format!("Falmer{id}"),
+            0x850,
+            &[link("DOFT", 0xEF2)],
+        );
+    }
+    let own = 0x0100_0000;
+    let robe = clothes(of_mod(), own, &[("MageRobes", 0x4, NO_ARMOUR, 0, 50, 0)]);
+    let folder = Folder::new("clothing-of-the-game");
+    folder.plugins(&[("Skyrim.esm", world.bytes()), ("New.esp", robe.bytes())]);
+    let choices = run(&folder, "choices", None).unwrap();
+    let mods = choices["mods"].as_array().unwrap();
+    let common =
+        |name: &str| mods.iter().find(|one| one["name"] == name).unwrap()["common"].clone();
+    assert_eq!(common("Skyrim.esm")["light/elven"], 2);
+    assert_eq!(common("Skyrim.esm")["light/scaled"], Value::Null);
+    assert_eq!(common("Skyrim.esm")["light/falmer"], Value::Null);
+    assert_eq!(common("New.esp"), Value::Null);
+    let plan = |men: Value| run(&folder, "plan", Some(general(json!({"men": men})))).unwrap();
+    let half = plan(json!({"light/elven": 50}));
+    let all = half["general"]["men"]["people"].as_u64().unwrap() as usize;
+    let new = wearers(&half, "ElvenArmor")[1].clone();
+    let kept = told(&half).1;
+    let kept = kept
+        .iter()
+        .filter(|one| one.ends_with("wears clothes of this type already"));
+    // Those who have it on are the first who count, and stay as they are.
+    assert_eq!(kept.count(), 5);
+    assert!(all > 40, "{all}");
+    assert_eq!(new.len() + 5, (all * 50 + 50) / 100);
+    assert_eq!(
+        half["general"]["men"]["types"]["light/elven"],
+        new.len() + 5
+    );
+    let given = half["npcs"].to_string();
+    assert!(!given.contains("ScaledArmor"));
+    assert!(!given.contains("ElvenHeroArmor"));
+    // Shoes complete the set, and rings do not come along.
+    assert_eq!(wearers(&half, "ElvenBoots")[1], new);
+    assert!(!given.contains("PlainRing"));
+    // What a mod has comes first.
+    let robes = plan(json!({"robes": 50}));
+    let of_mod = |npc: &Value| npc["gets"]["pieces"].to_string().contains("New.esp");
+    assert!(
+        robes["npcs"].as_array().unwrap().iter().all(of_mod),
+        "{robes}"
+    );
+}
+
+#[test]
+fn nobody_gets_what_a_mod_made_for_somebody_very_small() {
+    let own = 0x0100_0000;
+    let robe: [Wear; 1] = [("SilkRobe", 0x4, NO_ARMOUR, 0, 50, 0)];
+    let small = [race_data(false, 0.5), link("KWDA", PEOPLE)];
+    let tiny = || {
+        let world = clothes(of_mod(), own, &robe).record("RACE", own | 0x850, "TinyRace", &small);
+        world.npc(own | 0xB80, "Tiny", own | 0x850, &[])
+    };
+    let given = |test: &str, bytes: Vec<u8>| {
+        let folder = city_with(test, &[("Tiny.esp", bytes)]);
+        let rules = general(json!({"men": {"robes": 100}}));
+        let plan = run(&folder, "plan", Some(rules)).unwrap();
+        plan["npcs"].to_string().contains("Tiny.esp")
+    };
+    assert!(!given("only-small", tiny().bytes()));
+    // This mod has a tall person too, so its clothes are for all.
+    let both = tiny().npc(own | 0xB81, "Tall", NORD, &[]);
+    assert!(given("small-and-tall", both.bytes()));
 }

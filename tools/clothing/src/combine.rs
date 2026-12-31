@@ -25,7 +25,7 @@ const FEW: u64 = 10;
 const FEWER: [u64; 4] = [1, 2, 5, 10];
 
 /// One bit for each slot of the body, from 30 on.
-const fn slots(all: &[u32]) -> u32 {
+pub const fn slots(all: &[u32]) -> u32 {
     let (mut bits, mut at) = (0, 0);
     while at < all.len() {
         bits |= 1 << (all[at] - 30);
@@ -147,7 +147,7 @@ pub fn make(
         let person = Person::new(game, &adults, npc, None);
         let fits = |rule: &Found| rule.gives_outfits() && rule.fits(game, &person, npc.id);
         let rule = found.iter().position(fits)?;
-        (is_needed(&found[rule]) && is_somebody(&person)).then_some((rule, person))
+        (is_needed(&found[rule]) && is_somebody(game, &person)).then_some((rule, person))
     });
     let people: Vec<_> = people.into_iter().flatten().collect();
     let mut shared = Shared::new();

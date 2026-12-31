@@ -38,7 +38,9 @@ pub fn covering(
     seen: Option<&Path>,
 ) -> io::Result<Covering> {
     let by_kind = rules.rules.iter().filter(|rule| rule.by_kind);
-    let things: BTreeSet<_> = by_kind.flat_map(|rule| all_bodies(rule, kinds)).collect();
+    let things: BTreeSet<_> = by_kind
+        .flat_map(|rule| all_bodies(game, rule, kinds))
+        .collect();
     let things = things.into_iter().filter(|id| !kinds.is_picked(*id));
     // Where the game takes one of several, none of them may be too bare.
     let things = things.flat_map(|id| {

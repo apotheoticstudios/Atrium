@@ -123,6 +123,9 @@ struct Mod {
     /// What is not made for people. Nobody gets it by itself.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     creatures: Vec<Thing>,
+    /// How many of each type the sliders can give, of the game itself.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    common: BTreeMap<Kind, usize>,
     /// How many things are no clothes, such as bodies, hair and what mods need for their work.
     left_out: usize,
 }
@@ -154,7 +157,7 @@ struct Known<'a> {
 }
 
 /// The plugins that a thing and all that is in it come from.
-fn homes(game: &Game, thing: Id) -> BTreeSet<&str> {
+pub fn homes(game: &Game, thing: Id) -> BTreeSet<&str> {
     let items = game.outfit(thing).map_or(vec![thing], |o| o.items.clone());
     let things = items.iter().flat_map(|id| game.things(*id));
     let homes = things.chain([thing]).filter_map(|id| game.home(id));
@@ -196,7 +199,7 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
     let records = several_records(game, all.iter().copied());
     let known = in_parallel(&all, |npc| {
         let person = Person::new(game, &adults, npc, None);
-        if !is_somebody(&person) {
+        if !is_somebody(game, &person) {
             return None;
         }
         let group = groups.first(&person);
@@ -395,6 +398,14 @@ fn mods(game: &Game, races: &BTreeMap<Id, usize>, worn: &HashMap<&str, usize>) -
             };
             clothes.entry(kind).or_default().push(thing(*id, owner));
         }
+        let is_own = OF_THE_GAME.iter().any(|own| same(own, name));
+        let mut common = BTreeMap::new();
+        let own = stock.bodies.iter().chain(&stock.parts);
+        for id in own.filter(|id| is_own && kinds.is_common(game, **id)) {
+            if let Some(kind) = kinds.kind(*id) {
+                *common.entry(kind).or_default() += 1;
+            }
+        }
         for all in clothes.values_mut() {
             all.sort_by_cached_key(|one| {
                 (
@@ -414,7 +425,8 @@ fn mods(game: &Game, races: &BTreeMap<Id, usize>, worn: &HashMap<&str, usize>) -
         let unsorted: BTreeMap<_, _> = unsorted.collect();
         Mod {
             name: name.into(),
-            game: OF_THE_GAME.iter().any(|own| same(own, name)),
+            game: is_own,
+            common,
             outfits: outfits.get(name).copied().unwrap_or(0),
             pieces: pieces.len(),
             has_body,

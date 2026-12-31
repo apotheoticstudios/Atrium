@@ -1,6 +1,6 @@
 //! Rules that only name mods, or all of them. Each person gets clothes of the type that fits.
 use crate::combine::{FEET, HANDS_AND_FEET};
-use crate::kinds::{For, Kind, Kinds, Main, OF_THE_GAME, Owners, Stock, WORN};
+use crate::kinds::{For, Kind, Kinds, Main, OF_THE_GAME, Stock, WORN};
 use crate::person::{Adults, Person, same};
 use crate::rules::{Given, Others, Rule, Rules, given, in_parallel, is_somebody};
 use crate::spid::What;
@@ -20,9 +20,10 @@ const ENOUGH: usize = 3;
 pub struct Auto {
     /// The mods that came from the star.
     pub all: BTreeSet<String>,
+    /// The mods are the files of the game, so only what many people wear there.
+    pub of_game: bool,
     /// Only clothes that are made for these, and what they have in the game.
     pub owner: Option<For>,
-    pub role: Vec<Id>,
     /// Only these people.
     pub only: Option<HashSet<Id>>,
     /// Styles that suit these people best.
@@ -96,7 +97,6 @@ pub fn expand(
     if free.is_empty() && is_read && survey.is_some() {
         problems.push("There is no mod with clothes that nobody wears yet.".into());
     }
-    let owners = Owners::new(game);
     let special = special(kinds, &free);
     let mut expanded = Vec::new();
     for mut rule in std::mem::take(&mut rules.rules) {
@@ -134,7 +134,7 @@ pub fn expand(
             rule.auto.taste = taste(Some(group));
         }
         for owner in special.iter().filter(|_| !rule.auto.all.is_empty()) {
-            expanded.extend(for_owner(&rule, *owner, &owners, kinds));
+            expanded.extend(for_owner(game, &rule, *owner, kinds));
         }
         if !rule.kinds.is_empty() {
             expanded.push(rule);
@@ -152,9 +152,9 @@ pub fn expand(
         let all = general::Everybody {
             game,
             kinds,
-            owners: &owners,
             survey,
             free: &free,
+            own: &of_game(game),
             special: &special,
             people: &rules.people,
             keeps: &general.keeps,
@@ -170,6 +170,13 @@ pub fn expand(
     rules
 }
 
+/// The files of the game itself that are active.
+fn of_game(game: &Game) -> Vec<String> {
+    let names = game.plugins.iter().map(|plugin| &plugin.name);
+    let is_own = |name: &&String| OF_THE_GAME.iter().any(|one| same(one, name));
+    names.filter(is_own).cloned().collect()
+}
+
 /// Whom these mods have clothes for that nobody else gets by itself.
 fn special(kinds: &Kinds, mods: &[String]) -> Vec<For> {
     let stock = mods.iter().filter_map(|name| kinds.stock(name));
@@ -181,30 +188,30 @@ fn special(kinds: &Kinds, mods: &[String]) -> Vec<For> {
 }
 
 /// The same rule, only for those whom something is made for. `None` if the mods have nothing.
-pub fn for_owner(rule: &Rule, owner: For, owners: &Owners, kinds: &Kinds) -> Option<Rule> {
+pub fn for_owner(game: &Game, rule: &Rule, owner: For, kinds: &Kinds) -> Option<Rule> {
     let mut one = rule.clone();
     one.auto.owner = Some(owner);
     if one.kinds.is_empty() {
         one.kinds = vec![Kind::default()];
     }
     match owner {
-        For::Some(at) => {
-            one.auto.role = owners.forms(at).to_vec();
-            one.uniform |= OWNERS[at].uniform;
-        }
+        For::Some(at) if kinds.owners.are_there(at) => one.uniform |= OWNERS[at].uniform,
         For::One(id) => one.auto.only = Some(HashSet::from([id])),
-        For::Nobody | For::Creatures => return None,
+        _ => return None,
     }
     let is_there = one
         .kinds
         .iter()
-        .any(|kind| !bodies(&one, kinds, *kind).is_empty());
-    (is_there && (one.auto.only.is_some() || !one.auto.role.is_empty())).then_some(one)
+        .any(|kind| !bodies(game, &one, kinds, *kind).is_empty());
+    is_there.then_some(one)
 }
 
 /// The outfits and the pieces for the body that a rule may give of one type.
-pub fn bodies(rule: &Rule, kinds: &Kinds, kind: Kind) -> Vec<Id> {
+pub fn bodies(game: &Game, rule: &Rule, kinds: &Kinds, kind: Kind) -> Vec<Id> {
     let fits = |name: &str, id: &Id| {
+        if rule.auto.of_game && !kinds.is_common(game, *id) {
+            return false;
+        }
         let Some(tag) = kinds.tag(*id) else {
             return false;
         };
@@ -251,7 +258,7 @@ pub fn things(game: &Game, rule: &Rule, kinds: &Kinds) -> (Vec<Id>, Vec<Id>) {
     let found = rule
         .kinds
         .iter()
-        .map(|kind| (*kind, bodies(rule, kinds, *kind)));
+        .map(|kind| (*kind, bodies(game, rule, kinds, *kind)));
     let first = found.into_iter().find(|(_, all)| !all.is_empty());
     let stock = || rule.mods.iter().filter_map(|name| kinds.stock(name));
     let Some((kind, mut all)) = first else {
@@ -294,7 +301,11 @@ pub fn things(game: &Game, rule: &Rule, kinds: &Kinds) -> (Vec<Id>, Vec<Id>) {
             true => kind.main.is_none() || own.main == kind.main,
             false => classes.contains(&class(id)),
         };
-        is_theirs && (is_shoe || is_own) && (goes || !own.is_for_body())
+        // The game itself has many rings, crowns and helmets that go with nothing.
+        let slots = game.armor(**id).map_or(0, |armor| armor.slots);
+        let is_plain = || slots & HANDS_AND_FEET != 0 && kinds.is_common(game, **id);
+        let is_there = !rule.auto.of_game || is_plain();
+        is_there && is_theirs && (is_shoe || is_own) && (goes || !own.is_for_body())
     });
     let parts: Vec<_> = parts.copied().collect();
     pieces.extend(parts);
@@ -303,9 +314,11 @@ pub fn things(game: &Game, rule: &Rule, kinds: &Kinds) -> (Vec<Id>, Vec<Id>) {
 
 /// All that a rule may choose by itself for the body, of any of its types. Nobody minds how much
 /// something covers who asks for skimpy clothes.
-pub fn all_bodies(rule: &Rule, kinds: &Kinds) -> Vec<Id> {
+pub fn all_bodies(game: &Game, rule: &Rule, kinds: &Kinds) -> Vec<Id> {
     let plain = rule.kinds.iter().filter(|kind| !kind.skimpy);
-    plain.flat_map(|kind| bodies(rule, kinds, *kind)).collect()
+    plain
+        .flat_map(|kind| bodies(game, rule, kinds, *kind))
+        .collect()
 }
 
 /// One of the adults who can wear clothes, with what other mods do.
@@ -329,7 +342,7 @@ impl<'a> Survey<'a> {
         all.sort_by_key(|npc| npc.id);
         let seen = in_parallel(&all, |npc| {
             let person = Person::new(game, &adults, npc, None);
-            if !is_somebody(&person) {
+            if !is_somebody(game, &person) {
                 return None;
             }
             let given = given(game, others, &adults, npc);
@@ -339,9 +352,17 @@ impl<'a> Survey<'a> {
             Some((Seen { person, is_dressed }, worn))
         });
         let (people, worn): (Vec<_>, Vec<_>) = seen.into_iter().flatten().unzip();
+        // Nobody else gets what a mod made for somebody who may be a child, or is very small.
+        let theirs = game.left_out().flat_map(|one| one.things);
+        let theirs = theirs.flat_map(|id| choices::homes(game, id));
+        // A mod whose only people are like that made all its clothes for them.
+        let home = |id| game.home(id).map(|plugin| &*plugin.name);
+        let of_adults: HashSet<_> = game.adults().filter_map(|npc| home(npc.id)).collect();
+        let alone = game.left_out().filter_map(|one| home(one.id));
+        let theirs = theirs.chain(alone.filter(|name| !of_adults.contains(name)));
         Self {
             people,
-            worn: worn.into_iter().flatten().collect(),
+            worn: worn.into_iter().flatten().chain(theirs).collect(),
         }
     }
 }

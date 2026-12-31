@@ -53,7 +53,7 @@ def wear(own, items):
 GAME = [('Fine Clothes', BODY, CLOTH, 0, 90, RICH, 0), ('Farm Clothes', BODY, CLOTH, 0, 3, POOR, 0), ('Mage Robes', BODY, CLOTH, 0, 60, 0, 0),
         ('Iron Armor', BODY, HEAVY, 2500, 125, 0, 0), ('Hide Armor', BODY, LIGHT, 2000, 50, 0, 0), ('Guard Armor', BODY, LIGHT, 2300, 75, 0, 0)]
 PEOPLE = [('JobJarlFaction', 'Jarl', 9, 'Fine Clothes', 1), ('JobHousecarlFaction', 'Housecarl', 9, 'Iron Armor', 1), ('JobInnkeeperFaction', 'Innkeeper', 15, 'Farm Clothes', 1),
-          ('CollegeofWinterholdFaction', 'College Mage', 14, 'Mage Robes', 1), ('IsGuardFaction', 'Whiterun Guard', 90, 'Guard Armor', 0),
+          ('CollegeofWinterholdFaction', 'College Mage', 14, 'Mage Robes', 1), ('GuardDialogueFaction', 'Whiterun Guard', 90, 'Guard Armor', 0),
           ('BanditFaction', 'Bandit', 90, 'Hide Armor', 0), ('JobFarmerFaction', 'Farmer', 40, 'Farm Clothes', 1)]
 
 

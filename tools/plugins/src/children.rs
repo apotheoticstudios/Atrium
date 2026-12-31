@@ -23,6 +23,8 @@ pub struct LeftOut {
     pub id: Id,
     pub editor_id: String,
     pub why: Why,
+    /// Its outfit and what it carries, so that nobody else gets what was made for it.
+    pub things: Vec<Id>,
 }
 
 /// See `Game::users`.
@@ -96,11 +98,13 @@ impl Game {
     pub fn left_out(&self) -> impl Iterator<Item = LeftOut> {
         self.npcs.iter().filter_map(|id| {
             let why = self.why_not(*id)?;
-            let editor_id = self.npc(*id).map(|npc| npc.editor_id.clone());
+            let npc = self.npc(*id);
+            let things = npc.map(|npc| npc.outfit.iter().chain(&npc.carries).copied());
             Some(LeftOut {
                 id: *id,
-                editor_id: editor_id.unwrap_or_default(),
+                editor_id: npc.map(|npc| npc.editor_id.clone()).unwrap_or_default(),
                 why,
+                things: things.into_iter().flatten().collect(),
             })
         })
     }

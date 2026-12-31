@@ -65,9 +65,12 @@ impl Kind {
         }
     }
 
-    /// If somebody who asks for this type gets the other one. Skimpy clothes have to be asked for.
+    /// If somebody who asks for this type gets the other one. Skimpy clothes and masks have to be
+    /// asked for.
     pub fn takes(self, one: Self) -> bool {
+        let is_asked_for = one.style != Some("mask") || self.style.is_some();
         self.skimpy == one.skimpy
+            && is_asked_for
             && (self.main.is_none() || self.main == one.main)
             && (self.style.is_none() || self.style == one.style)
     }
@@ -988,7 +991,7 @@ fn has_part(name: &str, parts: &[&str]) -> bool {
 }
 
 pub fn is_skimpy(name: &str) -> bool {
-    has_part(name, &REVEALING)
+    has_part(name, &REVEALING) || has(&words(name), &["no top", "no bottom"])
 }
 
 pub fn is_underwear(name: &str) -> bool {
@@ -1000,30 +1003,62 @@ pub fn is_private(name: &str) -> bool {
     is_underwear(name) || is_skimpy(name) || has_part(name, &["nude", "naked"])
 }
 
-/// Parts of a body and what other mods need for their work. They are armor in the game, but
-/// nobody would call them clothes.
-const NO_CLOTHES: &[&str] = &[
-    // Bodies.
-    "naked",
-    "nude",
+/// Parts of a body. A helmet with horns and a dress with a tail are clothes all the same.
+const OF_A_BODY: &[&str] = &[
     "hair",
     "hairs",
     "hairdo",
     "hairstyle",
-    "wig",
-    "wigs",
     "eyes",
     "ears",
     "teeth",
     "fangs",
-    "tongue",
-    "tongues",
     "tail",
     "tails",
     "wings",
     "horns",
     "nails",
     "beard",
+    "cyborg",
+    "limbless",
+];
+const SURELY_WORN: &[&str] = &[
+    "helmet",
+    "helm",
+    "hood",
+    "hat",
+    "cap",
+    "crown",
+    "circlet",
+    "headband",
+    "mask",
+    "pauldron",
+    "pauldrons",
+    "cuirass",
+    "breastplate",
+    "gauntlet",
+    "gauntlets",
+    "gloves",
+    "bracers",
+    "boots",
+    "shoes",
+    "greaves",
+    "dress",
+    "robe",
+    "robes",
+    "cloak",
+    "coat",
+    "jacket",
+];
+/// Bodies and what other mods need for their work. They are armor in the game, but nobody would
+/// call them clothes.
+const NO_CLOTHES: &[&str] = &[
+    "naked",
+    "nude",
+    "wig",
+    "wigs",
+    "tongue",
+    "tongues",
     "pubes",
     "pubic",
     "penis",
@@ -1097,10 +1132,13 @@ pub fn is_no_clothes(name: &str, editor_id: &str, meshes: &[&str]) -> bool {
         let mesh = mesh.to_lowercase().replace('/', "\\");
         NO_MESHES.iter().any(|part| mesh.contains(part))
     };
+    let is_none = |words: &[String]| {
+        has(words, NO_CLOTHES) || has(words, OF_A_BODY) && !has(words, SURELY_WORN)
+    };
     // Real clothes have a name, but not if the file with the names is missing.
     let is_none = match name.is_empty() {
-        true => has(&words(editor_id), &["skin"]) || has(&words(editor_id), NO_CLOTHES),
-        false => is_technical(name) || has(&words(name), NO_CLOTHES),
+        true => has(&words(editor_id), &["skin"]) || is_none(&words(editor_id)),
+        false => is_technical(name) || is_none(&words(name)),
     };
     is_none || !meshes.is_empty() && meshes.iter().all(in_folder)
 }
@@ -1140,6 +1178,7 @@ const PARTS: [&str; 16] = [
 pub struct Owner {
     pub name: &'static str,
     words: &'static [&'static str],
+    /// One of these. With a plus it has to be both.
     pub factions: &'static [&'static str],
     pub races: &'static [&'static str],
     /// All of them wear the same.
@@ -1200,48 +1239,80 @@ const fn race(
     }
 }
 
+impl Owner {
+    /// Any guard can wear what is only called the armor of a guard.
+    pub fn is_army(&self) -> bool {
+        self.uniform && self.name != "Guards"
+    }
+}
+
 /// The first one that fits counts.
 pub const OWNERS: &[Owner] = &[
     hold(
         "Guards of Whiterun",
         &["whiterun"],
-        &["GuardFactionWhiterun"],
+        &[
+            "GuardFactionWhiterun",
+            "GuardDialogueFaction+CrimeFactionWhiterun",
+        ],
     ),
     hold(
         "Guards of Solitude",
         &["solitude", "haafingar"],
-        &["GuardFactionSolitude"],
+        &[
+            "GuardFactionSolitude",
+            "GuardDialogueFaction+CrimeFactionHaafingar",
+        ],
     ),
     hold(
         "Guards of Windhelm",
         &["windhelm", "eastmarch"],
-        &["GuardFactionWindhelm"],
+        &[
+            "GuardFactionWindhelm",
+            "GuardDialogueFaction+CrimeFactionEastmarch",
+        ],
     ),
     hold(
         "Guards of Markarth",
         &["markarth"],
-        &["GuardFactionMarkarth"],
+        &[
+            "GuardFactionMarkarth",
+            "GuardDialogueFaction+CrimeFactionReach",
+        ],
     ),
-    hold("Guards of Riften", &["riften"], &["GuardFactionRiften"]),
+    hold(
+        "Guards of Riften",
+        &["riften"],
+        &[
+            "GuardFactionRiften",
+            "GuardDialogueFaction+CrimeFactionRift",
+        ],
+    ),
     hold(
         "Guards of Falkreath",
         &["falkreath"],
-        &["GuardFactionFalkreath"],
+        &[
+            "GuardFactionFalkreath",
+            "GuardDialogueFaction+CrimeFactionFalkreath",
+        ],
     ),
     hold(
         "Guards of Morthal",
         &["morthal", "hjaalmarch"],
-        &["GuardFactionMorthal"],
+        &["GuardDialogueFaction+CrimeFactionHjaalmarch"],
     ),
     hold(
         "Guards of Dawnstar",
         &["dawnstar"],
-        &["GuardFactionDawnstar"],
+        &[
+            "GuardFactionDawnstar",
+            "GuardDialogueFaction+CrimeFactionPale",
+        ],
     ),
     hold(
         "Guards of Winterhold",
         &["winterhold"],
-        &["GuardFactionWinterhold"],
+        &["GuardDialogueFaction+CrimeFactionWinterhold"],
     ),
     army(
         "Guards of Raven Rock",
@@ -1275,7 +1346,7 @@ pub const OWNERS: &[Owner] = &[
     faction(
         "Dawnguard",
         &["dawnguard", "vampire hunter"],
-        &["DLC1DawnguardFaction"],
+        &["DLC1DawnguardFaction", "DLC1HunterFaction"],
     ),
     hold(
         "Companions",
@@ -1313,14 +1384,14 @@ pub const OWNERS: &[Owner] = &[
         &["college"],
         &["CollegeofWinterholdFaction"],
     ),
-    faction("Psijic Order", &["psijic"], &["MGPsijicFaction"]),
+    faction("Psijic Order", &["psijic"], &[]),
     faction("Morag Tong", &["morag"], &["DLC2MoragTongFaction"]),
     faction("Skaal", &["skaal"], &["DLC2SkaalVillageCitizenFaction"]),
     faction("Silver Hand", &["silver hand"], &["SilverHandFaction"]),
     faction(
         "Vampires",
         &["vampire", "vampires", "vampiric", "volkihar"],
-        &["VampireFaction"],
+        &["VampireFaction", "DLC1VampireFaction"],
     ),
     faction(
         "Necromancers and cultists",
@@ -1337,7 +1408,15 @@ pub const OWNERS: &[Owner] = &[
     faction(
         "Priests",
         &["monk", "priest", "priestess", "nun", "cleric"],
-        &["JobPriestFaction"],
+        &[
+            "JobPriestFaction",
+            "SolitudeTempleoftheDivinesFaction",
+            "MarkarthTempleofDibellaFaction",
+            "RiftenTempleofMaraFaction",
+            "WhiterunTempleofKynarethFaction",
+            "WindhelmTempleFaction",
+            "DLC2RRTempleFaction",
+        ],
     ),
     faction(
         "Beggars",
@@ -1347,13 +1426,13 @@ pub const OWNERS: &[Owner] = &[
     faction(
         "Bards",
         &["bard", "bards"],
-        &["JobBardFaction", "BardsCollegeFaction"],
+        &["JobBardFaction", "SolitudeBardsCollegeFaction"],
     ),
     faction("Jarls", &["jarl", "jarls"], &["JobJarlFaction"]),
     army(
         "Guards",
         &["guard", "guards armor", "guardsman"],
-        &["IsGuardFaction"],
+        &["GuardDialogueFaction", "JobGuardCaptainFaction"],
     ),
     race("Khajiit", &["khajiit"], &["KhajiitRace*"]),
     race("Argonians", &["argonian"], &["ArgonianRace*"]),
@@ -1576,6 +1655,8 @@ mod tests {
             "$TNG_TCT",
             "sr_FHUTest01",
             "Collision Body",
+            "Curled Horns",
+            "Limbless Cyborg",
         ] {
             assert!(is_none(name), "{name}");
         }
@@ -1585,6 +1666,8 @@ mod tests {
             "Earrings",
             "Winged Helmet",
             "Horned Helmet",
+            "Scaled Pauldron with Horns",
+            "Cyborg Gauntlets",
         ] {
             assert!(!is_none(name), "{name}");
         }

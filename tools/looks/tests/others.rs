@@ -116,7 +116,7 @@ fn people(test: &str) -> Setup {
         std::array::from_fn(|at| 0x910 + at as u32);
     let mut game = children(game());
     for (id, name) in [
-        (guards, "isguardfaction"),
+        (guards, "guarddialoguefaction"),
         (town, "TownNewFaction"),
         (undead, "DLC1VampireFaction"),
     ] {
@@ -149,12 +149,12 @@ const PEOPLE: [&str; 5] = ["A11", "A12", "A13", "A14", "A16"];
 fn a_rule_can_name_a_group() {
     let setup = people("a_group");
     let rule = |who| json!([{ "name": "One", "who": who, "presets": ["Slim"], "skins": ["Fair"] }]);
-    let both = json!(["isguardfaction", "TownNewFaction"]);
+    let both = json!(["guarddialoguefaction", "TownNewFaction"]);
     for (who, expected, factions) in [
         (
             json!({ "groups": ["guards"] }),
             "x----",
-            json!(["isguardfaction"]),
+            json!(["guarddialoguefaction"]),
         ),
         (
             json!({ "groups": ["Townspeople"] }),
@@ -170,9 +170,9 @@ fn a_rule_can_name_a_group() {
         (json!({ "groups": ["Bandits"] }), "-----", Value::Null),
         // Both must fit.
         (
-            json!({ "groups": ["Townspeople"], "factions": ["IsGuardFaction"] }),
+            json!({ "groups": ["Townspeople"], "factions": ["GuardDialogueFaction"] }),
             "x----",
-            json!(["IsGuardFaction"]),
+            json!(["GuardDialogueFaction"]),
         ),
         (
             json!({ "groups": ["Townspeople"], "npcs": ["Karin"] }),
@@ -572,6 +572,7 @@ fn a_page_can_show_the_groups() {
     let with_people = groups.iter().filter(|group| group["npcs"] != 0);
     let expected = [
         json!({ "name": "Guards", "npcs": 1, "women": 1, "men": 0 }),
+        json!({ "name": "Vampires", "npcs": 1, "women": 1, "men": 0 }),
         json!({ "name": "Townspeople", "npcs": 1, "women": 1, "men": 0 }),
     ];
     assert_eq!(with_people.collect::<Vec<_>>(), expected.each_ref());

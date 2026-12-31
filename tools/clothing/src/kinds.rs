@@ -1,17 +1,18 @@
 //! What type of clothes something is, whom it is made for, and what goes together: armor by its
 //! record, and all else by its name, its keywords and its price. Where the lines are is taken from
 //! the clothes of the game itself.
-use crate::combine::{BODY, FEET, HANDS_AND_FEET, HEAD, JEWELLERY, is_ours, to_combine};
+use crate::combine::{BODY, FEET, HANDS_AND_FEET, HEAD, JEWELLERY, is_ours, slots, to_combine};
 use crate::covers::Covering;
 use crate::fit::Meshes;
-use crate::person::{Person, any, same};
+use crate::person::{Person, all, any, same};
 use crate::rules::{armors, can_give};
 pub use crate::types::{For, Kind, Main, is_private, words};
 use crate::types::{
     ON_TOP, OWNERS, cloth_of, has, is_for_creatures, is_garment, is_no_clothes, is_robe, is_skimpy,
     is_underwear, owner_of, style_of,
 };
-use atrium_plugins::{Armor, Game, Id, Outfit};
+use atrium_plugins::{Armor, Game, Id, Npc, Outfit};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// What people can wear from the game. Strong armor counts as heavy or light there.
@@ -71,7 +72,7 @@ pub struct Tag {
     /// Of armor.
     class: usize,
     /// It goes with skimpy clothes only.
-    private: bool,
+    pub private: bool,
     /// How many words of its name it shares with the clothes in its mod that fit it best.
     best: usize,
 }
@@ -108,7 +109,10 @@ pub struct Kinds {
     worn: HashMap<Id, Main>,
     /// Pieces for the body that several people have, by their names.
     shared: HashSet<Id>,
+    /// What many people wear without any rules, by its meshes.
+    common: HashMap<Vec<Id>, Id>,
     pub meshes: Meshes,
+    pub owners: Owners,
     /// Only if the user wants no others.
     pub covering: Option<Covering>,
 }
@@ -138,7 +142,9 @@ impl Kinds {
             unsure: HashMap::new(),
             worn: HashMap::new(),
             shared: shared(game),
+            common: common(game),
             meshes: Meshes::default(),
+            owners: Owners::new(game),
             covering: None,
         };
         for (name, kind) in decided {
@@ -204,7 +210,15 @@ impl Kinds {
                 }
                 self.tags.insert(armor.id, tag);
             }
-            let all = to_combine(game, all);
+            let mut all = to_combine(game, all);
+            if OF_THE_GAME.iter().any(|name| same(name, home)) {
+                for armor in &mut all {
+                    let usual = self.common.get(&armor.addons);
+                    let is_here = |id: &&Id| game.home(**id).is_some_and(|own| own.name == home);
+                    let usual = usual.filter(is_here).and_then(|id| game.armor(*id));
+                    *armor = usual.unwrap_or(*armor);
+                }
+            }
             let bodies: Vec<_> = all
                 .iter()
                 .filter(|armor| armor.slots & BODY != 0)
@@ -295,6 +309,13 @@ impl Kinds {
         self.worn.get(&outfit).copied()
     }
 
+    /// If this is nothing special, so that a slider can give it to more people.
+    pub fn is_common(&self, game: &Game, thing: Id) -> bool {
+        let armor = game.armor(thing);
+        armor.is_some_and(|armor| self.common.get(&armor.addons) == Some(&thing))
+            && self.tag(thing).is_some_and(|tag| tag.owner.is_none())
+    }
+
     /// Somebody with a name whose clothes nobody else has, such as a general or a jester, or who
     /// has none that this can see.
     pub fn has_own_look(&self, game: &Game, person: &Person) -> bool {
@@ -305,12 +326,12 @@ impl Kinds {
     }
 
     /// If this person wears what their own faction or race has, such as the armor of a guard.
-    pub fn has_uniform(&self, game: &Game, person: &Person, owners: &Owners) -> bool {
+    pub fn has_uniform(&self, game: &Game, person: &Person) -> bool {
         let outfit = person.outfit().and_then(|id| game.outfit(id));
         let bodies = outfit.map_or(Vec::new(), |outfit| bodies(game, outfit));
         let owner = |armor: &&Armor| self.tag(armor.id)?.owner;
         let mut all = bodies.iter().filter_map(owner);
-        all.any(|owner| owners.has(owner, person))
+        all.any(|owner| self.owners.has(owner, person))
     }
 
     /// If these are parts of one set, and how good they go together. Less is better. What goes with
@@ -336,6 +357,8 @@ impl Kinds {
         let differs = tag.class < 2 && own.is_some() && other.is_some() && own != other;
         if is_foreign {
             let is_same = own.is_some() && own == other;
+            // Leggings are no shoes.
+            let is_shoe = part.slots & slots(&[37]) != 0;
             return is_shoe.then_some(if is_same { 60 } else { 70 });
         }
         let alike = alike(body, tag);
@@ -683,11 +706,12 @@ impl Named {
     }
 }
 
-/// The factions and races of all whom clothes are made for.
-pub struct Owners(Vec<Vec<Id>>);
+/// The factions and races of all whom clothes are made for: one of these lists, and all in it.
+#[derive(Default)]
+pub struct Owners(Vec<Vec<Vec<Id>>>);
 
 impl Owners {
-    pub fn new(game: &Game) -> Self {
+    fn new(game: &Game) -> Self {
         let factions: HashMap<_, _> = game
             .factions()
             .map(|one| (one.editor_id.to_lowercase(), one.id))
@@ -695,8 +719,11 @@ impl Owners {
         let races: BTreeSet<_> = game.adults().filter_map(|npc| npc.race).collect();
         let races: Vec<_> = races.iter().filter_map(|id| game.race(*id)).collect();
         let forms = OWNERS.iter().map(|owner| {
-            let own = owner.factions.iter();
-            let own = own.filter_map(|name| factions.get(&name.to_lowercase()).copied());
+            let own = owner.factions.iter().filter_map(|names| {
+                let names = names.split('+');
+                let all = names.map(|name| factions.get(&name.to_lowercase()).copied());
+                all.collect::<Option<Vec<_>>>()
+            });
             let is_one = |name: &str| {
                 let name = name.to_lowercase();
                 owner.races.iter().any(|race| {
@@ -708,26 +735,39 @@ impl Owners {
                 })
             };
             let races = races.iter().filter(|race| is_one(&race.editor_id));
-            own.chain(races.map(|race| race.id)).collect()
+            own.chain(races.map(|race| vec![race.id])).collect()
         });
         Self(forms.collect())
     }
 
-    /// What is only made for one of them.
-    pub fn forms(&self, owner: usize) -> &[Id] {
-        &self.0[owner]
+    /// If they are in this game at all.
+    pub fn are_there(&self, at: usize) -> bool {
+        !self.0[at].is_empty()
     }
 
+    fn fits(&self, at: usize, person: &Person) -> bool {
+        let is_all = |ids: &Vec<Id>| all(ids.iter().map(|id| person.belongs_to(*id)));
+        any(self.0[at].iter().map(is_all)) == Some(true)
+    }
+
+    /// The guards of a hold are in one of the armies as well, but wear what their hold has.
     pub fn has(&self, owner: For, person: &Person) -> bool {
         match owner {
             For::Some(at) => {
-                let forms = self.0[at].iter();
-                any(forms.map(|id| person.has(*id, Some(false)))) == Some(true)
+                let mut others = (0..at).filter(|_| OWNERS[at].is_army());
+                self.fits(at, person)
+                    && !others.any(|one| OWNERS[one].uniform && self.fits(one, person))
             }
             For::One(id) => person.npc.id == id,
             For::Nobody | For::Creatures => false,
         }
     }
+}
+
+/// If this one has no human shape, such as a hagraven, also if a mod makes it look like a woman.
+pub fn is_creature(game: &Game, person: &Person) -> bool {
+    let mut races = person.races(game).into_iter();
+    races.any(|race| is_for_creatures(&words(&race.editor_id)))
 }
 
 /// All that the game may pick for the body in an outfit.
@@ -767,15 +807,19 @@ fn add(unsure: &mut Unsure, plugin: &str, why: &'static str, thing: Id) {
     unsure.entry(why).or_default().push(thing);
 }
 
+fn name_of(npc: &Npc) -> &str {
+    match npc.name.is_empty() {
+        true => &npc.editor_id,
+        false => &npc.name,
+    }
+}
+
 /// The pieces for the body that people with different names wear.
 fn shared(game: &Game) -> HashSet<Id> {
     let mut names: HashMap<Id, &str> = HashMap::new();
     let mut shared = HashSet::new();
     for npc in game.adults() {
-        let name = match npc.name.is_empty() {
-            true => &*npc.editor_id,
-            false => &*npc.name,
-        };
+        let name = name_of(npc);
         let outfit = npc.outfit.and_then(|id| game.outfit(id));
         for armor in outfit.iter().flat_map(|outfit| bodies(game, outfit)) {
             if *names.entry(armor.id).or_insert(name) != name {
@@ -784,6 +828,36 @@ fn shared(game: &Game) -> HashSet<Id> {
         }
     }
     shared
+}
+
+/// What at least three people with different names wear, by its meshes. Of those that look the
+/// same it is the one without magic that most wear, and not what only a hero has.
+fn common(game: &Game) -> HashMap<Vec<Id>, Id> {
+    let mut wearers: HashMap<Id, BTreeSet<&str>> = HashMap::new();
+    // Falmer and the dead in tombs wear armor too.
+    let races = people(game);
+    let is_person = |npc: &&Npc| npc.race.is_some_and(|race| races.contains(&race));
+    for npc in game.adults().filter(is_person) {
+        if let Some(outfit) = npc.outfit {
+            wearers.entry(outfit).or_default().insert(name_of(npc));
+        }
+    }
+    let mut names: HashMap<Id, BTreeSet<&str>> = HashMap::new();
+    for (outfit, own) in &wearers {
+        let outfit = game.outfit(*outfit);
+        for armor in outfit.iter().flat_map(|outfit| armors(game, outfit)) {
+            names.entry(armor.id).or_default().extend(own);
+        }
+    }
+    let many = names.into_iter().filter(|(_, names)| names.len() > 2);
+    let many = many.filter_map(|(id, names)| Some((game.armor(id)?, names.len())));
+    // Without a mesh nobody knows what looks the same.
+    let mut many: Vec<_> = many.filter(|(a, _)| !a.addons.is_empty()).collect();
+    many.sort_by_key(|(armor, names)| (!armor.enchanted, *names, Reverse(armor.id)));
+    let all = many.into_iter();
+    // The last one stays.
+    all.map(|(armor, _)| (armor.addons.clone(), armor.id))
+        .collect()
 }
 
 #[cfg(test)]

@@ -22,12 +22,22 @@ pub const GROUPS: [(&str, &[&str]); 19] = [
     ),
     (
         "Priests",
-        &["JobPriestFaction", "VigilantOfStendarrFaction"],
+        &[
+            "JobPriestFaction",
+            "VigilantOfStendarrFaction",
+            "WhiterunTempleofKynarethFaction",
+            "SolitudeTempleoftheDivinesFaction",
+            "MarkarthTempleofDibellaFaction",
+            "RiftenTempleofMaraFaction",
+            "WindhelmTempleFaction",
+            "DLC2RRTempleFaction",
+        ],
     ),
     (
         "Guards",
+        // The Companions and all orcs in strongholds are in `IsGuardFaction` too.
         &[
-            "IsGuardFaction",
+            "GuardDialogueFaction",
             "JobGuardCaptainFaction",
             "DLC2RavenRockGuardFaction",
         ],
@@ -39,9 +49,13 @@ pub const GROUPS: [(&str, &[&str]); 19] = [
     ("Dark Brotherhood", &["DarkBrotherhoodFaction"]),
     (
         "Vampire hunters and Silver Hand",
-        &["DLC1DawnguardFaction", "SilverHandFaction"],
+        &[
+            "DLC1DawnguardFaction",
+            "DLC1HunterFaction",
+            "SilverHandFaction",
+        ],
     ),
-    ("Vampires", &["VampireFaction"]),
+    ("Vampires", &["VampireFaction", "DLC1VampireFaction"]),
     (
         "Warlocks and necromancers",
         &["WarlockFaction", "NecromancerFaction"],
@@ -55,6 +69,7 @@ pub const GROUPS: [(&str, &[&str]); 19] = [
             "JobMerchantFaction",
             "JobInnkeeperFaction",
             "JobBardFaction",
+            "SolitudeBardsCollegeFaction",
             "JobBlacksmithFaction",
             "JobApothecaryFaction",
             "JobFletcherFaction",

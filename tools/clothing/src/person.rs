@@ -266,6 +266,13 @@ impl<'a> Person<'a> {
     pub fn has(&self, id: Id, unless: Fits) -> Fits {
         self.is.get(&id).copied().unwrap_or(unless)
     }
+
+    /// If this one is of a race or in a faction, also when the game has them there with a rank
+    /// below zero. All jarls and priests have their job like that, but SPID does not count it.
+    pub fn belongs_to(&self, id: Id) -> Fits {
+        let later = each(&self.factions, |npc| npc.later_factions.contains(&id));
+        any([self.has(id, Some(false)), later])
+    }
 }
 
 /// What it means if an ID is not in what is known about a person.

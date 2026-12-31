@@ -4,7 +4,9 @@ use crate::covers::Bare;
 use crate::everyone::Auto;
 use crate::fit::{Fit, Meshes};
 use crate::general::{self, General, Shares};
-use crate::kinds::{Decided, For, Kind, Kinds, Main, bodies, is_for_people};
+use crate::kinds::{
+    Decided, For, Kind, Kinds, Main, OF_THE_GAME, bodies, is_creature, is_for_people,
+};
 use crate::person::{
     Adults, Fits, Person, all, any, can_follow, each, same, several_records, without,
 };
@@ -187,7 +189,7 @@ impl Groups {
 
     /// An innkeeper is also one of the townspeople, but only the first one counts.
     pub fn first(&self, person: &Person) -> Option<&'static str> {
-        let member = |id: &Id| person.has(*id, Some(false)) == Some(true);
+        let member = |id: &Id| person.belongs_to(*id) == Some(true);
         let mut all = self.0.iter();
         let first = all.find(|(_, factions)| factions.iter().any(member));
         first.map(|(name, _)| *name)
@@ -343,8 +345,11 @@ impl Group<'_> {
         };
         let own_look = self.who.own_look;
         let own_look = own_look.then(|| Some(self.kinds.has_own_look(game, person)));
-        let forms = self.forms.iter().map(|ids| one(ids, has));
+        let [races, classes, factions, groups] = &self.forms;
+        let forms = [races, classes, factions].map(|ids| one(ids, has));
+        let is_member = |id: &Option<Id>| id.map_or(Some(false), |id| person.belongs_to(id));
         let others = [
+            one(groups, is_member),
             one(&self.keywords, |name| person.is_called(name)),
             one(&self.who.plugins, is_from),
             one(&self.npcs, is),
@@ -352,7 +357,7 @@ impl Group<'_> {
             own_look,
             sex,
         ];
-        forms.chain(others).flatten().collect()
+        forms.into_iter().chain(others).flatten().collect()
     }
 }
 
@@ -425,12 +430,18 @@ impl Found<'_> {
     /// `id` is the one that the game picked, or the NPC itself. Its chance counts.
     pub fn fits(&self, game: &Game, person: &Person, id: Id) -> bool {
         let auto = &self.rule.auto;
-        let has = |id: &Id| person.has(*id, Some(false));
+        let is_theirs = |owner| match owner {
+            // Then it is in `only`, because the game may pick this one for somebody else.
+            For::One(_) => true,
+            _ => self.kinds.owners.has(owner, person),
+        };
+        let by_itself = self.rule.by_kind || auto.share.is_some();
         auto.only.as_ref().is_none_or(|only| only.contains(&id))
-            && (auto.role.is_empty() || any(auto.role.iter().map(has)) == Some(true))
+            && auto.owner.is_none_or(is_theirs)
             && all(self.who.lists(game, person)) == Some(true)
             && any(self.except.lists(game, person)) == Some(false)
             && by_chance(&game.text_id(id), &self.rule.name) % 100 < u64::from(self.rule.chance)
+            && !(by_itself && is_creature(game, person))
     }
 
     /// If only `own_look` in `except` keeps this one out.
@@ -633,9 +644,22 @@ fn is_bare(game: &Game, outfit: &Outfit) -> bool {
     armors(game, outfit).all(|armor| armor.slots & BODY == 0)
 }
 
-/// People who can wear clothes, not animals and not faces for a menu.
-pub fn is_somebody(person: &Person) -> bool {
-    !person.npc.preset && person.is_called("actortypenpc") == Some(true)
+/// People who can wear clothes, not animals, not faces for a menu, and not the dolls in the houses
+/// of the player.
+pub fn is_somebody(game: &Game, person: &Person) -> bool {
+    let is_doll = |name: &str| {
+        let name = name.to_lowercase();
+        ["mannequin", "manakin"]
+            .iter()
+            .any(|one| name.contains(one))
+    };
+    !person.npc.preset
+        && person.is_called("actortypenpc") == Some(true)
+        && !is_doll(&person.npc.editor_id)
+        && !person
+            .races(game)
+            .iter()
+            .any(|race| is_doll(&race.editor_id))
 }
 
 /// The game picks another NPC for this one each time, and that one brings its outfit.
@@ -820,7 +844,7 @@ pub fn plan(
             },
         });
         let picks: Vec<_> = picks.collect();
-        let somebody = is_somebody(&person).then(|| {
+        let somebody = is_somebody(game, &person).then(|| {
             let rules = fitting(&person, npc.id);
             let given = match rules.is_empty() {
                 true => Vec::new(),
@@ -1865,14 +1889,24 @@ impl<'a> Planner<'a> {
             if rule.rule.auto.top.is_some() {
                 // A helmet looks odd with a dress.
                 let main = outfit.and_then(|id| rule.kinds.worn_as(game, game.outfit(id)?));
-                let is_armor = matches!(main, Some(Main::Heavy | Main::Light));
+                let is_armor = matches!(main, Some(Main::Heavy | Main::Light | Main::Strong));
                 let is_helmet = |id: Id| {
-                    let kind = rule.kinds.kind(id);
-                    kind.is_some_and(|kind| kind.style == Some("helmet"))
+                    let style = rule.kinds.kind(id).and_then(|kind| kind.style);
+                    let class = game.armor(id).map_or(2, |armor| rule.kinds.class(armor));
+                    // A leather hat is no armor, and a mask of steel is.
+                    style == Some("helmet") || class == 1 || class == 0 && style == Some("mask")
                 };
                 able.retain(|id| is_armor || !is_helmet(*id));
             }
             able.retain(|id| in_the_way(*id) != Some(true));
+            // The hats of the game are for those whom none of a mod fits.
+            let of_mod = |id: &Id| {
+                let home = game.home(*id);
+                home.is_some_and(|home| !OF_THE_GAME.iter().any(|one| same(one, &home.name)))
+            };
+            if rule.rule.auto.top.is_some() && able.iter().any(of_mod) {
+                able.retain(of_mod);
+            }
             if able.iter().any(|id| in_the_way(*id) == Some(false)) {
                 able.retain(|id| in_the_way(*id) == Some(false));
             } else {

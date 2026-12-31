@@ -56,7 +56,7 @@ const FACTIONS: [Group; 13] = [
     (
         "Guards",
         "guard",
-        "IsGuardFaction, JobGuardCaptainFaction, DLC2RavenRockGuardFaction",
+        "GuardDialogueFaction, JobGuardCaptainFaction, DLC2RavenRockGuardFaction",
     ),
 ];
 
