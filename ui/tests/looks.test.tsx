@@ -437,6 +437,32 @@ test('an answer that the window cannot show does not take the rest of Atrium wit
   console.error = report
 })
 
+test('all tattoos that were searched for can be turned off at once', async () => {
+  const paints = Array.from({ length: 30 }, (_, i) => ({
+    ...{ name: `${i < 27 ? 'Marks' : 'Runes'} ${i}`, places: ['face'] },
+  }))
+  const sent = await made(() => ({ ...TWO, paints: [...paints, { ...paints[0]!, name: 'Odd' }] }))
+  await press('Give everyone a look')
+  await looked()
+  await press('31 tattoos')
+  const marks = paints.slice(0, 27).map(({ name }) => name)
+  await type(labelled('Find a tattoo'), 'runes')
+  await press('Turn off these 3')
+  await looked()
+  await type(labelled('Find a tattoo'), 'marks')
+  await press('Turn off these 27')
+  await looked()
+  expect(sent.at(-1)!.without!.paints).toHaveLength(30)
+  await press('Turn on these 27')
+  await looked()
+  const { without } = sent.at(-1)!
+  expect(without!.paints).toEqual(['Runes 27', 'Runes 28', 'Runes 29'])
+  expect(chosen('Tattoos')).toEqual(marks.slice(0, 24))
+  // Without a search it would be all of them.
+  await type(labelled('Find a tattoo'), '')
+  expect(button('Turn off these 28')).toBeUndefined()
+})
+
 test('what nobody should get by chance can be turned off', async () => {
   const curvy = { name: 'Curvy', sex: 'female' as const, fits: true }
   const presets = [...TWO.presets, curvy, { name: 'Tall', sex: 'female' as const, fits: false }]

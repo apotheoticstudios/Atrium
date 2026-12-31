@@ -1,0 +1,135 @@
+import { useEffect, useRef, useState } from 'react'
+import { Tiles } from './Bench'
+import { Dialog } from './Dialog'
+import { Picture, type Pictures } from './Garments'
+import { FRONT, paint, turned, zoomed, type View } from './model'
+
+/** The clothes that somebody wants to see from all sides. */
+export function Turned({ pictures }: { pictures: Pictures }) {
+  const { turning, turn } = pictures
+  return turning ? <Shown {...turning} pictures={pictures} close={() => turn!(undefined)} /> : null
+}
+
+function Shown({
+  of,
+  name,
+  woman,
+  pictures,
+  close,
+}: NonNullable<Pictures['turning']> & { pictures: Pictures; close: () => void }) {
+  const views = pictures.all.get(of)
+  const both = !!views?.men && !!views.women && views.men !== views.women
+  // A person has one of them on. If only one was made, it is that one.
+  const [female, setFemale] = useState(views?.women ? woman !== false : false)
+  const [state, setState] = useState<string>()
+  return (
+    <Dialog title={name} className="turned" close={close}>
+      <div className="stage">
+        <Canvas
+          key={String(female)}
+          name={name}
+          load={() => pictures.model!(of, female)}
+          done={setState}
+        />
+        {state !== '' && <Picture of={of} woman={female} pictures={pictures} />}
+      </div>
+      {both && woman !== false && woman !== true && (
+        <Tiles
+          label="Who wears it"
+          all={[
+            { value: 'women', name: 'On women' },
+            { value: 'men', name: 'On men' },
+          ]}
+          chosen={(value) => (value === 'women') === female}
+          press={(value) => {
+            setState(undefined)
+            setFemale(value === 'women')
+          }}
+        />
+      )}
+      <footer>
+        <p className="t-small muted" role="status">
+          {state === undefined
+            ? 'Getting it ready'
+            : state ||
+              'Drag it or use the arrow keys to turn it. Scroll or press + to come closer.'}
+        </p>
+        <button className="at-btn t-strong" onClick={close}>
+          Close
+        </button>
+      </footer>
+    </Dialog>
+  )
+}
+
+function Canvas({
+  name,
+  load,
+  done,
+}: {
+  name: string
+  load: () => ReturnType<NonNullable<Pictures['model']>>
+  /** Says why there is nothing to see, or nothing if all is well. */
+  done: (why: string) => void
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const view = useRef<View>(FRONT)
+  const draw = useRef<(view: View) => void>(undefined)
+  const look = (next: View) => draw.current?.((view.current = next))
+  useEffect(() => {
+    let here = true
+    const box = canvas.current!
+    const show = async () => {
+      const model = await load()
+      if (!here) return
+      if ('why' in model) return `It ${model.why}, so there is only the picture.`
+      const ready = await paint(box, model)
+      if (!here) return
+      if (!ready) return 'This computer cannot show it in 3D, so there is only the picture.'
+      draw.current = ready
+      look(view.current)
+      return ''
+    }
+    show()
+      .catch(() => 'Atrium cannot show this in 3D, so there is only the picture.')
+      .then((why) => here && done(why!))
+    const again = () => look(view.current)
+    addEventListener('resize', again)
+    return () => {
+      here = false
+      removeEventListener('resize', again)
+    }
+  }, [])
+  return (
+    <canvas
+      ref={canvas}
+      tabIndex={0}
+      role="img"
+      aria-label={`${name} in 3D. The arrow keys turn it.`}
+      onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={(e) => e.buttons && look(turned(view.current, e.movementX, e.movementY))}
+      onDoubleClick={() => look(FRONT)}
+      onWheel={({ deltaY, clientX, clientY, currentTarget }) => {
+        const { left, top, width, height } = currentTarget.getBoundingClientRect()
+        const at = [((clientX - left) / width) * 2 - 1, 1 - ((clientY - top) / height) * 2] as const
+        look(zoomed(view.current, Math.exp(-deltaY * 0.002), [...at]))
+      }}
+      onKeyDown={(e) => {
+        const now = view.current
+        const next = {
+          ArrowLeft: () => turned(now, -20, 0),
+          ArrowRight: () => turned(now, 20, 0),
+          ArrowUp: () => turned(now, 0, -20),
+          ArrowDown: () => turned(now, 0, 20),
+          '+': () => zoomed(now, 1.25),
+          '=': () => zoomed(now, 1.25),
+          '-': () => zoomed(now, 0.8),
+          Home: () => FRONT,
+        }[e.key]
+        if (!next || e.ctrlKey || e.metaKey || e.altKey) return
+        e.preventDefault()
+        look(next())
+      }}
+    />
+  )
+}

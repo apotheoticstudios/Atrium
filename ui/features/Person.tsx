@@ -301,7 +301,9 @@ export function Everybody({
                       <ul className={'gets' + (pictures ? ' tiles large' : '')}>
                         {gets.slice(0, FEW).map(({ name, of, woman, size }) => (
                           <li key={name}>
-                            {pictures && <Picture of={of} woman={woman} pictures={pictures} />}
+                            {pictures && (
+                              <Picture of={of} name={name} woman={woman} pictures={pictures} />
+                            )}
                             <span className="name">{name}</span>
                             <span className="muted">
                               {!size ? 'Some of them' : many ? people(size) : 'Many of them'}
@@ -318,7 +320,12 @@ export function Everybody({
                       </ul>
                     )}
                     {!many && pictures && things.length === 1 && (
-                      <Picture of={things[0]!.of} woman={woman} pictures={pictures} />
+                      <Picture
+                        of={things[0]!.of}
+                        name={things[0]!.name}
+                        woman={woman}
+                        pictures={pictures}
+                      />
                     )}
                   </div>
                 )}

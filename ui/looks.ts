@@ -70,7 +70,15 @@ export type Looks = {
     plain?: boolean
   }[]
   /** `now` is the one that everybody has without a list. */
-  skins: { name: string; sexes: Sex[]; fits: boolean; mod?: string; now?: boolean }[]
+  skins: {
+    name: string
+    sexes: Sex[]
+    fits: boolean
+    mod?: string
+    now?: boolean
+    /** Of the face, such as `#c49a80`. */
+    colour?: string
+  }[]
   /** `sexes` and `fits` go by the names. Without them a tattoo is for all. `texture` is for its
    * picture. */
   paints: {

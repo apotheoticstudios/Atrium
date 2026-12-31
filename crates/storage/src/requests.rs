@@ -244,6 +244,12 @@ pub enum Request {
         target: Target,
         things: Vec<String>,
     },
+    /// One of these things in 3D, as men or women wear it.
+    ClothingModel {
+        target: Target,
+        thing: String,
+        woman: bool,
+    },
     /// Makes a mod of the rules.
     KeepClothing {
         target: Target,
@@ -657,6 +663,14 @@ impl Store {
             }
             Request::ClothingPictures { target, things } => {
                 json!(self.clothing_pictures(clothing::PROGRAM.find(), &target, &things)?)
+            }
+            Request::ClothingModel {
+                target,
+                thing,
+                woman,
+            } => {
+                let program = clothing::PROGRAM.find();
+                self.clothing_model(program, &target, &thing, woman)?
             }
             Request::KeepClothing { target, rules } => {
                 let program = clothing::PROGRAM.find();

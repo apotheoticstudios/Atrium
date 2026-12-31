@@ -65,6 +65,19 @@ fn main() {
             };
             list.lines().enumerate().map(picture).collect()
         }
+        "model" => {
+            let (sex, id) = (&args[3], &args[4]);
+            if sex == "men" && active.iter().any(|name| id.ends_with(name)) {
+                // One triangle.
+                let points = "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/";
+                json!({ "textures": [], "shapes": [{
+                    "points": points, "normals": "", "places": "", "triangles": "AAABAAIA",
+                    "texture": null, "hole": null
+                }] })
+            } else {
+                json!({ "why": "is not there" })
+            }
+        }
         "write" => {
             fs::create_dir_all(Path::new(&colours).parent().unwrap()).unwrap();
             fs::write(colours, "{}").unwrap();

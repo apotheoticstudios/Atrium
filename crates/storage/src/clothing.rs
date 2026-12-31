@@ -238,6 +238,20 @@ impl Store {
         Ok(all)
     }
 
+    /// The shapes and textures of one of the things that can have a picture, or why there are none.
+    pub(crate) fn clothing_model(
+        &mut self,
+        program: Option<PathBuf>,
+        target: &Target,
+        thing: &str,
+        woman: bool,
+    ) -> Result<Value> {
+        let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, false)?;
+        let mut command = ready.command("model");
+        command.arg(if woman { "women" } else { "men" }).arg(thing);
+        ready.parse(&ready.ask(command)?)
+    }
+
     /// Where the pictures of clothes and tattoos are.
     pub(crate) fn pictures(&self) -> Result<PathBuf> {
         let folder = self.1.join(PICTURES);
@@ -760,6 +774,23 @@ mod tests {
             { "id": things[2], "men": none, "women": none, "why": "is not there" },
         ]);
         assert_eq!(ask(&mut world), first);
+        let model = |world: &mut World, thing: &str, woman: bool| {
+            let target = world.target();
+            let model = world
+                .store
+                .clothing_model(stand_in(), &target, thing, woman);
+            model.unwrap()
+        };
+        assert_eq!(
+            model(&mut world, things[0], false)["shapes"][0]["triangles"],
+            "AAABAAIA"
+        );
+        for (thing, woman) in [(things[0], true), (things[2], false)] {
+            assert_eq!(
+                model(&mut world, thing, woman),
+                json!({ "why": "is not there" })
+            );
+        }
         // There is an end to how many it keeps.
         fs::write(folder.join("old"), "").unwrap();
         ask(&mut world);

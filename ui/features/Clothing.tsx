@@ -9,6 +9,7 @@ import type {
   Kind,
   Worn,
 } from '../clothing'
+import { Icon } from '../icons'
 import {
   Acts,
   Back,
@@ -34,6 +35,8 @@ import {
   Picture,
   sorted,
   title,
+  Sign,
+  turnOf,
   usePictures,
 } from './Garments'
 import {
@@ -56,6 +59,7 @@ import {
   type Open,
 } from './Person'
 import { RailLine } from './Rail'
+import { Turned } from './Turned'
 import { people, same, type Wardrobe } from './dress'
 import { count, list } from './words'
 
@@ -124,8 +128,14 @@ export function Clothing({
   const [wanted, setWanted] = useState('')
   /** The group whose clothes are chosen one by one, as long as none is. */
   const [picking, setPicking] = useState('')
-  const pictures = usePictures(maker.pictures, saving || busy)
-  const frame = { title: 'NPC clothing', close, note: children }
+  const pictures = usePictures(maker.pictures, saving || busy, maker.model)
+  const note = (
+    <>
+      {children}
+      <Turned pictures={pictures} />
+    </>
+  )
+  const frame = { title: 'NPC clothing', close, note }
   const acts = { maker, none: NONE, idle: !all.rules.length && !is?.saved, off, deploy }
   const { rules, clothes } = all
   const [past] = useState(() => {
@@ -547,9 +557,10 @@ export function Clothing({
               {
                 value: '',
                 name: 'Automatic',
+                picture: <Sign icon="suggested" />,
                 about: gives(mod) || hasClothes(mod) ? 'As it is below' : 'Atrium is not sure',
               },
-              ...kinds.map(([value, name]) => ({ value, name })),
+              ...kinds.map(([value, name]) => ({ value, name, picture: <Sign icon={value} /> })),
             ]}
             chosen={(kind) => kind === (clothes[mod.name] ?? '')}
             disabled={saving}
@@ -581,7 +592,8 @@ export function Clothing({
                         : n && !looking
                           ? `For ${people(n)}`
                           : undefined,
-                    picture: <Picture of={id} pictures={pictures} />,
+                    picture: <Picture of={id} icon={kind} pictures={pictures} />,
+                    turn: turnOf(pictures, { of: id, name }),
                   }
                 })}
                 chosen={(id) => clothes[id] !== null && !stays(id)}
@@ -605,7 +617,7 @@ export function Clothing({
             <ul className="tiles large">
               {over.map(({ name, all }) => (
                 <li key={all[0]!.id}>
-                  <Picture of={all[0]!.id} pictures={pictures} />
+                  <Picture of={all[0]!.id} name={name} icon="cloak" pictures={pictures} />
                   <span className="t-strong name">{name}</span>
                 </li>
               ))}
@@ -624,7 +636,7 @@ export function Clothing({
                 <ul className="tiles large">
                   {own.map(({ name, all }) => (
                     <li key={all[0]!.id}>
-                      <Picture of={all[0]!.id} pictures={pictures} />
+                      <Picture of={all[0]!.id} name={name} pictures={pictures} />
                       <span className="t-strong name">{name}</span>
                       <Select
                         label={`What ${name} is`}
@@ -672,7 +684,7 @@ export function Clothing({
       const own = single.filter((one) => names.has(one.mod) && !stays(one.id))
       const kind = kinds.find((kind) => own.some((one) => one.kind === kind))
       const one = own.find((one) => (kinds.length ? kind && one.kind === kind : true))
-      return <Picture of={one?.id} pictures={pictures} />
+      return <Picture of={one?.id} icon={kinds[0]} pictures={pictures} />
     }
     /** What automatic comes to if the mods do not have the first kind. */
     const next = usual?.kinds.find((kind) => from.some((mod) => kindsIn(mod)[kind]))
@@ -981,6 +993,7 @@ export function Clothing({
                   name,
                   about: men === women ? undefined : men ? 'Only on men' : 'Only on women',
                   picture: <Picture of={one!.id} pictures={pictures} />,
+                  turn: turnOf(pictures, { of: one!.id, name }),
                 }
               })}
               chosen={(id) => !stays(id)}
@@ -1132,6 +1145,7 @@ export function Clothing({
                         {group.name}
                       </button>
                       <span className="t-small muted">
+                        {!own && now && <Icon name={now.kinds[0] ?? 'clothing'} />}
                         {own
                           ? `Your pick, ${picked(own)}`
                           : now

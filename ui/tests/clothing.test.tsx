@@ -55,9 +55,9 @@ const open = async (name: string) =>
       .click(),
   )
 const choices = (label: string) =>
-  [...labelled(label).querySelectorAll('button')].map((tile) => tile.textContent)
+  [...labelled(label).querySelectorAll('button[role]')].map((tile) => tile.textContent)
 const tile = (label: string, name: string) =>
-  [...labelled(label).querySelectorAll<HTMLButtonElement>('button')].find(
+  [...labelled(label).querySelectorAll<HTMLButtonElement>('button[role]')].find(
     (tile) => tile.querySelector('.name')!.textContent === name,
   )!
 const choose = async (label: string, name: string) => act(async () => tile(label, name).click())
@@ -376,6 +376,7 @@ async function made(
       ...{ id, women: 'women ' + id, why: id === '0x1~Shop.esp' ? 'has no mesh for men' : null },
       men: id === '0x1~Shop.esp' ? null : 'men ' + id,
     })),
+  model?: (of: object) => object,
 ) {
   const sent: ClothingRules[] = []
   const ask = (async (type: string, body: { rules: ClothingRules }) => {
@@ -386,6 +387,7 @@ async function made(
       return body.rules.rules.length ? is : { ...is, plan: null, needed: !!is.saved }
     }
     if (type === 'clothingPictures') return draw((body as unknown as { things: string[] }).things)
+    if (type === 'clothingModel') return model!(body)
     if (type === 'clothingPlayed') return played
     if (type === 'keepClothing') throw { code: 'CLOTHING', message: 'The disk is full.' }
     return desk.ask(type as never, body as never)
@@ -589,6 +591,36 @@ const pictured = (name: string) =>
     .find((tile) => tile.querySelector('.name')?.textContent === name)
     ?.querySelector('img')
     ?.getAttribute('src')
+
+test('clothes can be turned around in 3D, and without it the picture stays', async () => {
+  const asked: object[] = []
+  let answer: object = { why: 'has a mesh that this cannot read' }
+  await made(
+    () => SHOP,
+    undefined,
+    (of) => (asked.push(of), answer),
+  )
+  await press('Dress everyone')
+  await open('Guards')
+  await choose('Clothes for Guards', 'Your pick')
+  await until(() => pictured('Velvet Coat'))
+  await press('Turn Velvet Coat around')
+  const id = '0x3~Shop.esp'
+  await until(() => text('.turned [role=status]').startsWith('It has a mesh'))
+  expect(asked).toMatchObject([{ thing: id, woman: true }])
+  expect(text('.turned h2')).toBe('Velvet Coat')
+  expect(document.querySelector('.turned .picture > img')!.getAttribute('src')).toBe('women ' + id)
+  // This is not a choice.
+  expect(chosen('Outfits for Guards')).toEqual([])
+  // There is no 3D in this test, like on an old computer.
+  answer = { shapes: [], textures: [] }
+  HTMLCanvasElement.prototype.getContext = () => null
+  await choose('Who wears it', 'On men')
+  await until(() => text('.turned [role=status]').startsWith('This computer cannot'))
+  expect(asked[1]).toMatchObject({ thing: id, woman: false })
+  await act(async () => document.querySelector<HTMLElement>('.turned footer button')!.click())
+  expect(document.querySelector('.turned')).toBeNull()
+})
 
 test('a group says who keeps their own clothes, and why', async () => {
   const plan = PLAN.plan!

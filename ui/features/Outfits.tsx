@@ -1,11 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Choice, Outfits as Plan } from '../outfits'
 import { Bench, Choices, FEW, Find, Part, Select, Tiles, type Tile } from './Bench'
+import type { IconName } from '../icons'
 import { Track } from './Downloads'
-import { nameOf } from './Garments'
+import { Figure, nameOf, Picture, Sign, type Pictures, usePictures } from './Garments'
 import { hint } from './Hint'
 import { RailLine } from './Rail'
+import { Turned } from './Turned'
 import { together, type OutfitShelf } from './builds'
+import type { Wardrobe } from './dress'
 import { count, fileName, sized } from './words'
 
 const NO_REASON = 'BodySlide does not say why. It must be version 6.1 or newer.'
@@ -18,8 +21,9 @@ function byMod({ mods }: Plan, meshes: string[]): Line[] {
   const lines = [...all].sort(([a], [b]) => a.localeCompare(b))
   return lines.flatMap(([mod, own]): Line[] =>
     mod
-      ? [{ name: mod, more: count(own.length, 'piece') }]
+      ? [{ name: mod, more: count(own.length, 'piece'), of: own[0] }]
       : own.map((mesh) => ({
+          of: mesh,
           name: nameOf(fileName(mesh).replace(/(_[01])?(\.nif)?$/i, '')).replace(/^./, (a) =>
             a.toUpperCase(),
           ),
@@ -31,6 +35,7 @@ function byMod({ mods }: Plan, meshes: string[]): Line[] {
 /** One button that builds all clothing for the body of the profile, and what to know about it. */
 export function Outfits({
   outfits,
+  wardrobe,
   name,
   off,
   deploy,
@@ -39,6 +44,8 @@ export function Outfits({
   children,
 }: {
   outfits: OutfitShelf
+  /** The program for clothing, which draws them. */
+  wardrobe: Wardrobe
   /** Of the profile. */
   name: string
   /** Why nothing can be built now. */
@@ -53,6 +60,7 @@ export function Outfits({
 }) {
   const { plan, looking, error, building, at: far, choice, choose, clear, undo } = outfits
   const { again, build, stop } = outfits
+  const pictures = usePictures(wardrobe.pictures, building || !!deploy, wardrobe.model)
   // BodySlide can run meanwhile or before, where people make presets.
   useEffect(() => {
     again()
@@ -155,6 +163,7 @@ export function Outfits({
     <>
       {building && <Track name="Building outfits" at={far?.done && (far.done / far.total) * 100} />}
       {children}
+      <Turned pictures={pictures} />
     </>
   )
   const frame = { title: 'Outfit builder', state, note, buttons, close }
@@ -240,160 +249,171 @@ export function Outfits({
       .map((one): Line => {
         const isBody = BODY.test(one.mesh)
         const more = isBody ? 'The body itself' : (one.mod ?? plan.mods[one.mesh] ?? '')
-        const line = { key: one.mesh, name: one.set, more }
+        const line = { key: one.mesh, name: one.set, more, of: one.mesh }
         // Without it, no clothes fit and no skin does.
         return isBody && !isGone(one) ? line : { ...line, piece: one, aside: leave(one) }
       })
-  const lists = [
-    {
-      title: ALL,
-      about: 'Atrium builds these. What you leave out stays as its mod made it.',
-      every: every(true),
-      size: pieces.filter((one) => !isGone(one)).length,
-      lines: at === ALL ? linesOf(false) : [],
-    },
-    {
-      title: LEFT,
-      about: 'You left these out, so they stay as their mods made them.',
-      own: true,
-      every: every(false),
-      size: [...pieces, ...left].filter(isGone).length,
-      lines: at === LEFT ? linesOf(true) : [],
-    },
-    {
-      title: 'Several versions',
-      about:
-        'Several mods or versions make these. Atrium takes one of them. Choose another one if it looks wrong in the game.' +
-        (choices.some(({ versions }) => versions?.some((one) => version(one).startsWith(MOVES)))
-          ? ' Moving cloth needs a mod for physics in the game, such as Faster HDT-SMP.'
-          : ''),
-      own: choices.some(({ sets }) => mine(choice, sets)),
-      size: choices.length,
-      lines: [
-        // One answer for all outfits of a mod that have the same versions.
-        ...together(choices)
-          .filter(({ of }) => of.length > 1)
-          .map(({ mod, versions, of }, _, all): Line => {
-            const now = new Set(of.map(({ sets }) => sets.indexOf(mine(choice, sets)!)))
-            const [at] = now.size === 1 ? now : [MIXED]
-            const those = versions.map(version).join(' or ')
-            // Another part of the same mod can have other versions.
-            const alone = all.filter((one) => one.mod === mod).length === 1
-            const name = !mod ? those : alone ? mod : `${mod}: ${those}`
-            return {
-              key: name + versions.join(),
-              name,
-              more: `${count(of.length, 'outfit')}. One choice for all of them`,
-              aside: (
-                <Select
-                  label={`Versions of ${name}`}
-                  value={String(at)}
-                  disabled={building}
-                  all={[
-                    ['-1', 'Automatic'],
-                    ...versions.map((one, i): [string, string] => [String(i), version(one)]),
-                    ...(at === MIXED
-                      ? [[String(MIXED), 'Not the same for all'] as [string, string]]
-                      : []),
-                  ]}
-                  set={(to) => {
-                    const old = new Set(of.flatMap(({ sets }) => sets))
-                    const others = (choice.sets ?? []).filter((one) => !old.has(one))
-                    if (+to === MIXED) return
-                    const sets = +to < 0 ? [] : of.map(({ sets }) => sets[+to]!)
-                    choose({ ...choice, sets: [...others, ...sets] })
-                  }}
-                />
-              ),
-            }
-          }),
-        // Where nothing told which one is right, somebody should look first.
-        ...[...choices]
-          .sort((a, b) => +!!a.automatic.why - +!!b.automatic.why)
-          .map(({ mesh, chosen, automatic, sets, versions, from }): Line => {
-            // The line has the name already, so a version only needs what is different.
-            const short = (set: string) => {
-              const text = versions?.[sets.indexOf(set)]
-              return text === undefined ? set : version(text)
-            }
-            const several = new Set(sets.map((set) => from[set])).size > 1
-            return {
-              key: mesh,
-              name: chosen,
-              more: mine(choice, sets)
-                ? 'Your own choice'
-                : (automatic.why ??
-                  `Atrium takes: ${short(automatic.name)}. ${sets.length > 2 ? 'All of them' : 'Both'} fit`),
-              aside: (
-                <Select
-                  label={`Version of ${chosen}`}
-                  value={mine(choice, sets) ?? ''}
-                  disabled={building}
-                  all={[
-                    ['', `Automatic: ${short(automatic.name)}`],
-                    ...sets.map((set): [string, string] => [
-                      set,
-                      short(set) + (several && from[set] ? ` (${from[set]})` : ''),
-                    ]),
-                  ]}
-                  set={(set) => {
-                    const others = (choice.sets ?? []).filter((one) => !sets.includes(one))
-                    choose({ ...choice, sets: set ? [...others, set] : others })
-                  }}
-                />
-              ),
-            }
-          }),
-      ],
-    },
-    {
-      title: 'Not built',
-      about: 'Everything else is in the game all the same.',
-      warns: true,
-      parts: causes,
-      lines: [
-        ...plan.unknownBodies.map((name) => ({ name, more: 'Atrium does not know this body.' })),
-        ...failed
-          .filter(({ set }) => !causes.some(({ sets }) => sets.includes(set)))
-          .map(({ set, why }) => ({ name: set, more: why ?? NO_REASON })),
-        ...plan.twice.map((name) => ({ name, more: 'Another outfit has the same name.' })),
-        ...plan.unreadable.map((name) => ({ name, more: 'Its file is damaged.' })),
-      ],
-    },
-    {
-      title: 'For another body',
-      about:
-        'These mods have no version for your body, so there can be gaps at the neck, hands or feet. Look on their pages for one, or leave them as they are.',
-      lines: byMod(
-        plan,
-        plan.without.map(({ mesh }) => mesh),
-      ),
-    },
-    {
-      title: 'Keep their shape',
-      about:
-        'These mods have no files for BodySlide. Their clothes fit, but do not follow the shape.',
-      lines: byMod(plan, plan.noFiles ?? []),
-    },
-    {
-      title: 'Look at them',
-      about: 'These were built, but look at them in the game once.',
-      // The program does not name what is left out, but it stays where it was.
-      lines: [
-        ...plan.guessed.filter(({ mesh }) => !mesh || !here.some(isOne(mesh))),
-        ...here.filter(({ why }) => why),
-      ]
-        .filter(({ mesh }) => !mesh || !isGone({ mesh }) || here.some(isOne(mesh)))
-        .sort((a, b) => a.set.localeCompare(b.set))
-        .map(({ set, why = '', mesh }) => ({
-          ...{ key: mesh ? mesh + why : undefined, name: set, more: why },
-          aside:
-            mesh && (!BODY.test(mesh) || isGone({ mesh }))
-              ? leave({ set, mesh, mod: null, why })
-              : undefined,
-        })),
-    },
-  ]
+  const lists = (
+    [
+      {
+        title: ALL,
+        icon: 'outfits',
+        about: 'Atrium builds these. What you leave out stays as its mod made it.',
+        every: every(true),
+        size: pieces.filter((one) => !isGone(one)).length,
+        lines: at === ALL ? linesOf(false) : [],
+      },
+      {
+        title: LEFT,
+        icon: 'off',
+        about: 'You left these out, so they stay as their mods made them.',
+        own: true,
+        every: every(false),
+        size: [...pieces, ...left].filter(isGone).length,
+        lines: at === LEFT ? linesOf(true) : [],
+      },
+      {
+        title: 'Several versions',
+        icon: 'conflicts',
+        about:
+          'Several mods or versions make these. Atrium takes one of them. Choose another one if it looks wrong in the game.' +
+          (choices.some(({ versions }) => versions?.some((one) => version(one).startsWith(MOVES)))
+            ? ' Moving cloth needs a mod for physics in the game, such as Faster HDT-SMP.'
+            : ''),
+        own: choices.some(({ sets }) => mine(choice, sets)),
+        size: choices.length,
+        lines: [
+          // One answer for all outfits of a mod that have the same versions.
+          ...together(choices)
+            .filter(({ of }) => of.length > 1)
+            .map(({ mod, versions, of }, _, all): Line => {
+              const now = new Set(of.map(({ sets }) => sets.indexOf(mine(choice, sets)!)))
+              const [at] = now.size === 1 ? now : [MIXED]
+              const those = versions.map(version).join(' or ')
+              // Another part of the same mod can have other versions.
+              const alone = all.filter((one) => one.mod === mod).length === 1
+              const name = !mod ? those : alone ? mod : `${mod}: ${those}`
+              return {
+                key: name + versions.join(),
+                of: of[0]!.mesh,
+                name,
+                more: `${count(of.length, 'outfit')}. One choice for all of them`,
+                aside: (
+                  <Select
+                    label={`Versions of ${name}`}
+                    value={String(at)}
+                    disabled={building}
+                    all={[
+                      ['-1', 'Automatic'],
+                      ...versions.map((one, i): [string, string] => [String(i), version(one)]),
+                      ...(at === MIXED
+                        ? [[String(MIXED), 'Not the same for all'] as [string, string]]
+                        : []),
+                    ]}
+                    set={(to) => {
+                      const old = new Set(of.flatMap(({ sets }) => sets))
+                      const others = (choice.sets ?? []).filter((one) => !old.has(one))
+                      if (+to === MIXED) return
+                      const sets = +to < 0 ? [] : of.map(({ sets }) => sets[+to]!)
+                      choose({ ...choice, sets: [...others, ...sets] })
+                    }}
+                  />
+                ),
+              }
+            }),
+          // Where nothing told which one is right, somebody should look first.
+          ...[...choices]
+            .sort((a, b) => +!!a.automatic.why - +!!b.automatic.why)
+            .map(({ mesh, chosen, automatic, sets, versions, from }): Line => {
+              // The line has the name already, so a version only needs what is different.
+              const short = (set: string) => {
+                const text = versions?.[sets.indexOf(set)]
+                return text === undefined ? set : version(text)
+              }
+              const several = new Set(sets.map((set) => from[set])).size > 1
+              return {
+                key: mesh,
+                of: mesh,
+                name: chosen,
+                more: mine(choice, sets)
+                  ? 'Your own choice'
+                  : (automatic.why ??
+                    `Atrium takes: ${short(automatic.name)}. ${sets.length > 2 ? 'All of them' : 'Both'} fit`),
+                aside: (
+                  <Select
+                    label={`Version of ${chosen}`}
+                    value={mine(choice, sets) ?? ''}
+                    disabled={building}
+                    all={[
+                      ['', `Automatic: ${short(automatic.name)}`],
+                      ...sets.map((set): [string, string] => [
+                        set,
+                        short(set) + (several && from[set] ? ` (${from[set]})` : ''),
+                      ]),
+                    ]}
+                    set={(set) => {
+                      const others = (choice.sets ?? []).filter((one) => !sets.includes(one))
+                      choose({ ...choice, sets: set ? [...others, set] : others })
+                    }}
+                  />
+                ),
+              }
+            }),
+        ],
+      },
+      {
+        title: 'Not built',
+        icon: 'cross',
+        about: 'Everything else is in the game all the same.',
+        warns: true,
+        parts: causes,
+        lines: [
+          ...plan.unknownBodies.map((name) => ({ name, more: 'Atrium does not know this body.' })),
+          ...failed
+            .filter(({ set }) => !causes.some(({ sets }) => sets.includes(set)))
+            .map(({ set, why }) => ({ name: set, more: why ?? NO_REASON })),
+          ...plan.twice.map((name) => ({ name, more: 'Another outfit has the same name.' })),
+          ...plan.unreadable.map((name) => ({ name, more: 'Its file is damaged.' })),
+        ],
+      },
+      {
+        title: 'For another body',
+        icon: 'people',
+        about:
+          'These mods have no version for your body, so there can be gaps at the neck, hands or feet. Look on their pages for one, or leave them as they are.',
+        lines: byMod(
+          plan,
+          plan.without.map(({ mesh }) => mesh),
+        ),
+      },
+      {
+        title: 'Keep their shape',
+        icon: 'pin',
+        about:
+          'These mods have no files for BodySlide. Their clothes fit, but do not follow the shape.',
+        lines: byMod(plan, plan.noFiles ?? []),
+      },
+      {
+        title: 'Look at them',
+        icon: 'note',
+        about: 'These were built, but look at them in the game once.',
+        // The program does not name what is left out, but it stays where it was.
+        lines: [
+          ...plan.guessed.filter(({ mesh }) => !mesh || !here.some(isOne(mesh))),
+          ...here.filter(({ why }) => why),
+        ]
+          .filter(({ mesh }) => !mesh || !isGone({ mesh }) || here.some(isOne(mesh)))
+          .sort((a, b) => a.set.localeCompare(b.set))
+          .map(({ set, why = '', mesh }) => ({
+            ...{ key: mesh ? mesh + why : undefined, of: mesh, name: set, more: why },
+            aside:
+              mesh && (!BODY.test(mesh) || isGone({ mesh }))
+                ? leave({ set, mesh, mod: null, why })
+                : undefined,
+          })),
+      },
+    ] as List[]
+  )
     .map((list) => ({
       ...list,
       size: list.size ?? list.lines.length + (list.parts ?? []).flatMap(({ sets }) => sets).length,
@@ -433,6 +453,7 @@ export function Outfits({
             <RailLine
               key={name}
               name={name}
+              icon={SIGNS[name] ?? 'person'}
               here={!list && who?.name === name}
               own={(!!auto && !!mine) || (!!build?.automatic && !!own(build))}
               worst={open ? { icon: 'warning', name: 'Choose first', color: 'warning' } : undefined}
@@ -442,10 +463,11 @@ export function Outfits({
           ))}
           {lists.length > 0 && (
             <div className={people.length ? 'cats' : undefined}>
-              {lists.map(({ title, own, warns, size }) => (
+              {lists.map(({ title, icon, own, warns, size }) => (
                 <RailLine
                   key={title}
                   name={title}
+                  icon={icon}
                   here={list?.title === title}
                   own={own}
                   worst={
@@ -477,7 +499,13 @@ export function Outfits({
                 <Lines label={why} wanted={wanted} all={sets.map((name) => ({ name }))} />
               </Part>
             ))}
-            <Lines label={list.title} wanted={wanted} all={list.lines} every={list.every} />
+            <Lines
+              label={list.title}
+              wanted={wanted}
+              all={list.lines}
+              every={list.every}
+              pictures={pictures}
+            />
             {!list.lines.length && !list.parts?.length && (
               <p className="t-body muted">There is nothing here any more.</p>
             )}
@@ -511,7 +539,10 @@ export function Outfits({
                   label={`Body of ${who.name.toLowerCase()}`}
                   all={[
                     ...(who.auto ? [first(AUTOMATIC, who.auto)] : []),
-                    ...who.bodies.map((body) => ({ value: body, name: body })),
+                    ...who.bodies.map((body) => ({
+                      value: body,
+                      name: body,
+                    })),
                   ]}
                   chosen={(body) => body === (who.auto ? (who.mine ?? AUTOMATIC) : who.body)}
                   disabled={building}
@@ -557,10 +588,20 @@ export function Outfits({
                 label={`Shape for ${who.body}`}
                 find="Find a shape"
                 all={[
-                  ...(who.build?.automatic ? [first(AUTOMATIC, who.build.automatic)] : []),
+                  ...(who.build?.automatic
+                    ? [
+                        {
+                          ...first(AUTOMATIC, who.build.automatic),
+                          picture: <Sign icon="suggested" />,
+                        },
+                      ]
+                    : []),
                   ...who.shapes.map((name) => ({
                     value: name,
                     name,
+                    picture: (
+                      <Figure size={who.build?.sizes?.[name]} woman={who.name === SEXES[0]} />
+                    ),
                     about:
                       [
                         ...(who.build?.sizes?.[name] === undefined
@@ -597,6 +638,7 @@ export function Outfits({
   )
 }
 const SEXES = ['Women', 'Men']
+const SIGNS: Record<string, IconName> = { Women: 'woman', Men: 'figure' }
 /** No body and no preset has this name. */
 const AUTOMATIC = ''
 /** Outfits with the same versions that do not all have the same one. */
@@ -620,19 +662,40 @@ type Piece = NonNullable<Plan['pieces']>[number]
 /** The body and its hands and feet. */
 const BODY = /[\\/]character assets[\\/]/i
 
-type Line = { name: string; more?: string; aside?: ReactNode; key?: string; piece?: Piece }
+type Line = {
+  name: string
+  more?: string
+  aside?: ReactNode
+  key?: string
+  piece?: Piece
+  /** The mesh for its picture. */
+  of?: string
+}
+type List = {
+  title: string
+  icon: IconName
+  about: string
+  own?: boolean
+  warns?: boolean
+  size?: number
+  every?: (found: Line[]) => ReactNode
+  parts?: NonNullable<Plan['causes']>
+  lines: Line[]
+}
 /** A long list, with only those that are searched for. */
 function Lines({
   label,
   all,
   wanted,
   every,
+  pictures,
 }: {
   label: string
   all: Line[]
   wanted: string
   /** A button for all that were searched for, such as those of one mod. */
   every?: (found: Line[]) => ReactNode
+  pictures?: Pictures
 }) {
   const text = wanted.trim().toLowerCase()
   const found = all.filter(({ name, more }) =>
@@ -644,8 +707,9 @@ function Lines({
     <>
       {text && every?.(found)}
       <ul className="at-facts results" aria-label={label}>
-        {found.slice(0, MOST).map(({ name, more, aside, key }, i) => (
+        {found.slice(0, MOST).map(({ name, more, aside, key, of }, i) => (
           <li key={key ?? i}>
+            {pictures && of && <Picture of={of} name={name} icon="outfits" pictures={pictures} />}
             <span className="t-body">{name}</span>
             {more !== undefined && <span className="t-small muted">{more}</span>}
             {aside}

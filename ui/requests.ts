@@ -14,7 +14,7 @@ import type {
 } from './history'
 import type { ModSettings, SettingsMod, Theirs } from './modsettings'
 import type { Outfits } from './outfits'
-import type { Clothing, ClothingPicture } from './clothing'
+import type { Clothing, ClothingModel, ClothingPicture } from './clothing'
 import type { Looks, LooksPlayed, TattooPicture } from './looks'
 import type { Card } from './people'
 import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
@@ -243,6 +243,8 @@ export type Answers = {
   clothing: Clothing
   /** One for each of `things`, in the same order. */
   clothingPictures: ClothingPicture[]
+  /** One of these things in 3D, or why there is nothing to show. */
+  clothingModel: ClothingModel
   /** None if Spell Perk Item Distributor was never in a game. `people` are those with new clothes. */
   clothingPlayed: LooksPlayed | null
   /** Makes a mod of the rules. If nobody gets anything, its last version is still in the profile. */

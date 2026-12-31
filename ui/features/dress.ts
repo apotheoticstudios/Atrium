@@ -250,6 +250,8 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     person: (id: string) => desk!.ask('person', { target: { id: profile!, revision: 0 }, id }),
     pictures: (things: string[]) =>
       desk!.ask('clothingPictures', { target: { id: profile!, revision: 0 }, things }),
+    model: (thing: string, woman: boolean) =>
+      desk!.ask('clothingModel', { target: { id: profile!, revision: 0 }, thing, woman }),
     tattoos: (textures: string[]) =>
       desk!.ask('tattooPictures', { target: { id: profile!, revision: 0 }, textures }),
     again: () => setTurn((n) => n + 1),

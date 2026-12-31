@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { Looks as Answer, LooksRule, LooksRules, Sex } from '../looks'
+import type { IconName } from '../icons'
 import { Acts, Back, Bench, Choices, Find, Part, Switch, Tiles, type Tile } from './Bench'
 import {
   apart,
@@ -24,7 +25,7 @@ import {
 } from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
-import { nameOf, Picture, usePictures } from './Garments'
+import { Figure, nameOf, Picture, Sign, usePictures } from './Garments'
 import { count, list, sized } from './words'
 
 const ALL = '*'
@@ -49,6 +50,13 @@ const OPEN = {
 }
 const RACEMENU = { name: 'RaceMenu', page: 19080 }
 const SEXES: Record<Sex, string> = { female: 'women', male: 'men' }
+/** Where a tattoo is. */
+const PLACES: Record<string, IconName> = {
+  face: 'face',
+  hands: 'hand',
+  body: 'figure',
+  feet: 'foot',
+}
 
 /** One button that gives everybody a shape and a skin, and the rules behind it. */
 export function Looks({
@@ -400,20 +408,31 @@ export function Looks({
     const size = groups.find((one) => one.name === name)?.npcs ?? 0
     return plan && !looking && `${some.length.toLocaleString('en-US')} of ${people(size)}`
   }
-  const textures = new Map(is.paints.map(({ name, texture }) => [name, texture]))
+  const inkOf = new Map(is.paints.map((one) => [one.name, one]))
+  const colours = new Map(is.skins.map(({ name, colour }) => [name, colour]))
+  const shapeOf = new Map(merge(is.presets).map((one) => [one.name, one]))
+  /** The same with a sign on each: how large a shape is, and the colour of a skin. */
+  const signed = <Set extends { all: Tile[] }>(key: 'presets' | 'skins', set: Set) => {
+    const signOf = (name: string) => {
+      const shape = shapeOf.get(name)
+      if (name === AUTOMATIC) return <Sign icon={at === YOU ? 'person' : 'suggested'} />
+      if (key === 'skins') return <Patch colour={colours.get(name)} />
+      if (!shape) return <Sign icon="people" />
+      return <Figure size={shape.size} woman={!shape.sexes.includes('male')} />
+    }
+    return { ...set, all: set.all.map((one) => ({ ...one, picture: signOf(one.value) })) }
+  }
   const later = is.no_paints && `${is.no_paints}. Your choice is kept for later.`
-  /** The same with a picture of each, if the program can draw them. */
-  const drawn = <Set extends { all: Tile[] }>(set: Set) =>
-    is.paints.some(({ texture }) => texture)
-      ? {
-          ...set,
-          large: true,
-          all: set.all.map((one) => ({
-            ...one,
-            picture: <Picture of={textures.get(one.value)} icon="looks" pictures={pictures} />,
-          })),
-        }
-      : set
+  /** The same with a picture of each, or with the place where it is. */
+  const drawn = <Set extends { all: Tile[] }>(set: Set) => ({
+    ...set,
+    large: is.paints.some(({ texture }) => texture),
+    all: set.all.map((one) => {
+      const { texture, places = [] } = inkOf.get(one.value) ?? {}
+      const icon = PLACES[places[0]!] ?? 'looks'
+      return { ...one, picture: <Picture of={texture} icon={icon} pictures={pictures} /> }
+    }),
+  })
 
   /** All that the mods bring, where each can be turned off. */
   const bags = (
@@ -522,10 +541,13 @@ export function Looks({
             title="Shape"
             label={`Shape of ${rule.name}`}
             find="Find a shape"
-            {...some(
+            {...signed(
               'presets',
-              marked('presets', byFit(shapes)),
-              now.map(({ shape }) => shape),
+              some(
+                'presets',
+                marked('presets', byFit(shapes)),
+                now.map(({ shape }) => shape),
+              ),
             )}
           />
         )}
@@ -534,10 +556,13 @@ export function Looks({
             title="Skin"
             label={`Skin of ${rule.name}`}
             find="Find a skin"
-            {...some(
+            {...signed(
               'skins',
-              marked('skins', byFit(skins)),
-              now.map(({ skin }) => skin),
+              some(
+                'skins',
+                marked('skins', byFit(skins)),
+                now.map(({ skin }) => skin),
+              ),
             )}
           />
         )}
@@ -695,9 +720,33 @@ export function Looks({
               label={bag.title}
               find={`Find a ${bag.what}`}
               many
-              {...(bag.key === 'paints' ? drawn({ all: bag.all }) : { all: bag.all })}
+              {...(bag.key === 'paints'
+                ? drawn({ all: bag.all })
+                : signed(bag.key, { all: bag.all }))}
               chosen={(name) => bag.fit.has(name) && !outOf(bag.key).includes(name)}
               seen={(name) => outOf(bag.key).includes(name)}
+              every={(found) => {
+                const out = outOf(bag.key)
+                const those = found.filter((name) => bag.fit.has(name))
+                const on = those.filter((name) => !out.includes(name))
+                const n = (on.length || those.length).toLocaleString('en-US')
+                return (
+                  those.length > 1 && (
+                    <button
+                      className="at-btn t-small more"
+                      disabled={saving}
+                      onClick={() =>
+                        setOut(
+                          bag.key,
+                          on.length ? [...out, ...on] : out.filter((name) => !those.includes(name)),
+                        )
+                      }
+                    >
+                      Turn {on.length ? 'off' : 'on'} these {n}
+                    </button>
+                  )
+                )
+              }}
               disabled={saving}
               press={(name) => {
                 const out = outOf(bag.key)
@@ -716,13 +765,15 @@ export function Looks({
               title="Shape"
               label="Shape of your character"
               find="Find a shape"
-              all={[
-                { value: AUTOMATIC, name: 'As it is' },
-                ...byFit(merge(is.presets), true),
-                ...(player && !is.presets.some(({ name }) => name === player)
-                  ? [{ value: player, name: player, about: 'Not in this profile' }]
-                  : []),
-              ]}
+              {...signed('presets', {
+                all: [
+                  { value: AUTOMATIC, name: 'As it is' },
+                  ...byFit(merge(is.presets), true),
+                  ...(player && !is.presets.some(({ name }) => name === player)
+                    ? [{ value: player, name: player, about: 'Not in this profile' }]
+                    : []),
+                ],
+              })}
               chosen={(name) => name === (player ?? AUTOMATIC)}
               disabled={saving}
               press={(name) => choose({ ...all, player: name || null })}
@@ -740,7 +791,7 @@ export function Looks({
                     about="Choose one or more. Each person always gets the same one of them."
                     label={`Shape of ${SEXES[sex]} for ${at}`}
                     find="Find a shape"
-                    {...pickShape(sex)}
+                    {...signed('presets', pickShape(sex))}
                   />
                 ),
             )}
@@ -766,7 +817,10 @@ export function Looks({
                 title="Skin"
                 label={`Skin for ${at}`}
                 find="Find a skin"
-                {...pick('skins', marked('skins', byFit(is.skins, true)), automatic('skin'))}
+                {...signed(
+                  'skins',
+                  pick('skins', marked('skins', byFit(is.skins, true)), automatic('skin')),
+                )}
               />
             )}
             {(is.paints.length > 0 || !!rule?.paints.length) && (
@@ -1029,6 +1083,16 @@ function byFit(
       words: mod,
     }))
 }
+
+/** The colour of a skin, or a sign if nobody knows it. */
+const Patch = ({ colour }: { colour?: string }) =>
+  colour ? (
+    <span className="picture" aria-hidden="true">
+      <span className="patch" style={{ background: colour }} />
+    </span>
+  ) : (
+    <Sign icon="looks" />
+  )
 
 /** One line for each name. */
 function merge(all: Answer['presets']) {

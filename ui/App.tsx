@@ -1630,6 +1630,7 @@ export function App(props: AppProps) {
           {popup?.kind === 'outfits' && (
             <Outfits
               outfits={outfits}
+              wardrobe={clothing}
               name={saved.name}
               off={running.includes('game') ? 'Close Skyrim to build outfits.' : (held ?? off)}
               deploy={current ? undefined : () => void deploy.press()}

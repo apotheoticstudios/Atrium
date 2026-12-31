@@ -337,7 +337,7 @@ async function show(plan: Outfits | string, first = true) {
 const lines = async (name: string) => {
   await go(name)
   return [...document.querySelectorAll(`.at-pane [aria-label="${name}"] li`)].map((li) =>
-    [...li.children].map((child) => child.textContent),
+    [...li.querySelectorAll(':scope > :not(.picture)')].map((child) => child.textContent),
   )
 }
 
@@ -461,7 +461,7 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
   await go('Several versions')
   const versions = () =>
     [...document.querySelectorAll('.at-pane li')].map((line) =>
-      [...line.querySelectorAll('span, option')].map((one) => one.textContent),
+      [...line.querySelectorAll('span:not(.picture), option')].map((one) => one.textContent),
     )
   expect(versions()).toEqual([
     ['Cape', 'Atrium takes: Cape. Both fit', 'Automatic: Cape', 'Cape', 'Cape 2'],

@@ -231,9 +231,13 @@ export type Tile = {
   words?: string
   /** A picture beside the name, or above it if they are large. */
   picture?: ReactNode
+  /** Shows it from all sides. */
+  turn?: () => void
   /** Why it cannot be chosen. */
   off?: string
 }
+/** What the button for 3D does. */
+export const TURN = 'Turn it around in 3D'
 /** Things to choose from that are all there to see. `many` lets more than one count. */
 export function Tiles({
   label,
@@ -261,8 +265,9 @@ export function Tiles({
     can.find(({ value }) => value === last) ?? can.find(({ value }) => chosen(value)) ?? can[0]
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const here = document.activeElement as HTMLElement
-    const tiles = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')]
+    const tiles = [...e.currentTarget.querySelectorAll<HTMLElement>('[role]:not(:disabled)')]
     const at = tiles.indexOf(here)
+    if (at < 0) return
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
     const down = { ArrowDown: 1, ArrowUp: -1 }[e.key]
     if (step) tiles[(at + step + tiles.length) % tiles.length]?.focus()
@@ -283,23 +288,41 @@ export function Tiles({
       aria-label={label}
       onKeyDown={onKeyDown}
     >
-      {all.map(({ value, name, about, picture, off }) => (
-        <button
-          key={value}
-          role={many ? 'checkbox' : 'radio'}
-          aria-checked={chosen(value)}
-          disabled={disabled || (!!off && !chosen(value))}
-          tabIndex={value === stop?.value ? 0 : -1}
-          onFocus={() => setLast(value)}
-          {...hint(off)}
-          onClick={() => press(value)}
-        >
-          {picture}
-          <span className="t-strong name">{name}</span>
-          {about && <span className="t-small muted">{about}</span>}
-          {chosen(value) && <Icon name="check" />}
-        </button>
-      ))}
+      {all.map(({ value, name, about, picture, turn, off }) => {
+        const tile = (
+          <button
+            key={value}
+            role={many ? 'checkbox' : 'radio'}
+            aria-checked={chosen(value)}
+            disabled={disabled || (!!off && !chosen(value))}
+            tabIndex={value === stop?.value ? 0 : -1}
+            onFocus={() => setLast(value)}
+            {...hint(off)}
+            onClick={() => press(value)}
+          >
+            {picture}
+            <span className="t-strong name">{name}</span>
+            {about && <span className="t-small muted">{about}</span>}
+            {chosen(value) && <Icon name="check" />}
+          </button>
+        )
+        return turn ? (
+          <div key={value} className="tile">
+            {tile}
+            <button
+              className="turn"
+              aria-label={`Turn ${name} around`}
+              tabIndex={value === stop?.value ? 0 : -1}
+              {...hint(TURN)}
+              onClick={turn}
+            >
+              <Icon name="model" />
+            </button>
+          </div>
+        ) : (
+          tile
+        )
+      })}
     </div>
   )
 }
@@ -313,6 +336,7 @@ export function Choices({
   find,
   tools,
   seen,
+  every,
   ...tiles
 }: Parameters<typeof Tiles>[0] & {
   title: string
@@ -323,6 +347,8 @@ export function Choices({
   tools?: ReactNode
   /** Which of many are never behind the button for more, if not the chosen ones. */
   seen?: (value: string) => boolean
+  /** A button for all that were searched for. */
+  every?: (found: string[]) => ReactNode
 }) {
   const [query, setQuery] = useState('')
   const [most, setMost] = useState(FEW)
@@ -348,6 +374,7 @@ export function Choices({
         )
       }
     >
+      {wanted && every?.(found.map(({ value }) => value))}
       {some.length > 0 && (
         <Tiles
           {...tiles}

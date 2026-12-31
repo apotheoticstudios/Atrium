@@ -1,7 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
-import type { ClothingMod, ClothingPicture, ClothingRules, Garment, Kind } from '../clothing'
-import { Icon } from '../icons'
-import { Choices, Select, type Tile } from './Bench'
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import type {
+  ClothingMod,
+  ClothingModel,
+  ClothingPicture,
+  ClothingRules,
+  Garment,
+  Kind,
+} from '../clothing'
+import { Icon, type IconName } from '../icons'
+import { Choices, Select, TURN, type Tile } from './Bench'
+import { hint } from './Hint'
 
 export const KINDS: Record<Kind, string> = {
   strong: 'Strong armour',
@@ -92,8 +100,15 @@ export const garments = (all: Own[][]) =>
 /** How many pictures one question is about. Each has to be drawn the first time. */
 const AT_ONCE = 12
 type Views = Pick<ClothingPicture, 'women' | 'men' | 'why'>
+/** Clothes that somebody wants to turn around. */
+type Turning = { of: string; name: string; woman?: boolean | null }
 /** Pictures of what is on the screen. While the game folder changes, there are none. */
-export function usePictures(ask: (things: string[]) => Promise<Views[]>, busy: boolean) {
+export function usePictures(
+  ask: (things: string[]) => Promise<Views[]>,
+  busy: boolean,
+  model?: (thing: string, woman: boolean) => Promise<ClothingModel>,
+) {
+  const [turning, turn] = useState<Turning>()
   const [all, setAll] = useState(() => new Map<string, Views | null>())
   const known = useRef(new Set<string>())
   const wanted = useRef<string[]>([])
@@ -128,6 +143,8 @@ export function usePictures(ask: (things: string[]) => Promise<Views[]>, busy: b
   }
   return {
     all,
+    /** Only for what can be seen in 3D. `turn` opens it. */
+    ...(model && { model, turning, turn }),
     want: (id: string, place: object) => {
       places.current.set(id, (places.current.get(id) ?? new Set()).add(place))
       if (known.current.has(id)) return
@@ -147,22 +164,51 @@ export function usePictures(ask: (things: string[]) => Promise<Views[]>, busy: b
 }
 export type Pictures = ReturnType<typeof usePictures>
 
+/** Opens these clothes in 3D. Nothing if there is nothing to see. */
+export function turnOf({ all, turn }: Pictures, one: Omit<Turning, 'of'> & { of?: string }) {
+  const { of, ...more } = one
+  const views = of ? all.get(of) : undefined
+  return turn && (views?.men || views?.women) ? () => turn({ of: of!, ...more }) : undefined
+}
+
+/** A symbol in the place of a picture. */
+export const Sign = ({ icon }: { icon: IconName }) => (
+  <span className="picture" aria-hidden="true">
+    <Icon name={icon} />
+  </span>
+)
+/** A figure as on a sign, slimmer or wider by this many percent. It is much plainer than anybody. */
+export const Figure = ({ size = 0, woman }: { size?: number; woman?: boolean }) => (
+  <span
+    className="picture figure"
+    aria-hidden="true"
+    style={{ '--wide': Math.max(0.55, Math.min(1.5, 1 + size / 35)) } as CSSProperties}
+  >
+    <Icon name={woman ? 'woman' : 'figure'} />
+  </span>
+)
+
 /** Clothes or a tattoo, without anybody in them. The name of the thing always stands beside it. */
 export function Picture({
   of,
+  name,
   woman,
   icon = 'clothing',
-  pictures: { all, want, drop },
+  pictures,
 }: {
   /** Nothing if there is no single thing to show. */
   of?: string
+  /** If it can be pressed, to turn it around in 3D. This cannot be inside of a button. */
+  name?: string
   /** Who wears it. Nothing if it can be both. */
   woman?: boolean | null
   /** Instead of a picture, if there is none. */
-  icon?: 'clothing' | 'looks'
+  icon?: IconName
   pictures: Pictures
 }) {
-  const box = useRef<HTMLSpanElement>(null)
+  const { all, want, drop } = pictures
+  const box = useRef<HTMLElement>(null)
+  const turn = name ? turnOf(pictures, { of, name, woman }) : undefined
   useEffect(() => {
     if (!of) return
     const place = box.current!
@@ -174,12 +220,23 @@ export function Picture({
       watch.disconnect()
       drop(of, place)
     }
-  }, [of])
+  }, [of, !turn])
   const one = of ? all.get(of) : null
   const src = woman === false ? (one?.men ?? one?.women) : (one?.women ?? one?.men)
-  return (
+  const inside = src ? <img src={src} alt="" /> : one === null || one ? <Icon name={icon} /> : null
+  return turn ? (
+    <button
+      ref={box as RefObject<HTMLButtonElement>}
+      className="picture"
+      aria-label={`Turn ${name} around`}
+      {...hint(TURN)}
+      onClick={turn}
+    >
+      {inside}
+    </button>
+  ) : (
     <span ref={box} className={'picture' + (one === undefined ? ' waits' : '')} aria-hidden="true">
-      {src ? <img src={src} alt="" /> : one === null || one ? <Icon name={icon} /> : null}
+      {inside}
     </span>
   )
 }
@@ -232,7 +289,8 @@ export function Pick({
         name: nameOf(name),
         about: bare(id) ? `Covers too little. ${from}` : from,
         words: `${name} ${kind ? KINDS[kind] : ''}`,
-        picture: <Picture of={id} woman={woman} pictures={pictures} />,
+        picture: <Picture of={id} woman={woman} icon={kind} pictures={pictures} />,
+        turn: turnOf(pictures, { of: id, name: nameOf(name), woman }),
         off:
           is?.why && !is.why.startsWith('has no mesh for')
             ? undefined

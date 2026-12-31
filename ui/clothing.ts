@@ -52,6 +52,27 @@ export type ClothingPicture = {
   /** Why there is none, or only one of them. Underwear and swimwear never have any. */
   why: string | null
 }
+/** The same in 3D. The numbers are packed as base64, with the lowest byte first. */
+export type ClothingModel =
+  | {
+      shapes: {
+        /** Three for each point, as 32 bits with a fraction. */
+        points: string
+        /** Where the surface looks at each point, or empty. */
+        normals: string
+        /** Two for each point: its place on the texture, or empty. */
+        places: string
+        /** Three points each, as 16 bits. */
+        triangles: string
+        /** Which one of `textures`. */
+        texture: number | null
+        /** What is not more solid than this, of 255, is a hole. */
+        hole: number | null
+      }[]
+      /** Each for `src` of an image. */
+      textures: string[]
+    }
+  | { why: string }
 /** Somebody a rule is about. */
 export type ClothingPerson = Person & { rule: string }
 /** What the program for clothing says about the deployed profile. */
