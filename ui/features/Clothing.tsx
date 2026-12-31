@@ -23,7 +23,18 @@ import {
   title,
   usePictures,
 } from './Garments'
-import { Everybody, Kept, ONE, placeOf, put, sexOf, type Chosen } from './Person'
+import {
+  apart,
+  Everybody,
+  Kept,
+  ONE,
+  put,
+  ruleOf,
+  sexOf,
+  sizeOf,
+  together,
+  type Chosen,
+} from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Wardrobe } from './dress'
 import { count, list } from './words'
@@ -142,17 +153,14 @@ export function Clothing({
     ...usual,
     ...shared.filter((rule) => !usual.some(({ name }) => name === rule.name)),
   ]
-  for (const { name, who } of personal)
-    past.current.people[ONE + who.npcs![0]] ??= { name, ids: who.npcs! }
   const guest = past.current.people[at]
-  const one =
-    guest &&
-    (personal.find(({ who }) => ONE + who.npcs![0] === at) ?? {
-      name: guest.name,
-      who: { npcs: guest.ids },
-      mods: [],
-      kinds: [],
-    })
+  const theirs = guest && ruleOf(personal, guest.ids)
+  const one: ClothingRule | undefined = guest && {
+    ...{ name: guest.name, mods: [], kinds: [] },
+    ...theirs,
+    who: { npcs: guest.ids },
+  }
+  const those = one ? everybody.filter(({ id }) => one.who.npcs!.includes(id)) : []
   const mod = mods.find(({ name }) => MOD + name === at)
   // One that is gone stays there as long as it is open, so that turning it off can be taken back.
   if (at !== EVERYONE && !at.startsWith(MOD) && !one && !groups.some(({ name }) => name === at))
@@ -182,7 +190,8 @@ export function Clothing({
               : fresh.length
                 ? `${count(fresh.length, 'mod')} ${fresh.length === 1 ? 'has' : 'have'} clothes that nobody wears yet.`
                 : 'No mod has clothes that nobody wears yet. Install one, then deploy.'
-  const setRules = (rules: ClothingRules['rules']) => choose({ ...all, rules })
+  const setRules = (rules: ClothingRules['rules']) =>
+    choose({ ...all, rules: apart(rules, is.groups) })
   const turn = (group: ClothingRule, on: boolean) => {
     const { rules: old } = past.current
     if (on)
@@ -213,8 +222,10 @@ export function Clothing({
     return !!rule && (!same(rule.kinds, usual?.kinds) || !same(rule.mods, usual?.mods))
   }
   /** Exactly these clothes for the people of a rule, or what others get without any. */
-  const give = (rule: ClothingRule, outfits: string[]) =>
-    setRules(put(rules, rule, outfits.length ? { ...rule, outfits } : undefined))
+  const give = (rule: ClothingRule, outfits: string[]) => {
+    const taken = is.groups.map(({ name }) => name)
+    setRules(put(rules, { ...rule, outfits }, outfits.length > 0, taken))
+  }
   /** What the program says about this rule alone. */
   const troubles = (rule: ClothingRule) => {
     const start = `Rule "${rule.name}": `
@@ -248,17 +259,15 @@ export function Clothing({
       return [one, name, things[0]!.name, things]
     })
   const craft = { is, saving, neverChange, person }
+  const meet = (who: Chosen) => {
+    const to = ONE + who.ids[0]
+    past.current.people[to] = who
+    go(to)
+  }
   const persons = {
     craft,
     pictures,
-    give: {
-      name: 'Choose clothes',
-      go: (who: Chosen) => {
-        const to = placeOf(personal, who.ids)
-        past.current.people[to] ??= who
-        go(to)
-      },
-    },
+    give: { name: 'Choose clothes', go: (who: Chosen) => meet(together(personal, who)) },
   }
   /** "285 of 316 get new clothes" */
   const getting = (group: string) => {
@@ -280,26 +289,34 @@ export function Clothing({
 
   /** The clothes for one person, or for all with one name. */
   function own(rule: ClothingRule) {
-    const now = everybody.filter(({ id }) => rule.who.npcs!.includes(id))
-    const whys = now.flatMap((one) => ('why' in one ? [one.why] : []))
+    const now = those
     const woman = now.length ? sexOf(now) : guest?.woman
     const outfits = rule.outfits ?? []
-    const many = now.length > 1
+    const many = sizeOf(now) > 1
     const usual = lines(now, false)[0]?.[3]?.[0]?.of
     return (
       <>
-        {whys.length > 0 && !looking && (
-          <Kept all={now.length} whys={whys}>
-            {!is!.people.followers && whys.some((why) => why.startsWith('can follow')) && (
-              <button
-                className="at-btn t-small"
-                disabled={saving}
-                onClick={() => followersToo(true)}
-              >
-                Dress followers too
-              </button>
-            )}
+        {!looking && (
+          <Kept all={now} why={(one) => ('why' in one ? one.why : undefined)}>
+            {(whys) =>
+              !is!.people.followers &&
+              whys.some((why) => why.startsWith('can follow')) && (
+                <button
+                  className="at-btn t-small"
+                  disabled={saving}
+                  onClick={() => followersToo(true)}
+                >
+                  Dress followers too
+                </button>
+              )
+            }
           </Kept>
+        )}
+        {!looking && plan && outfits.length > 0 && !now.length && (
+          <Part
+            title="Nothing changes yet"
+            about="Nobody with this name is in this profile any more."
+          />
         )}
         {troubles(rule)}
         <Pick
@@ -340,7 +357,11 @@ export function Clothing({
   function closet(mod: ClothingMod) {
     if (clothes[mod.name] === null)
       return <p className="t-body muted">Nobody gets clothes of this mod.</p>
-    const { all } = closets.get(mod.name)!
+    const { kinds: old } = past.current
+    // What was left out stays in its place, so that it can come back.
+    const all = closets
+      .get(mod.name)!
+      .all.map((one) => (one.left && old[one.id] ? { ...one, kind: old[one.id] } : one))
     const set = (those: Garment[], to: Kind | null | undefined) => {
       const others = Object.entries(clothes).filter(([id]) => !those.some((one) => one.id === id))
       const own = to === undefined ? [] : those.map(({ id }) => [id, to] as const)
@@ -384,12 +405,12 @@ export function Clothing({
                 }))}
                 chosen={(id) => clothes[id] !== null}
                 disabled={saving}
-                press={(id) =>
-                  set(
-                    own.find(({ all }) => all[0]!.id === id)!.all,
-                    clothes[id] === null ? undefined : null,
-                  )
-                }
+                press={(id) => {
+                  const { all } = own.find(({ all }) => all[0]!.id === id)!
+                  if (clothes[id] === null) return set(all, old[id])
+                  old[id] = clothes[id] ?? undefined
+                  set(all, null)
+                }}
               />
             )
           )
@@ -594,19 +615,16 @@ export function Clothing({
             />
             {(personal.length > 0 || one) && (
               <div className="cats">
-                {[...personal, ...(one && !personal.includes(one) ? [one] : [])].map((rule) => {
-                  const to = ONE + rule.who.npcs![0]
-                  return (
-                    <RailLine
-                      key={to}
-                      name={rule.name}
-                      about={rule === one && !rule.outfits ? undefined : 'Your own choice'}
-                      here={!found && at === to}
-                      own={!!rule.outfits}
-                      go={() => go(to)}
-                    />
-                  )
-                })}
+                {[...personal, ...(one && !theirs ? [one] : [])].map((rule) => (
+                  <RailLine
+                    key={rule.who.npcs![0]}
+                    name={rule.name}
+                    about={rule.outfits ? 'Your own choice' : undefined}
+                    here={!found && !!one && (rule === one || rule === theirs)}
+                    own={!!rule.outfits}
+                    go={() => meet({ name: rule.name, ids: rule.who.npcs! })}
+                  />
+                ))}
               </div>
             )}
             <div className="cats">
@@ -640,6 +658,9 @@ export function Clothing({
                 (mod ? title(mod.name) : at.startsWith(MODS) ? 'Your mods' : group?.name) ??
                 'Everyone')}
           </h2>
+          {!found && sizeOf(those) > 1 && (
+            <span className="t-small muted">{people(sizeOf(those))}</span>
+          )}
           {!found && mod && turnMod(mod)}
           {!found && at.startsWith(MODS) && !mod && mods.length > FEW && (
             <Find text="Find a mod" value={wanted} set={setWanted} />

@@ -22,20 +22,42 @@ type Line = [one: Person, name: string, more: string, things?: Thing[]]
 export type Chosen = { name: string; ids: string[]; woman?: boolean | null }
 /** What the place of one person starts with. No group has a name like that. */
 export const ONE = '\n'
-type Single = { name: string; who: { npcs?: string[] } }
-/** Where the page of these people is. One of them can already be in a rule. */
-export const placeOf = (rules: Single[], ids: string[]) =>
-  ONE + (rules.find(({ who }) => who.npcs?.some((id) => ids.includes(id)))?.who.npcs ?? ids)[0]
-/** Changes the rule of one person. A new one comes before all others, where it counts. */
-export function put<Rule extends Single>(rules: Rule[], old: Rule, now?: Rule) {
-  if (rules.includes(old)) return rules.flatMap((one) => (one !== old ? [one] : now ? [now] : []))
-  if (!now) return rules
-  // Two people can have the same name.
-  const names = new Set(rules.map(({ name }) => name))
-  let { name } = now
-  for (let n = 2; names.has(name); n++) name = `${now.name} (${n})`
-  return [{ ...now, name }, ...rules]
+type Rule = { name: string; who: { groups?: string[]; npcs?: string[] }; except?: object }
+/** The rule that is about one of these people. */
+export const ruleOf = <One extends Rule>(rules: One[], ids: string[]) =>
+  rules.find(({ who }) => who.npcs?.some((id) => ids.includes(id)))
+/** Whom a page is about. If some of these people have a rule, the page changes it for all. */
+export function together(rules: Rule[], who: Chosen): Chosen {
+  const rule = ruleOf(rules, who.ids)
+  if (!rule) return who
+  return { ...who, name: rule.name, ids: [...new Set([...rule.who.npcs!, ...who.ids])] }
 }
+/** Changes the rule of the people in `now`, who are in no other one then. A new one comes before
+ * all others, where it counts. Without `give` they get what others get. */
+export function put<One extends Rule>(rules: One[], now: One, give: boolean, taken: string[]) {
+  const ids = now.who.npcs!
+  const at = Math.max(0, rules.indexOf(ruleOf(rules, ids)!))
+  const others = rules.flatMap((one) => {
+    const npcs = one.who.npcs?.filter((id) => !ids.includes(id))
+    return !npcs ? [one] : npcs.length ? [{ ...one, who: { npcs } }] : []
+  })
+  if (!give) return others
+  // The programs refuse a name that is there twice, or with a space around it.
+  const names = new Set([...others.map(({ name }) => name), ...taken])
+  const plain = now.name.trim()
+  let name = plain
+  for (let n = 2; names.has(name); n++) name = `${plain} (${n})`
+  return [...others.slice(0, at), { ...now, name }, ...others.slice(at)]
+}
+/** An innkeeper is also one of the townspeople. Only the first group counts, also if it has no
+ * rule, so each rule leaves out the groups before its own. */
+export const apart = <One extends Rule>(rules: One[], groups: { name: string }[]) =>
+  rules.map((rule) => {
+    const at = groups.findIndex(({ name }) => name === rule.who.groups?.[0])
+    if (at < 1) return rule
+    const before = groups.slice(0, at).map(({ name }) => name)
+    return { ...rule, except: { ...rule.except, groups: before } }
+  })
 /** Whether they are all women or all men, if that is known. */
 export const sexOf = (all: Person[]) =>
   all.every(({ woman }) => woman === all[0]!.woman) ? all[0]?.woman : undefined
@@ -105,7 +127,7 @@ export function Everybody({
         <ul className="at-facts people" aria-label="People">
           {found.slice(0, MOST).map(([name, all]) => {
             const [one] = all[0]!
-            const size = new Set(all.map(whose)).size
+            const size = sizeOf(all.map(([one]) => one))
             const many = size > 1
             const own = all.some(([{ id }]) => id === card?.id) ? card : undefined
             const stays = all.every(([{ id }]) => never.has(id))
@@ -218,7 +240,9 @@ export function Everybody({
 }
 
 /** The same for all records of one person. Ulfric has one for each place where he is. */
-const whose = ([{ id, other_records }]: Line) => [id, ...other_records].sort()[0]
+const whose = ({ id, other_records }: Person) => [id, ...other_records].sort()[0]
+/** How many people these are. */
+export const sizeOf = (all: Person[]) => new Set(all.map(whose)).size
 
 const ids = (all: Line[]) => all.flatMap(([{ id, other_records }]) => [id, ...other_records])
 
@@ -251,12 +275,13 @@ function about({ clothes, look }: Card) {
     lines.push(['Skin', `${look.skin ?? 'None'}, ${look.skin_by}`])
     for (const paint of look.paints) lines.push(['Tattoo', paint])
   }
-  return lines.map(([what, text]) => [
-    what,
-    // The program does not know what Atrium calls it.
-    text.replace(/by the rule "(.*?)"/g, 'by your choice for $1'),
-  ])
+  return lines.map(([what, text]) => [what, plainer(text)])
 }
+/** The program does not know what Atrium calls it. */
+export const plainer = (text: string) =>
+  text
+    .replace(/by the rule "(Women|Men)"/g, 'because everyone gets a look')
+    .replace(/by the rule "(.*?)"/g, 'by your choice for $1')
 
 function reason({ gives, place, sure, chance }: Reason) {
   const by =
@@ -274,24 +299,34 @@ function reason({ gives, place, sure, chance }: Reason) {
 }
 
 /** Says why some or all of the people of a page stay as they are. */
-export const Kept = ({
+export function Kept<One extends Person>({
   all,
-  whys,
+  why,
   children,
 }: {
-  all: number
-  whys: string[]
-  children?: ReactNode
-}) => (
-  <Part
-    title={
-      whys.length === all
-        ? 'Nothing changes yet'
-        : `${whys.length.toLocaleString('en-US')} of ${people(all)} stay as they are`
-    }
-    about={[...new Set(whys)]
-      .map((why) => why.charAt(0).toUpperCase() + why.slice(1) + '.')
-      .join(' ')}
-    aside={children}
-  />
-)
+  all: One[]
+  /** Nothing if somebody changes. */
+  why: (one: One) => string | undefined
+  children?: (whys: string[]) => ReactNode
+}) {
+  const kept = all.filter((one) => why(one) !== undefined)
+  const size = sizeOf(all)
+  // Somebody can change in one place and stay in another.
+  const stay = size - sizeOf(all.filter((one) => !kept.includes(one)))
+  const whys = [...new Set(kept.map((one) => why(one)!))]
+  return (
+    <>
+      {stay > 0 && (
+        <Part
+          title={
+            stay === size
+              ? 'Nothing changes yet'
+              : `${stay.toLocaleString('en-US')} of ${people(size)} stay as they are`
+          }
+          about={whys.map((why) => why.charAt(0).toUpperCase() + why.slice(1) + '.').join(' ')}
+          aside={children?.(whys)}
+        />
+      )}
+    </>
+  )
+}

@@ -367,7 +367,7 @@ async function made(
   plan: (rules: ClothingRules) => Clothing | string,
   draw = (things: string[]) =>
     things.map((id) => ({
-      ...{ id, women: 'women ' + id, why: null },
+      ...{ id, women: 'women ' + id, why: id === '0x1~Shop.esp' ? 'has no mesh for men' : null },
       men: id === '0x1~Shop.esp' ? null : 'men ' + id,
     })),
 ) {
@@ -518,7 +518,7 @@ const SHOP: Clothing = {
       clothes: {
         fine: [
           { id: '0x1~Shop.esp', name: 'SilkDressOutfit' },
-          { id: '0x2~Shop.esp', name: 'Silk Dress' },
+          { id: '0x2~Shop.esp', name: 'Silk Dress Set' },
           { id: '0x3~Shop.esp', name: 'Velvet Coat' },
         ],
       },
@@ -687,14 +687,22 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
   expect(text('.at-pane .part li')).toBe('You said that Velvet Coat is for nobody.')
 
   // A word about the whole mod is also about what nobody was sure of, but not about underwear.
+  await open('Your mods')
+  await press('Shop')
+  await type(select('What Coat is'), 'heavy')
   await sort('Shop', 'Robes')
-  expect(chosen('Robes of Shop')).toEqual(['Fur Armor', 'Fur Armor', 'Silk Dress', 'Coat'])
+  // What was said about one of them is still there after it was for nobody.
+  await choose('Heavy armour of Shop', 'Coat')
+  await choose('Heavy armour of Shop', 'Coat')
+  await looked()
+  expect(sent.at(-1)!.clothes['0x4~Shop.esp']).toBe('heavy')
+  expect(chosen('Robes of Shop')).toEqual(['Fur Armor', 'Fur Armor', 'Silk Dress'])
   expect(tile('Robes of Shop', 'Velvet Coat').textContent).toContain('Nobody wears it')
   expect(select('What Lace is').value).toBe('')
   await open('Your mods')
   expect(wardrobe()[0]).toEqual([
     'Shop',
-    `4 robes. Not sure about 1: it is a hat. Not sure about 1: ${lace}.`,
+    `1 heavy armour, 3 robes. Not sure about 1: it is a hat. Not sure about 1: ${lace}.`,
   ])
 })
 

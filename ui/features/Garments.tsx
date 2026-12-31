@@ -37,8 +37,9 @@ export function alike<One extends Garment>(all: One[]) {
   const named = new Map<string, typeof found>()
   for (const one of all) {
     const name = nameOf(one.name)
-    const own = named.get(name) ?? []
-    named.set(name, own)
+    const key = name.replace(/ (outfit|set)$/i, '').toLowerCase()
+    const own = named.get(key) ?? []
+    named.set(key, own)
     // Two that are written the same are two things, such as a "Fur Armor" with and without sleeves.
     const same = own.find(({ all }) => !all.some((other) => other.name === one.name))
     if (same) {
@@ -97,7 +98,11 @@ export function usePictures(ask: (things: string[]) => Promise<ClothingPicture[]
   const [all, setAll] = useState(() => new Map<string, ClothingPicture | null>())
   const known = useRef(new Set<string>())
   const wanted = useRef<string[]>([])
+  /** Where each of these is on the screen. Two tiles can show the same thing. */
+  const places = useRef(new Map<string, Set<object>>())
   const works = useRef(false)
+  const off = useRef(busy)
+  off.current = busy
   const here = useRef(true)
   useEffect(() => {
     here.current = true
@@ -124,15 +129,18 @@ export function usePictures(ask: (things: string[]) => Promise<ClothingPicture[]
   }
   return {
     all,
-    want: (id: string) => {
+    want: (id: string, place: object) => {
+      places.current.set(id, (places.current.get(id) ?? new Set()).add(place))
       if (known.current.has(id)) return
       known.current.add(id)
       wanted.current.push(id)
-      if (!works.current && !busy) void work()
+      if (!works.current && !off.current) void work()
     },
     /** It is not on the screen any more. */
-    drop: (id: string) => {
-      if (!wanted.current.includes(id)) return
+    drop: (id: string, place: object) => {
+      const own = places.current.get(id)
+      own?.delete(place)
+      if (own?.size || !wanted.current.includes(id)) return
       wanted.current = wanted.current.filter((one) => one !== id)
       known.current.delete(id)
     },
@@ -155,13 +163,14 @@ export function Picture({
   const box = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (!of) return
+    const place = box.current!
     const watch = new IntersectionObserver((seen) =>
-      seen.at(-1)!.isIntersecting ? want(of) : drop(of),
+      seen.at(-1)!.isIntersecting ? want(of, place) : drop(of, place),
     )
-    watch.observe(box.current!)
+    watch.observe(place)
     return () => {
       watch.disconnect()
-      drop(of)
+      drop(of, place)
     }
   }, [of])
   const one = of ? all.get(of) : null
@@ -214,13 +223,14 @@ export function Pick({
         about: from,
         words: `${name} ${kind ? KINDS[kind] : ''}`,
         picture: <Picture of={id} woman={woman} pictures={pictures} />,
-        off: is?.why
-          ? undefined
-          : woman === false && is?.women && !is.men
-            ? 'It is only made for women'
-            : woman && is?.men && !is.women
-              ? 'It is only made for men'
-              : undefined,
+        off:
+          is?.why && !is.why.startsWith('has no mesh for')
+            ? undefined
+            : woman === false && is?.women && !is.men
+              ? 'It is only made for women'
+              : woman && is?.men && !is.women
+                ? 'It is only made for men'
+                : undefined,
       }
     })
   const gone = others.flatMap(([id, one]) =>

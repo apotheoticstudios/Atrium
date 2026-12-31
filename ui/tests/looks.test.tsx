@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
-import type { Looks, LooksRules } from '../looks'
+import type { Looks, LooksRule, LooksRules } from '../looks'
 import type { Card } from '../people'
 import type { Desk } from '../requests'
+import { put, together } from '../features/Person'
 import {
   app,
   bridge,
@@ -365,7 +366,7 @@ test('it offers only what is there, and finds somebody in a long list', async ()
     rules: [
       {
         ...{ name: 'Guards', who: { groups: ['Guards'] }, presets: ['Both'], skins: [] },
-        ...{ paints: [], chance: 25 },
+        ...{ paints: [], chance: 25, except: { groups: ['Jarls'] } },
       },
     ],
   })
@@ -437,7 +438,7 @@ test('one person can have a look of their own', async () => {
   await go('Hilde')
   expect(chosen('Shape of Hilde')).toEqual(['Slim'])
   await choose('Shape of Hilde', 'Automatic')
-  await choose('Tattoos of Hilde', 'Runes: Oak')
+  await choose('Tattoos of Hilde', 'Automatic')
   await looked()
   expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Guards'])
   expect(chosen('Tattoos of Hilde')).toEqual(['Automatic'])
@@ -449,6 +450,55 @@ test('one person can have a look of their own', async () => {
     'AutomaticWhat their group gets',
     'RoughThe one that people have now',
   ])
+})
+
+test('a look for one person says what comes of it', async () => {
+  const one = (name: string, more: object) => ({ ...person(name), shape: null, ...more })
+  const none = 'no rule that fits has one'
+  const obody = 'by the settings for OBody NG'
+  const npcs = [
+    one('Inked', { paints: ['Runes: Oak'], shape_by: none, skin_by: none }),
+    one('Other', { shape: 'Lean', shape_by: obody, skin_by: none }),
+    one('Plain', { shape_by: none, skin_by: none }),
+    ...['1', '2'].map((id) => ({ ...one('Bandit', { shape_by: none, skin_by: none }), id })),
+  ]
+  const sent = await made(() => ({ ...TWO, plan: { ...TWO.plan!, npcs } }))
+  await press('Give everyone a look')
+  await looked()
+  const meet = async (name: string, what: string, look: string) => {
+    await find(name)
+    await press(name)
+    await press('Choose a look: ' + name)
+    await choose(`${what} of ${name}`, look)
+    await looked()
+    return text('.at-pane .part')
+  }
+  expect(await meet('Inked', 'Tattoos', 'Runes: Oak')).not.toContain('Nothing changes yet')
+  expect(await meet('Other', 'Shape', 'Lean')).toBe(
+    'Something else comes firstShape: by the settings for OBody NG.',
+  )
+  expect(await meet('Plain', 'Shape', 'Lean')).toBe('Nothing changes yetNo rule that fits has one.')
+  // Several people can have one of several shapes.
+  await meet('Bandit', 'Shape', 'Lean')
+  expect(text('.at-logbar:has(h2)')).toBe('Bandit2 people')
+  await choose('Shape of Bandit', 'Slim')
+  await looked()
+  expect(sent.at(-1)!.rules[0]!.presets).toEqual(['Lean', 'Slim'])
+})
+
+test('nobody is in two rules for people, and no two rules have one name', () => {
+  type Rule = Pick<LooksRule, 'name' | 'who'>
+  const rule = (name: string, ...npcs: string[]): Rule => ({ name, who: { npcs } })
+  const guards: Rule = { name: 'Guards', who: { groups: ['Guards'] } }
+  const some = [rule('Bandit', '1', '2'), rule('Bandit (2)', '3', '4'), guards]
+  // Whoever chooses for more people than before chooses for all of them.
+  const all = together(some, { name: 'Bandit', ids: ['5', '3', '1'] })
+  expect(all).toEqual({ name: 'Bandit', ids: ['1', '2', '5', '3'] })
+  const now = put(some, rule(all.name, ...all.ids), true, ['Guards'])
+  expect(now).toEqual([rule('Bandit', ...all.ids), rule('Bandit (2)', '4'), guards])
+  expect(put(now, rule('Bandit', ...all.ids), false, [])).toEqual([rule('Bandit (2)', '4'), guards])
+  // Somebody can be called like a group, or have a space after the name.
+  expect(put([guards], rule('Guards ', '1'), true, ['Guards'])[0]).toEqual(rule('Guards (2)', '1'))
 })
 
 test('a group can stay as it is', async () => {

@@ -6,6 +6,8 @@ export type LooksRule = {
   name: string
   /** Groups by their names, or single people by all their IDs. */
   who: { groups?: string[]; npcs?: string[] }
+  /** Who is not meant, although `who` fits. */
+  except?: { groups?: string[] }
   /** Shapes of the body, by the names of their presets for BodySlide. */
   presets: string[]
   skins: string[]
