@@ -68,7 +68,7 @@ const chosen = (label: string) =>
 /** The clothes of the mods, on their own page. */
 const wardrobe = () =>
   [...labelled('Clothes of your mods').querySelectorAll('li > div')].map((mod) =>
-    [...mod.children].map((child) => child.textContent),
+    [...mod.querySelectorAll('button, .muted > span')].map((one) => one.textContent),
   )
 /** Says on the page of a mod what its clothes are. */
 async function sort(mod: string, kind: string) {
@@ -286,7 +286,7 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   expect(tile('Clothes for Guards', 'Robes').disabled).toBe(true)
   expect(tile('Clothes for Guards', 'Robes').dataset.hint).toBe('These mods have no robes')
   await open('Your mods')
-  expect(wardrobe()[0]).toEqual(['Silk', 'Fine clothes: 2. 1 without a type.'])
+  expect(wardrobe()[0]).toEqual(['Silk', 'Fine clothes: 2', '1 without a type'])
   await press('Clothes of Silk')
   await press('Silk')
   expect(text('.at-pane')).toBe('Nobody gets clothes of this mod.')
@@ -490,9 +490,9 @@ test('it only offers groups that are in the game, and finds somebody in a long l
   expect(status()).toBe('1 mod has clothes that nobody wears yet.')
   await open('Your mods')
   expect(wardrobe()).toEqual([
-    ['New', 'Robes: 2 and strong armor: 1.'],
-    ['Worn', 'Heavy armor: 1,200. 1 person may wear it already.'],
-    ['Odd', '3 without a type.'],
+    ['New', 'Robes: 2', 'Strong armor: 1'],
+    ['Worn', 'Heavy armor: 1,200', '1 person may wear it already'],
+    ['Odd', '3 without a type'],
   ])
   await press('Dress everyone')
   await looked()
@@ -977,7 +977,10 @@ test('hats and gloves go with what was picked, or with their own clothes', async
   await choose('More for Hilde', 'Fur Cloak')
   expect(await picked()).toEqual([gloves.id, cloak.id])
   expect(chosen('Clothes for Hilde')).toEqual(['Their own clothes'])
-  await type(select('Where it is worn'), 'hands')
+  expect(choices('Where it is worn')).toEqual([
+    ...['All4', 'Hats and helmets1', 'Gloves1', 'Cloaks and bags2'],
+  ])
+  await choose('Where it is worn', 'Gloves')
   // What is chosen is always there.
   expect(choices('More for Hilde').join()).not.toContain('Red Cape')
   expect(chosen('More for Hilde')).toEqual(['Velvet Gloves', 'Fur Cloak'])
@@ -1152,7 +1155,7 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
   await open('Your mods')
   expect(wardrobe()[0]).toEqual([
     'Shop',
-    'Robes: 3, heavy armor: 1 and underwear and nightwear: 1. 1 without a type.',
+    ...['Robes: 4', 'Heavy armor: 1', 'Underwear and nightwear: 1', '1 without a type'],
   ])
 })
 
@@ -1468,6 +1471,102 @@ test('a type has its subtypes below it, and a search finds each of them', async 
   expect(wardrobe()).toHaveLength(1)
   await type(labelled('Find a mod or an item'), 'daedric')
   expect(text('.at-pane')).toBe('No mod and no item has this name.')
+})
+
+test('all clothes stand by their types, to find one and to say what it is', async () => {
+  const odds = {
+    ...{ name: 'Odds.esp', title: 'Odds and Ends', game: false, worn: 0, left_out: 0 },
+    clothes: {
+      light: [
+        { id: '0x4~Odds.esp', name: 'Bark Gloves', place: 'hands' },
+        { id: '0x1~Odds.esp', name: 'Bark' },
+      ],
+      strong: some(12, 'Odds.esp', 'Plate'),
+    },
+    unsorted: { 'it is one of a kind': [{ id: '0x2~Odds.esp', name: 'Thing' }] },
+    creatures: [{ id: '0x3~Odds.esp', name: 'Wing' }],
+  }
+  const sent = await made(() => ({ ...RACK, mods: [...RACK.mods, odds] }))
+  const label = 'Types to see'
+  const heads = () =>
+    [...document.querySelectorAll('.at-pane h3')].slice(1).map(({ textContent }) => textContent)
+  await open('All clothes')
+  expect(choices(label)).toEqual([
+    ...['All38', 'Light armor8', 'Strong armor12', 'Robes4', 'Fine clothes5', 'Hats and hoods7'],
+    ...['Skimpy clothes5', 'Without a type1', 'Made for creatures1'],
+  ])
+  expect(heads()).toEqual([
+    ...['Light armor', 'Strong armor', 'Robes', 'Fine clothes', 'Hats and hoods'],
+    ...['Without a type', 'Made for creatures'],
+  ])
+  // Gloves come after the armor. Of many there are a few, until somebody wants to see that type.
+  expect(choices('Light armor').at(-1)).toBe('Bark GlovesOdds and Ends')
+  expect(choices('Strong armor')).toHaveLength(10)
+  await choose(label, 'Strong armor')
+  expect(choices('Strong armor')).toHaveLength(12)
+
+  await choose(label, 'Light armor')
+  const below = 'Light armor: ' + label
+  expect(choices(below)).toEqual(['All light armor8', 'Elven3', 'Skimpy1'])
+  expect(heads()).toEqual([
+    ...['Light armor · Elven', 'Light armor · Skimpy', 'Light armor, without a subtype'],
+  ])
+  await choose(below, 'Skimpy')
+  expect(choices('Skimpy light armor: ' + label)).toEqual(['All skimpy light armor1', 'Elven1'])
+  await choose(below, 'Elven')
+  expect(heads()).toEqual(['Light armor · Elven'])
+  expect(chosen(label)).toEqual(['Light armor'])
+  // What somebody says that it is moves it there.
+  await type(select('Type of Leaf 1'), 'light')
+  expect(choices(below)).toEqual(['All light armor8', 'Elven2', 'Skimpy1'])
+  await looked()
+  expect(sent.at(-1)!.clothes).toEqual({ '0x9Leaf1~Shop.esp': 'light' })
+
+  // All that are together can become another type at once, but what is for nobody stays so.
+  await choose('Light armor · Elven', 'Leaf 0')
+  await choose(below, 'All light armor')
+  await type(select('Type of all: Light armor, without a subtype'), 'robes')
+  await choose(below, 'Elven')
+  expect(document.querySelector('[aria-label^="Type of all"]')).toBeNull()
+  await looked()
+  expect(sent.at(-1)!.clothes).toEqual({
+    ...{ '0x9Leaf0~Shop.esp': null, '0x9Leaf1~Shop.esp': 'robes', '0x1~Odds.esp': 'robes' },
+    ...{ '0x4~Odds.esp': 'robes', '0x9Leather0~Shop.esp': 'robes' },
+    ...{ '0x9Leather1~Shop.esp': 'robes' },
+  })
+  expect(choices(below)).toEqual(['All light armor3', 'Elven2', 'Skimpy1'])
+  await choose(label, 'Robes')
+  await type(select('Type of all: Robes, without a subtype'), '*automatic')
+  await looked()
+  expect(sent.at(-1)!.clothes).toEqual({ '0x9Leaf0~Shop.esp': null })
+  await choose(label, 'Light armor')
+  await choose(below, 'Elven')
+  expect(choices(below)).toEqual(['All light armor8', 'Elven3', 'Skimpy1'])
+  await choose('Light armor · Elven', 'Leaf 0')
+
+  // The search goes through all types if the chosen one has nothing of it.
+  await type(labelled('Find clothes or a mod'), 'veil')
+  expect(choices(label)).toEqual(['All4', 'Robes4', 'Skimpy clothes4'])
+  expect(chosen(label)).toEqual(['All'])
+  await type(labelled('Find clothes or a mod'), 'odds and')
+  expect(choices(label)[0]).toBe('All16')
+  await type(labelled('Find clothes or a mod'), 'daedric')
+  expect(text('.at-pane')).toContain('Nothing has this name.')
+  await type(labelled('Find clothes or a mod'), '')
+  await choose(label, 'Skimpy clothes')
+  expect(heads()).toEqual(['Light armor · Skimpy', 'Robes · Skimpy'])
+
+  await choose(label, 'Without a type')
+  expect(heads()).toEqual(['Without a type'])
+  await type(select('Type of Thing'), 'fine')
+  expect(choices(label)).toContain('Fine clothes6')
+  expect(choices(label).join()).not.toContain('Without a type')
+  await type(select('Type of Thing'), '')
+  expect(choices(label)).toContain('Without a type1')
+  await open('Your mods')
+  await press('Clothes of Odds and Ends')
+  await open('All clothes')
+  expect(choices(label)[0]).toBe('All22')
 })
 
 test('a list from before says the same, until a slider takes its place', async () => {

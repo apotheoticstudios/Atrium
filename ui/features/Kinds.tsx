@@ -1,8 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ClothingTypes, Kind } from '../clothing'
-import { Arrow, type IconName } from '../icons'
+import { Arrow, Icon, type IconName } from '../icons'
 import { Find, Part, settled, Tiles, type Tile } from './Bench'
-import { list } from './words'
 
 const SKIMPY = 'skimpy'
 /** A type in the tree: a category, its subtypes, and the subtypes of its skimpy clothes. */
@@ -52,14 +51,119 @@ export function isForBody(types: ClothingTypes, kind: Kind) {
 }
 const ICONS: Record<string, IconName> = {
   ...{ strong: 'strong', heavy: 'heavy', light: 'light', robes: 'robes', fine: 'fine' },
-  ...{ simple: 'simple', hats: 'hood', cloaks: 'cloak', jewelry: 'crown' },
+  ...{ simple: 'simple', skimpy: 'skimpy', under: 'night', extras: 'bag', cloaks: 'cloak' },
+  ...{ hats: 'hood', 'hats/hat': 'hat', 'hats/helmet': 'helmet', 'hats/mask': 'face' },
+  ...{ jewelry: 'ring', 'jewelry/circlet': 'crown', 'jewelry/necklace': 'necklace' },
 }
 export const iconOf = (kind = '', place?: string): IconName =>
   place === 'feet'
     ? 'boots'
     : place === 'hands'
       ? 'gloves'
-      : (ICONS[kind.split('/')[0]!] ?? 'clothing')
+      : (ICONS[kind] ?? ICONS[kind.split('/')[0]!] ?? 'clothing')
+
+/** Whether this one is somewhere below a type in the tree. Skimpy clothes are too. */
+export const isBelow = (kind: Kind, one: Kind) =>
+  kind === SKIMPY ? one.split('/').includes(SKIMPY) : !kind || (one + '/').startsWith(kind + '/')
+type Shelf<One> = { kind: Kind; name: string; all: One[] }
+/** Things by what stands one step below this type: first the categories, and then their subtypes.
+ * Those without a subtype come last, and skimpy ones before them. */
+export function shelves<One extends { kind?: Kind }>(
+  { mains, styles }: ClothingTypes,
+  of: Kind,
+  things: One[],
+): Shelf<One>[] {
+  // Skimpy clothes of all types stand by their categories.
+  const deep = of === SKIMPY ? 2 : of ? of.split('/').length + 1 : 1
+  const found = new Map<Kind, One[]>()
+  for (const one of things) {
+    if (one.kind === undefined || !isBelow(of, one.kind)) continue
+    const kind = one.kind.split('/').slice(0, deep).join('/')
+    found.set(kind, [...(found.get(kind) ?? []), one])
+  }
+  const order = [...mains, ...styles, { id: SKIMPY }].map(({ id }) => id)
+  const place = (kind: Kind) =>
+    kind === of ? order.length : order.indexOf(kind.split('/').at(of === SKIMPY ? 0 : -1)!)
+  return [...found]
+    .sort(([a], [b]) => place(a) - place(b))
+    .map(([kind, all]) => ({ kind, all, name: kindName({ mains, styles }, kind) }))
+}
+
+/** The types of the things below it, to see only one of them, with its subtypes in the next row. */
+export function KindBar({
+  types,
+  label,
+  all,
+  more = [],
+  chosen,
+  set,
+}: {
+  types: ClothingTypes
+  label: string
+  all: { kind?: Kind }[]
+  /** What else there is, after the types. */
+  more?: Tile[]
+  /** Nothing if all of them are to see. */
+  chosen: Kind
+  set: (kind: Kind) => void
+}) {
+  const number = (some: unknown[]) => some.length.toLocaleString('en-US')
+  const row = (of: Kind, name: string, more: Tile[] = []) => {
+    const some = shelves(types, of, all)
+    const here = all.filter(({ kind }) => !of || (kind !== undefined && isBelow(of, kind)))
+    const tiles = some.flatMap(({ kind, name, all }): Tile[] =>
+      kind === of
+        ? []
+        : [
+            {
+              value: kind,
+              name: name.split(' · ').at(-1)!,
+              about: number(all),
+              picture: !of && <Icon name={iconOf(kind)} />,
+            },
+          ],
+    )
+    if (tiles.length + more.length < (of ? 1 : 2)) return
+    return (
+      <Tiles
+        key={of}
+        small
+        label={of ? `${name}: ${label}` : label}
+        all={[
+          { value: of, name: `All${of && ' ' + name.toLowerCase()}`, about: number(here) },
+          ...tiles,
+          ...more,
+        ]}
+        chosen={(value) =>
+          value === chosen || (value !== of && value !== SKIMPY && isBelow(value, chosen))
+        }
+        press={set}
+      />
+    )
+  }
+  const { main, skimpy } = split(types, chosen)
+  const bare = all.filter(({ kind }) => kind !== undefined && isBelow(SKIMPY, kind))
+  const first = [
+    ...(bare.length
+      ? [
+          {
+            value: SKIMPY,
+            name: 'Skimpy clothes',
+            about: number(bare),
+            picture: <Icon name={iconOf(SKIMPY)} />,
+          },
+        ]
+      : []),
+    ...more,
+  ]
+  return (
+    <div className="bar">
+      {row('', '', first)}
+      {main && row(main.id, main.name)}
+      {main && skimpy && row(`${main.id}/${SKIMPY}`, `Skimpy ${main.name.toLowerCase()}`)}
+    </div>
+  )
+}
 
 /** All types that there is something of, by how many clothes each has. Each category is there. */
 export function branches(types: ClothingTypes, counts: Map<Kind, number>): Branch[] {
@@ -80,9 +184,6 @@ export function branches(types: ClothingTypes, counts: Map<Kind, number>): Branc
   return [...mains.slice(0, at), make(SKIMPY, 'Skimpy clothes'), ...mains.slice(at)]
 }
 export const flat = (all: Branch[]): Branch[] => all.flatMap((one) => [one, ...flat(one.kids)])
-/** For a list with all types that there is something of. */
-export const options = (all: Branch[]): [Kind, string][] =>
-  flat(all).flatMap(({ kind, path, n }) => (n ? [[kind, path]] : []))
 /** What the user can say that something is: each category, and the subtypes of the one that it is. */
 export function sorts(types: ClothingTypes, kind: Kind = '', only = types.mains): [Kind, string][] {
   const now = split(types, kind).main
@@ -93,18 +194,6 @@ export function sorts(types: ClothingTypes, kind: Kind = '', only = types.mains)
     return all.map((one): [Kind, string] => [one, kindName(types, one)])
   })
 }
-/** "Robes: 3, light armor: 12", by categories. */
-export function amounts(types: ClothingTypes, all: Branch[], only?: Branch[]) {
-  const total = (one: Branch): number =>
-    one.n + one.kids.reduce((n, kid) => (takes(types, one.kind, kid.kind) ? n : n + kid.n), 0)
-  const some = (only ?? all.filter(({ kind }) => kind !== SKIMPY)).filter(total)
-  some.sort((a, b) => total(b) - total(a))
-  const text = list(
-    some.map((one) => `${one.path.toLowerCase()}: ${total(one).toLocaleString('en-US')}`),
-  )
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
-
 /** One type of clothes to choose, with its subtypes below it. */
 export function KindTiles({
   label,
@@ -218,6 +307,7 @@ export function Sliders({
   about,
   aside,
   all,
+  icon,
   value,
   own = value,
   most = () => 100,
@@ -230,6 +320,8 @@ export function Sliders({
   /** Stands at the end of the title. */
   aside?: ReactNode
   all: Branch[]
+  /** The symbol of a category. */
+  icon?: (kind: Kind) => IconName
   /** How many of 100. */
   value: (sex: Side, kind: Kind) => number
   /** Whether the user set it, if a slider also shows what a type gets by itself. */
@@ -250,6 +342,7 @@ export function Sliders({
     // What is chosen in it can always be seen.
     const stays = flat(kids).some(has)
     const isOpen = stays || open.includes(kind)
+    const sign = !depth && icon && <Icon name={icon(kind)} />
     return [
       <li key={kind} style={{ '--deep': depth } as CSSProperties}>
         {there.length ? (
@@ -260,10 +353,14 @@ export function Sliders({
             onClick={() => setOpen(isOpen ? open.filter((one) => one !== kind) : [...open, kind])}
           >
             <Arrow />
+            {sign}
             <span>{name}</span>
           </button>
         ) : (
-          <span className="t-body last">{name}</span>
+          <span className="t-body last">
+            {sign}
+            {name}
+          </span>
         )}
         {n || has(one) ? (
           SEXES.map((sex) => (

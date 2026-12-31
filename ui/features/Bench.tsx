@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefCallback,
 } from 'react'
-import { Arrow, Icon } from '../icons'
+import { Arrow, Icon, type IconName } from '../icons'
 import { Dialog } from './Dialog'
 import { Track } from './Downloads'
 import { same } from './dress'
@@ -215,11 +215,13 @@ export const Back = ({ to, go }: { to: string; go: () => void }) => (
 
 export function Part({
   title,
+  icon,
   about,
   aside,
   children,
 }: {
   title: string
+  icon?: IconName
   about?: ReactNode
   /** Stands at the end of the title. */
   aside?: ReactNode
@@ -230,6 +232,7 @@ export function Part({
     <section className="part" aria-labelledby={id}>
       <header>
         <h3 className="t-strong" id={id}>
+          {icon && <Icon name={icon} />}
           {title}
         </h3>
         {aside}
@@ -265,6 +268,7 @@ export function Tiles({
   chosen,
   many = false,
   large = false,
+  small = false,
   disabled,
   press,
 }: {
@@ -274,6 +278,8 @@ export function Tiles({
   many?: boolean
   /** They are chosen by their pictures. */
   large?: boolean
+  /** They only say what is seen of something else. */
+  small?: boolean
   disabled?: boolean
   press: (value: string) => void
 }) {
@@ -303,7 +309,7 @@ export function Tiles({
   }
   return (
     <div
-      className={'tiles' + (large ? ' large' : '')}
+      className={'tiles' + (large ? ' large' : small ? ' small' : '')}
       role={many ? 'group' : 'radiogroup'}
       aria-label={label}
       onKeyDown={onKeyDown}
@@ -325,7 +331,7 @@ export function Tiles({
             {picture}
             <span className="t-strong name">{name}</span>
             {about && <span className="t-small muted">{about}</span>}
-            {chosen(value) && <Icon name="check" />}
+            {chosen(value) && !small && <Icon name="check" />}
           </button>
         )
         // The button can come later, and the keyboard must stay where it is.
@@ -358,26 +364,34 @@ export const FEW = 24
 /** A part with tiles. If there are many, it shows some of them and finds the others. */
 export function Choices({
   title,
+  icon,
   about,
   find,
+  few = FEW,
   tools,
+  bar,
   seen,
   every,
   ...tiles
 }: Parameters<typeof Tiles>[0] & {
   title: string
+  icon?: IconName
   about?: ReactNode
-  /** What the search says that it finds. */
-  find: string
-  /** What else limits the tiles, before the search. */
+  /** What the search says that it finds. Without it, there is none. */
+  find?: string
+  /** How many there are before the button for more. */
+  few?: number
+  /** What stands before the search. */
   tools?: ReactNode
+  /** What else limits the tiles, above them. */
+  bar?: ReactNode
   /** Which of many are never behind the button for more, if not the chosen ones. */
   seen?: (value: string) => boolean
   /** A button for all that were searched for. */
   every?: (found: string[]) => ReactNode
 }) {
   const [query, setQuery] = useState('')
-  const [most, setMost] = useState(FEW)
+  const [most, setMost] = useState(few)
   const { all, press } = tiles
   const first = seen ?? tiles.chosen
   // What is or was chosen can always be seen, so nothing moves when it is pressed.
@@ -390,16 +404,16 @@ export function Choices({
   return (
     <Part
       title={title}
+      icon={icon}
       about={about}
       aside={
-        (tools || all.length > FEW) && (
-          <>
-            {tools}
-            {all.length > FEW && <Find text={find} value={query} set={setQuery} />}
-          </>
-        )
+        <>
+          {tools}
+          {find && all.length > FEW && <Find text={find} value={query} set={setQuery} />}
+        </>
       }
     >
+      {bar}
       {wanted && every?.(found.map(({ value }) => value))}
       {some.length > 0 && (
         <Tiles

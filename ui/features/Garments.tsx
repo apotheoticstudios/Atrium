@@ -9,9 +9,9 @@ import type {
   Kind,
 } from '../clothing'
 import { Icon, type IconName } from '../icons'
-import { Choices, Select, TURN, type Tile } from './Bench'
+import { Choices, Tiles, TURN, type Tile } from './Bench'
 import { hint } from './Hint'
-import { iconOf, isForBody, kindName, split, takes } from './Kinds'
+import { iconOf, isBelow, isForBody, KindBar, kindName, split } from './Kinds'
 
 export const title = ({ name, title }: Pick<ClothingMod, 'name' | 'title'>) =>
   title ?? name.replace(/\.es[mpl]$/i, '')
@@ -92,9 +92,6 @@ export function sorted(
     return { ...one, mod, from, game, kind: now, left: whole === null || said === null }
   })
 }
-/** Whether its place is with those that the user said the type of, all together. */
-export const isPlaced = ({ why, creature, mod }: Own, clothes: ClothingRules['clothes']) =>
-  !creature && (!why || !!clothes[mod])
 /** All that somebody can wear. What is in the game already comes last, and creatures after that. */
 export const garments = (all: Own[][]) =>
   all
@@ -250,17 +247,24 @@ export function Picture({
 }
 
 /** Where something is worn. */
-const PLACES: Record<string, string> = {
-  head: 'Hats and helmets',
-  hands: 'Gloves',
-  feet: 'Shoes',
-  neck: 'Around the neck',
-  back: 'Cloaks and bags',
-  ring: 'Rings',
-  shield: 'Shields',
-  other: 'Other',
+const PLACES: Record<string, [string, IconName]> = {
+  head: ['Hats and helmets', 'hood'],
+  hands: ['Gloves', 'gloves'],
+  feet: ['Shoes', 'boots'],
+  neck: ['Around the neck', 'necklace'],
+  back: ['Cloaks and bags', 'cloak'],
+  ring: ['Rings', 'ring'],
+  shield: ['Shields', 'shield'],
+  other: ['Other', 'bag'],
 }
-const CREATURES = 'creatures'
+/** What is no type, but stands beside them. */
+export const CREATURES = '*creatures'
+export const madeForCreatures = (n: number): Tile => ({
+  value: CREATURES,
+  name: 'Made for creatures',
+  about: n.toLocaleString('en-US'),
+  picture: <Icon name="wolf" />,
+})
 
 /** Single things to choose from, all with a picture. */
 export function Pick({
@@ -276,15 +280,15 @@ export function Pick({
   first,
   woman,
   pictures,
-  ...more
+  ...rest
 }: {
   title?: string
   about?: string
   find?: string
   label: string
   types: ClothingTypes
-  /** The types to look through. Without them, it goes by the places. */
-  kinds?: [Kind, string][]
+  /** It goes by the types, and otherwise by the places. */
+  kinds?: boolean
   all: Own[]
   /** What there is of all mods, also what nobody can have. */
   known: Own[][]
@@ -304,12 +308,38 @@ export function Pick({
     sort === CREATURES
       ? !!one.creature
       : kinds
-        ? !!one.kind && takes(types, sort, one.kind)
+        ? !!one.kind && isBelow(sort, one.kind)
         : one.place === sort
-  const there: [string, string][] = kinds
-    ? kinds.filter(([kind]) => all.some((one) => one.kind && takes(types, kind, one.kind)))
-    : Object.entries(PLACES).filter(([place]) => all.some((one) => one.place === place))
-  if (all.some(({ creature }) => creature)) there.push([CREATURES, 'Made for creatures'])
+  const beasts = all.filter(({ creature }) => creature).length
+  const more = beasts ? [madeForCreatures(beasts)] : []
+  const there = Object.entries(PLACES).flatMap(([place, [name, icon]]): Tile[] => {
+    const n = all.filter((one) => one.place === place).length
+    const about = n.toLocaleString('en-US')
+    return n ? [{ value: place, name, about, picture: <Icon name={icon} /> }] : []
+  })
+  const bar = kinds ? (
+    <KindBar
+      {...{ types, all, more }}
+      label={`Types of ${name.toLowerCase()}`}
+      chosen={sort}
+      set={setSort}
+    />
+  ) : (
+    there.length + beasts > 1 && (
+      <div className="bar">
+        <Tiles
+          small
+          label="Where it is worn"
+          all={[
+            { value: '', name: 'All', about: all.length.toLocaleString('en-US') },
+            ...[...there, ...more],
+          ]}
+          chosen={(value) => value === sort}
+          press={setSort}
+        />
+      </div>
+    )
+  )
   // One that is chosen can be the other one of two that look the same.
   const others = chosen
     .filter((id) => !all.some((one) => one.id === id))
@@ -329,7 +359,7 @@ export function Pick({
         value: id,
         name: nameOf(name),
         about: about.filter(Boolean).join('. '),
-        words: [name, kind && kindName(types, kind), place && PLACES[place]].join(' '),
+        words: [name, kind && kindName(types, kind), place && PLACES[place]?.[0]].join(' '),
         picture: <Picture of={id} woman={woman} icon={iconOf(kind, place)} pictures={pictures} />,
         turn: turnOf(pictures, { of: id, name: nameOf(name), woman }),
         off:
@@ -351,21 +381,12 @@ export function Pick({
   )
   return (
     <Choices
-      {...more}
+      {...rest}
       title={name}
       label={label}
       find={find}
       large
-      tools={
-        there.length > 1 && (
-          <Select
-            label={kinds ? `Type of ${name.toLowerCase()}` : 'Where it is worn'}
-            value={sort}
-            all={[['', kinds ? 'All types' : 'All places'], ...there]}
-            set={setSort}
-          />
-        )
-      }
+      bar={bar}
       all={[...(first ? [first] : []), ...gone, ...tiles]}
       chosen={(value) => (value === first?.value ? !chosen.length : chosen.includes(value))}
     />

@@ -6812,6 +6812,9 @@ body {
 .at-bench .at-logbar:has(> .bk) {
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
+.at-bench .at-logbar:has(> .bk ~ .find ~ [role='switch']) {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
 .at-bench .at-logbar > h2 {
   padding-left: 8px;
   overflow-wrap: anywhere;
@@ -6854,6 +6857,12 @@ body {
 }
 .at-pane .part > header > p {
   grid-column: 1;
+}
+.at-pane .part > header > h3 > .i {
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  vertical-align: -3px;
 }
 :is(.at-pane .part > header, .at-bench .at-logbar, .at-bench .at-logbar > .every) > .find {
   position: relative;
@@ -6977,16 +6986,30 @@ body {
   white-space: normal;
   text-align: left;
 }
+/* Below the name of their category, and not below its symbol. */
+.at-pane .sliders:has(> li > :first-child > .i) > li > :first-child {
+  margin-left: calc(var(--deep, 0) * 40px);
+}
+.at-pane .sliders > li > :first-child > .i {
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  color: var(--ink-muted);
+  vertical-align: -3px;
+}
 /* As wide as the arrow of the others. */
 .at-pane .sliders > li > .last {
   padding-left: 28px;
   font-weight: 600;
 }
-.at-pane .sliders > li > .at-link > svg {
+.at-pane .sliders > li > .last > .i {
+  margin-right: 14px;
+}
+.at-pane .sliders > li > .at-link > svg:first-child {
   margin-right: var(--space-2);
   fill: var(--ink-muted);
 }
-.at-pane .sliders > li > .at-link[aria-expanded='true'] > svg {
+.at-pane .sliders > li > .at-link[aria-expanded='true'] > svg:first-child {
   transform: rotate(90deg);
 }
 .at-pane .sliders > li > .muted:last-child:nth-child(2) {
@@ -7084,6 +7107,18 @@ body {
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.at-pane .mods > li > div > .muted {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 2px;
+}
+.at-pane .mods .muted .i {
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
@@ -7177,6 +7212,47 @@ button.picture {
 button.picture:hover {
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
+/* What is seen of the things below: the types, and in the next row their subtypes. */
+.bar {
+  display: grid;
+  gap: var(--space-2);
+}
+.at-pane .part > .bar:not(:last-child) {
+  margin-bottom: var(--space-3);
+}
+.bar > .tiles + .tiles {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+.tiles.small,
+.tiles.small:has(> button > .i) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tiles.small > button:not(.turn) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+}
+.tiles.small > button:not(.turn) > .i {
+  position: static;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-muted);
+}
+.tiles.small > button:not(.turn)[aria-checked='true'] {
+  border-color: var(--action);
+  background: var(--action);
+  box-shadow: none;
+  color: var(--on-action);
+}
+.tiles.small > button[aria-checked='true'] > :is(.i, .muted) {
+  color: inherit;
+}
 /* The colour of a skin. */
 .patch {
   width: 28px;
@@ -7227,6 +7303,10 @@ button.picture:hover {
   width: 100%;
   height: 132px;
   margin-bottom: 4px;
+}
+.wears .tiles.large .picture > .i {
+  width: 44px;
+  height: 44px;
 }
 .tiles.large :is(li, button) > span:not(.picture) {
   padding: 0 4px;
@@ -7326,6 +7406,7 @@ button.picture:hover {
 }
 .tiles.large > .tile {
   display: grid;
+  grid-template-rows: 1fr auto;
 }
 .tile > * {
   grid-area: 1 / 1;
