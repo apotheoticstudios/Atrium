@@ -4,7 +4,13 @@ import { act, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, test } from 'vitest'
 import { codeOf, keyName } from '../features/keys'
-import { harmOf, helpOf, ModSettings as ModSettingsWindow, nameOf } from '../features/ModSettings'
+import {
+  harmOf,
+  helpOf,
+  ModSettings as ModSettingsWindow,
+  groupOf,
+  nameOf,
+} from '../features/ModSettings'
 import {
   type InSaves,
   type ModMenu,
@@ -1746,6 +1752,15 @@ test('names from files become words, and all others stay as they are', () => {
     expect(nameOf({ title: name, id: 'x' })).toBe(name)
   expect(nameOf({ title: '', id: 'bOn' })).toBe('On')
   expect(nameOf({ title: 'Show lamps:', id: 'x' })).toBe('Show lamps')
+  for (const [group, words] of Object.entries({
+    'SkillMults\\BaseLevel\\HeavyArmor': 'Skill mults · Base level · Heavy armor',
+    'MainMenu.UI': 'Main menu · UI',
+    'For v1.5 and later': 'For v1.5 and later',
+    'Lamp. Oil': 'Lamp. Oil',
+    '': '',
+  }))
+    expect(groupOf({ group, place: 'plugin' })).toBe(words)
+  expect(groupOf({ group: 'MainMenu.UI', place: 'save' })).toBe('MainMenu.UI')
 })
 
 test('each key of the keyboard has one number and one name', () => {

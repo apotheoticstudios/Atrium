@@ -386,9 +386,12 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** The headline above a setting. Those of files are names too, such as `[SkillCaps]`. */
-const groupOf = ({ group, place }: ModSetting) =>
-  place === 'plugin' ? inCapitals(nameOf({ title: group, id: '' })) : plain(group)
+/** The headline above a setting. Those of files are names too, as in `[SkillCaps\Alchemy]`. */
+export const groupOf = ({ group, place }: Pick<ModSetting, 'group' | 'place'>) => {
+  if (place !== 'plugin') return plain(group)
+  const parts = / /.test(group) ? [group] : group.split(/[\\/.](?=[a-z])/i)
+  return parts.map((title) => inCapitals(nameOf({ title, id: '' }))).join(' · ')
+}
 
 /** Saving goes on after its window was closed. By the ID of the profile. */
 const RUNNING = new Map<string, Promise<void>>()
