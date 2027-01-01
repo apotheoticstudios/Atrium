@@ -153,7 +153,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             let mut choices = choices.map_err(named(folder))?;
             let engine = own_engine().is_some();
             let version = racemenu::game_version(&data);
-            choices.no_paints = version.and_then(|version| no_paints(Some(version), engine));
+            choices.no_paints = no_paints(version, engine);
             let json = serde_json::to_string(&choices).map_err(|e| e.to_string())?;
             println!("{json}");
             Ok(true)
@@ -353,7 +353,18 @@ fn write(
         _ => By::Us,
     };
     let by = (shapes_by, !has("OSkin.dll"));
-    let list = list::make(&game, &rules, &others, &shapes, &packs, &paints, by);
+    let mut list = list::make(&game, &rules, &others, &shapes, &packs, &paints, by);
+    // Our engine does nothing before 1.6.1170, and gives no paints from 1.7 on.
+    let version = racemenu::game_version(data);
+    let too_old = version.is_some_and(|version| version < [1, 6, 1170]);
+    let engine = own_engine().filter(|_| !too_old);
+    let has_engine = !too_old && (engine.is_some() || has("AtriumLooks.dll"));
+    let no_paints = no_paints(version, has_engine);
+    if no_paints.is_some() {
+        // They stay in the text for the engine, which leaves them out by itself.
+        list.looks.iter_mut().for_each(|look| look.paints.clear());
+        list.counts.iter_mut().for_each(|count| count.paints = 0);
+    }
     let chosen = list.looks.iter().filter_map(|look| {
         let sex = rules::sex(&game, look.npc)?;
         let one = match (&*look.shape.0, &look.shape.1) {
@@ -401,10 +412,6 @@ fn write(
     };
     write::save(&files, Path::new(output)).map_err(named(output))?;
     list::save(&list.text, Path::new(output)).map_err(named(output))?;
-    // Our engine does nothing before 1.6.1170, and gives no paints from 1.7 on.
-    let version = racemenu::game_version(data);
-    let too_old = version.is_some_and(|version| version < [1, 6, 1170]);
-    let engine = own_engine().filter(|_| !too_old);
     // With an old runtime it would crash the game.
     let is_runtime_old = racemenu::is_runtime_old();
     if let Some(engine) = engine.as_ref().filter(|_| !is_runtime_old) {
@@ -605,7 +612,7 @@ fn write(
     let given: Vec<_> = given.flat_map(|(_, rule)| &rule.paints).cloned().collect();
     let given = paints.iter().filter(|(name, _)| rules::lists(&given, name));
     let areas: BTreeSet<_> = given.flat_map(|(_, parts)| parts).map(|p| p.0).collect();
-    let engine = !too_old && (engine.is_some() || all_files.has(list::ENGINE));
+    let engine = has_engine;
     let used = |list: fn(&Rule) -> &Vec<String>| rules.rules.iter().any(|r| !list(r).is_empty());
     let (shapes, skins) = (used(|r| &r.presets), used(|r| &r.skins));
     let painted = used(|r| &r.paints);
@@ -625,7 +632,7 @@ fn write(
     if let Some(why) = large(used.len(), skins::size(&files.collect())) {
         plan.note(why);
     }
-    if let Some(why) = no_paints(version, engine).filter(|_| painted) {
+    if let Some(why) = no_paints.filter(|_| painted) {
         plan.note(why.into());
     }
     let [for_shapes, for_skins, for_tattoos, for_heights, for_player] = if too_old {
@@ -880,7 +887,7 @@ fn with_commas(count: usize) -> String {
 
 /// Why nobody gets a paint in this game. Our engine leaves them out from 1.7 on.
 fn no_paints(version: Option<[u32; 3]>, engine: bool) -> Option<&'static str> {
-    let is_new = version.is_none_or(|version| version >= [1, 7, 0]);
+    let is_new = version.is_some_and(|version| version >= [1, 7, 0]);
     let why = "Skyrim 1.7 gets no tattoos yet, since RaceMenu can crash the game there";
     (engine && is_new).then_some(why)
 }

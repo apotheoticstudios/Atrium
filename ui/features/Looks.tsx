@@ -667,6 +667,9 @@ export function Looks({
     }
   }
   const later = is.no_paints && `${is.no_paints}. Your choice is kept for later.`
+  // With the numbers for everybody, it stands there already.
+  const toKnow = plan &&
+    everybody && { ...plan, notes: plan.notes.filter((note) => note !== is.no_paints) }
 
   /** All that the mods bring, where each can be turned off. That can be thousands, so only for its page. */
   const bags = (
@@ -879,7 +882,9 @@ export function Looks({
                 one.shape_by !== one.skin_by || one.shape || one.skin || one.paints.length
                   ? undefined
                   : one.shape_by === NOBODY
-                    ? (gone('presets', 'skins', 'paints') ?? 'What you chose does not fit them')
+                    ? (gone('presets', 'skins', 'paints') ??
+                      (rule.paints.length ? is!.no_paints : undefined) ??
+                      'What you chose does not fit them')
                     : plainer(one.shape_by)
               }
             />
@@ -1542,7 +1547,7 @@ export function Looks({
                 }
               />
             )}
-            <Problems {...{ plan, open, supply }} hints disabled={saving} />
+            <Problems {...{ plan: toKnow || plan, open, supply }} hints disabled={saving} />
             {!failed && last}
             <Earlier
               all={is.earlier ?? []}

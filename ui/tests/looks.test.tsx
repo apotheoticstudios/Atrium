@@ -1635,7 +1635,11 @@ test('everyone off and on again brings back what each group had', async () => {
 
 test('what is turned off says so where it can still be chosen, and if the game has no tattoos', async () => {
   const paints = [{ name: 'Oak', places: ['hands'] }]
-  await made(() => ({ ...IS, paints, no_paints: 'Not in this game' }))
+  const plan = { ...IS.plan!, notes: ['Not in this game'] }
+  await made(() => ({ ...IS, paints, plan, no_paints: 'Not in this game' }))
+  await press('Give everyone a look')
+  await looked()
+  expect(text('.at-pane').match(/Not in this game/g)).toHaveLength(1)
   await see('tattoos and paint')
   await choose('Tattoos and paint', 'Oak')
   await looked()
@@ -1644,6 +1648,20 @@ test('what is turned off says so where it can still be chosen, and if the game h
   await go('Guards')
   expect(text('.at-pane')).toContain('Not in this game. Your choice is kept for later.')
   expect(choices('Tattoos for Guards').at(-1)).toBe('OakTattoos. Turned off for everyone')
+})
+
+test('a tattoo for one person says why the game gives none', async () => {
+  const paints = [{ name: 'Oak', places: ['hands'] }]
+  const none = 'no rule that fits has one'
+  const plain = { ...person('Plain'), shape: null, skin: null, shape_by: none, skin_by: none }
+  const plan = { ...IS.plan!, npcs: [plain] }
+  await made(() => ({ ...IS, paints, plan, no_paints: 'Not in this game' }))
+  await find('Plain')
+  await press('Plain')
+  await press('Choose a look: Plain')
+  await choose('Tattoos of Plain', 'Oak')
+  await looked()
+  expect(text('.at-pane .part')).toBe('Nothing changes yetNot in this game.')
 })
 
 test('about a child the card only says that there is nothing', async () => {

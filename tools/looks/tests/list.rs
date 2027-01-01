@@ -2450,11 +2450,18 @@ fn other_tools_for_shapes_are_named() {
     // They do not matter without a shape. Paints have a limit of their own.
     let (_, text, _) = setup.list(json!([{ "name": "All", "paints": ["Leaf"] }]));
     assert!(!text.contains("Body Change NG"), "{text}");
-    assert!(text.contains("Skyrim 1.7 gets no tattoos yet"), "{text}");
-    for (version, is_said) in [("1.6.1170.0", false), ("1.7.104.0", true), ("odd", true)] {
+    assert!(!text.contains("1.7"), "{text}");
+    for (version, is_said) in [("1.6.1170.0", false), ("1.7.104.0", true), ("odd", false)] {
         setup.skyrim(version);
-        let (_, text, _) = setup.list(json!([{ "name": "All", "paints": ["Leaf"] }]));
+        let rules = json!([{ "name": "All", "paints": ["Leaf"] }]);
+        let (_, text, list) = setup.list(rules.clone());
         assert_eq!(text.contains("Skyrim 1.7"), is_said, "{version}: {text}");
+        // Nobody is shown with one that the game does not give. The list keeps it for later.
+        let (_, plan) = setup.plan(&json!({ "rules": rules }));
+        let mut all = plan["npcs"].as_array().unwrap().iter();
+        assert_eq!(all.all(|npc| npc["paints"] == json!([])), is_said);
+        assert_eq!(text.contains("a tattoo for 0"), is_said, "{text}");
+        assert!(list.contains("paint\tLeaf\n"), "{list}");
     }
 }
 
