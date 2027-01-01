@@ -988,6 +988,13 @@ fn written(line: &Line, input: &str, toml: bool, is_key: bool) -> String {
     let old = line.raw.trim_matches(['"', '\'']);
     let order = order((line.section, line.key), line.raw, &line.setting.help).unwrap_or_default();
     match line.setting.kind {
+        // Nobody knows what such a plugin does with -1.
+        _ if is_key
+            && ["-1", "0"].contains(&input)
+            && comments::wants_big_number(&line.setting.help) =>
+        {
+            "1000000".into()
+        }
         Kind::Toggle if ["0", "1"].contains(&line.raw) => input.into(),
         Kind::Toggle => {
             let (on, off) = match &*line.raw.to_lowercase() {

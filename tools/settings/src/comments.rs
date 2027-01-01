@@ -120,8 +120,7 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
         (*kind, *value) = (Kind::key(of_windows, form), keys);
         return;
     }
-    // As in `Use a big number like 1000000 if you don't want a key`.
-    let is_none = |code: &i64| *code >= 1000 && help.to_lowercase().contains("big number");
+    let is_none = |code: &i64| *code >= 1000 && wants_big_number(help);
     if whole(value).filter(is_none).is_some() && has_name_of_key(id, help, false) {
         (*kind, *value) = (Kind::key(of_windows, Form::One), (-1).into());
         return;
@@ -434,6 +433,11 @@ fn says_what_one_does(help: &str) -> bool {
 fn own_name(id: &str) -> &str {
     let name = id.split(':').next().unwrap_or_default();
     name.rsplit('/').next().unwrap_or_default()
+}
+
+/// As in `Use a big number like 1000000 if you don't want a key`.
+pub fn wants_big_number(help: &str) -> bool {
+    help.to_lowercase().contains("big number")
 }
 
 /// The words of a name without the letter for its kind, which only some files have.

@@ -1077,6 +1077,13 @@ fn files_of_common_plugins_read_as_they_are_meant() {
         .replace("0x23", "0x2F")
         .replace("0xFF8C00", "0x00FF00");
     assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), new);
+    // No key again, as the file wants it.
+    data.run("set", &["Lamp.ini", "LampKey:Lamp", "-1"])
+        .unwrap();
+    assert!(
+        data.text("SKSE/Plugins/Lamp.ini")
+            .contains("LampKey = 1000000\n")
+    );
 }
 
 #[test]
