@@ -794,7 +794,9 @@ export function App(props: AppProps) {
     if (!still || !id || launch?.profile !== id) return
     const known = asked[id] ?? []
     const others = launch.offers?.filter(({ kind }) => !(kind in BESIDE)) ?? []
-    const offers = others.filter(({ kind }) => !known.includes(kind))
+    // Outfit builder finds BodySlide itself, and hardly needs it.
+    const spare = has('outfits') ? ['bodyslide', 'outfitstudio'] : []
+    const offers = others.filter(({ kind }) => ![...known, ...spare].includes(kind))
     // Its mod can go while the question is there.
     if (!offers.length) return setNote((note) => (note === asking.current ? null : note))
     if (note) return

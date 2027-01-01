@@ -250,9 +250,6 @@ test('a mod that is deleted during a build leaves the game after it', async () =
   await until(() => !status().startsWith('Checking'))
   await press(build()!.textContent!)
   await until(() => button('Stop'))
-  // This has nothing to do with the build.
-  await until(() => text('.at-note').includes('Set up BodySlide?'))
-  expect(text('.at-corner')).toContain('Set up BodySlide?')
   // The build goes on without the window, which can be opened again.
   await close()
   expect(document.querySelector('.at-bench')).toBeNull()
@@ -271,6 +268,17 @@ test('a mod that is deleted during a build leaves the game after it', async () =
   await act(async () => end())
   await until(() => read(SILK) === 'Mine: silk')
   expect((await profile()).rows).toHaveLength(2)
+})
+
+test('nobody is asked to set up BodySlide, which is still there to add', async () => {
+  await open()
+  await until(() => status() === '2 outfits to build.')
+  await close()
+  await wait(300)
+  expect(document.querySelector('.at-note')).toBeNull()
+  await press('Add tool')
+  const items = [...document.querySelectorAll('[role=menuitem]')].map((item) => item.textContent)
+  expect(items).toEqual(['BodySlide', 'Other program'])
 })
 
 test('without anything to build, the meshes of the last build leave the game', async () => {
