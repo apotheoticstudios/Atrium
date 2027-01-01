@@ -141,10 +141,9 @@ pub fn expand(
         }
         let mut mods = BTreeSet::new();
         for name in &rule.mods {
-            match game.plugin(name) {
-                Some(plugin) => drop(mods.insert(plugin.name.clone())),
-                // `Plan::gone` has it.
-                None => (),
+            // `Plan::gone` has those that are not there.
+            if let Some(plugin) = game.plugin(name) {
+                mods.insert(plugin.name.clone());
             }
         }
         if takes_all(&rule) {
