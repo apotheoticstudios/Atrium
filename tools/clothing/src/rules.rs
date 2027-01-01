@@ -789,6 +789,19 @@ pub struct Given<'a> {
     pub place: &'a str,
 }
 
+/// If all outfits that other mods give are empty. SPID takes the clothes of such people away.
+pub fn is_stripped(game: &Game, given: &[Given]) -> bool {
+    let mut outfits = given
+        .iter()
+        .filter(|given| given.what == What::Outfit)
+        .peekable();
+    let is_empty = |id| {
+        game.outfit(id)
+            .is_some_and(|outfit| outfit.items.is_empty())
+    };
+    outfits.peek().is_some() && outfits.all(|given| is_empty(given.thing))
+}
+
 /// What our rules have given to an NPC.
 #[derive(Default)]
 struct Worn {
@@ -1319,7 +1332,8 @@ impl<'a> Planner<'a> {
     fn wins(&self, number: usize, somebody: &Somebody, what: What) -> bool {
         let rule = self.rules[number].rule;
         let given = || somebody.given.iter().any(|given| given.what == what);
-        rule.over_others || what == What::Outfit && rule.is_choice() && given()
+        let is_needed = || rule.is_choice() && given() || is_stripped(self.game, &somebody.given);
+        rule.over_others || what == What::Outfit && is_needed()
     }
 
     /// Who gets something on top of their clothes, if a rule is only for some of them. Whoever has

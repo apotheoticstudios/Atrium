@@ -286,6 +286,9 @@ mods = [
     # A follower with a body of its own, which no slider changes.
     ('Mira - A Follower', {f'meshes/actors/character/mira/femalebody_{weight}.nif': meshes(['Mira'])['Mira'] for weight in (0, 1)}),
     ('Faster HDT-SMP', {'SKSE/Plugins/hdtSMP64.dll': b'made up'}),
+    # It takes the clothes of two people away. The log below says what that did in the last game.
+    ('Bath House', {'Bath House.esp': plugin(0, ['Skyrim.esm'], [record('OTFT', 0x1000800, text('EDID', 'BathHouseNothing'))]),
+                    'Bath House_DISTR.ini': b'Outfit = BathHouseNothing|Innkeeper 2,Jarl 4\n'}),
     # Each outfit in three versions, which make the same file from different ones. One of them lacks its file for physics.
     ('Noble Wardrobe for 3BA', {TOOL + 'SliderSets/Noble 3BA.osp': slider_sets('', [(f'{name} 3BA{version}', mesh(name) + 'f', mesh(name + version)) for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')]),
                                 PHYSICS + mesh('Velvet Coat (HDT)') + '.xml': b'<system/>',

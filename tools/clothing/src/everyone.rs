@@ -2,7 +2,9 @@
 use crate::combine::{FEET, HANDS_AND_FEET};
 use crate::kinds::{For, Kind, Kinds, Main, OF_THE_GAME, Stock, WORN};
 use crate::person::{Adults, Person, same};
-use crate::rules::{Given, Groups, Others, Rule, Rules, given, in_parallel, is_somebody};
+use crate::rules::{
+    Given, Groups, Others, Rule, Rules, given, in_parallel, is_somebody, is_stripped,
+};
 use crate::spid::What;
 use crate::types::{OWNERS, TASTES};
 use crate::{choices, general, groups};
@@ -377,6 +379,8 @@ pub struct Seen<'a> {
     pub person: Person<'a>,
     /// Another mod surely gives an outfit.
     pub is_dressed: bool,
+    /// Or an empty one, so that they would stand there with nothing on.
+    pub is_stripped: bool,
 }
 
 pub struct Survey<'a> {
@@ -398,9 +402,15 @@ impl<'a> Survey<'a> {
             }
             let given = given(game, others, &adults, npc);
             let is_outfit = |given: &Given| given.what == What::Outfit && given.fits.is_some();
-            let is_dressed = given.iter().any(is_outfit);
+            let is_stripped = is_stripped(game, &given);
+            let is_dressed = !is_stripped && given.iter().any(is_outfit);
             let worn = choices::wears(game, &homes_of, &person, &given);
-            Some((Seen { person, is_dressed }, worn))
+            let seen = Seen {
+                person,
+                is_dressed,
+                is_stripped,
+            };
+            Some((seen, worn))
         });
         let (people, worn): (Vec<_>, Vec<_>) = seen.into_iter().flatten().unzip();
         // Nobody else gets what a mod made for somebody who may be a child, or is very small.

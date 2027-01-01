@@ -179,6 +179,8 @@ export type Clothing = {
       gets: Worn
       or?: Worn[]
       keeps?: Garment[]
+      /** The lines of other mods that may win. */
+      unless?: string[]
       /** The rule has something else for this one too. */
       more?: boolean
     })[]

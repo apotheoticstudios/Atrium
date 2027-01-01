@@ -1296,12 +1296,23 @@ export function Clothing({
     const refused = 'kept their clothes, because the new ones are not made for their race'
     const wrong = [...groups, { all: known(played.refused), why: refused }]
     const some = wrong.filter(({ all }) => all.length > 0)
+    /** An empty outfit that the program sees in the files of others has lost already. */
+    const afterwards = (all: typeof everybody, why: string) => {
+      const isNewer = needed || (is!.earlier?.[0]?.at ?? 0) > played.at
+      const wins = all.every((one) => 'gets' in one && !one.unless)
+      if (why === refused || !isNewer || !wins) return 'Press a name to choose clothes that win.'
+      return needed
+        ? 'They have clothes again once you save.'
+        : 'They have clothes again from the next start of Skyrim.'
+    }
     return (
       (!zero || some.length > 0) && (
         <LastGame played={played} got="new clothes">
           {some.map(({ all, why }) => (
             <div key={why}>
-              <p className="t-body">These people {why}. Press a name to choose clothes that win.</p>
+              <p className="t-body">
+                These people {why}. {afterwards(all, why)}
+              </p>
               <Everybody lines={lines(all, false)} query="" {...persons} />
             </div>
           ))}

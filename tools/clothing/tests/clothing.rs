@@ -6336,6 +6336,50 @@ fn says_what_the_things_of_a_mesh_are_called() {
 }
 
 #[test]
+fn nobody_stays_naked_because_of_an_empty_outfit_from_another_mod() {
+    let own = 0x0100_0000;
+    let tunic: [Wear; 1] = [("Brown Tunic", 0x4, NO_ARMOUR, 0, 5, 0)];
+    let bath = outfit(of_mod(), own + 0x800, "Nothing", &[]);
+    let folder = Folder::new("clothing-bath");
+    folder.plugins(&[
+        ("Skyrim.esm", city().bytes()),
+        ("New.esp", clothes(of_mod(), own, &tunic).bytes()),
+        ("Bath.esp", bath.bytes()),
+    ]);
+    let all = |plan: &Value| -> BTreeMap<String, String> {
+        let split = |text: String| text.split_once(": ").map(|(a, b)| (a.into(), b.into()));
+        told(plan).0.into_iter().filter_map(split).collect()
+    };
+    let rules = general(json!({"others": true}));
+    let without = all(&run(&folder, "plan", Some(rules.clone())).unwrap());
+    assert!(!without.contains_key("Jarl"));
+    let list = "Outfit = Nothing|NONE|Farmer,Jarl,Guard,Naked";
+    other_mod(
+        &folder,
+        "Bath_DISTR.ini",
+        &format!("{list}\nOutfit = 0xE00~Skyrim.esm|NONE|Guard"),
+    );
+    let (plan, first, last) = write(&folder, rules);
+    let mut with = all(&plan);
+    // No mod has new clothes for him, so he gets his own ones.
+    assert_eq!(with.remove("Jarl").as_deref(), Some("0xE00~Skyrim.esm"));
+    assert_eq!(with["Farmer"], without["Farmer"]);
+    assert_eq!(with, without);
+    // Jarl and farmer, before all other files.
+    for id in ["0xB80", "0xB83"] {
+        assert!(
+            first.contains(id) && !last.contains(id),
+            "{id}\n{first}\n{last}"
+        );
+    }
+    // Only who never changes stays as the other mod wants it.
+    let never = json!({
+        "rules": [], "general": {"others": true}, "people": {"never": ["0xB80~Skyrim.esm"]},
+    });
+    assert!(!all(&run(&folder, "plan", Some(never)).unwrap()).contains_key("Jarl"));
+}
+
+#[test]
 fn a_game_in_another_language_is_sorted_by_the_names_that_stay() {
     let own = 0x0100_0000;
     let mut mod_ = Made::new(0, &["Skyrim.esm"]);

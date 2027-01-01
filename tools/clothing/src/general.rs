@@ -308,6 +308,25 @@ impl Everybody<'_> {
                 }
             }
         }
+        // Whoever gets nothing new needs the own clothes from us, if another mod takes them away.
+        let new: HashSet<_> = chosen.values().flatten().copied().collect();
+        let mut own: BTreeMap<Id, HashSet<Id>> = BTreeMap::new();
+        for one in all.iter().flatten().filter(|one| one.seen.is_stripped) {
+            let person = &one.seen.person;
+            let outfit = person.outfit().filter(|_| !new.contains(&person.npc.id));
+            if let Some(outfit) = outfit {
+                kept.remove(&person.npc.id);
+                own.entry(outfit).or_default().insert(person.npc.id);
+            }
+        }
+        for (outfit, only) in own {
+            let mut rule = self.empty();
+            rule.by_kind = false;
+            rule.mods.clear();
+            rule.outfits = vec![game.text_id(outfit)];
+            rule.auto.only = Some(only);
+            rules.push(rule);
+        }
         for ((female, same), only) in chosen {
             let mut rule = self.rule(same);
             rule.auto.share = Some((female, same.kind));

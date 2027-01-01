@@ -540,7 +540,8 @@ test('it says who came near in the last game, and what went wrong there', async 
   }
   await press('Run NPC clothing')
   await until(() => !!last()?.includes('nothing on'))
-  expect(last()).toContain('had nothing on, because of an empty outfit from Bath House.')
+  const wins = 'had nothing on, because of an empty outfit from Bath House. '
+  expect(last()).toContain(wins + 'Press a name')
   expect(last()).toContain('not made for their race')
   expect(last()).not.toMatch(/Dorthe|Kids/)
   await press('Guard 5')
@@ -550,6 +551,29 @@ test('it says who came near in the last game, and what went wrong there', async 
   expect(text('.at-pane h3')).toBe('Near you in your last game')
   const near = [...document.querySelector('.at-pane .people')!.querySelectorAll('.at-link')]
   expect(near.map((one) => one.textContent)).toEqual(['Guard 7', 'Guard 3'])
+  played = null
+})
+
+test('it says when a fault of the last game is repaired already', async () => {
+  const at = Date.now()
+  const naked = [{ file: 'Bath House_DISTR.ini', names: ['Guard 3'] }]
+  played = { at, people: 0, such_as: [], problems: [], notes: [], naked }
+  const saved = { rules: [PLAN.everyone[1]!], clothes: {} }
+  let is: Clothing = { ...PLAN, saved }
+  await made(() => is)
+  const says = (words: string) =>
+    until(() => !!document.querySelector('.at-pane')?.textContent!.includes(words))
+  await says('have clothes again once you save')
+  for (const [next, words] of [
+    // Saved after that game, or before it.
+    [{ needed: false, earlier: [{ at: at + 1, rules: saved }] }, 'from the next start of Skyrim'],
+    [{ needed: false, earlier: [{ at: at - 1, rules: saved }] }, 'choose clothes that win'],
+  ] as const) {
+    await press('Close')
+    is = { ...PLAN, saved, ...next, earlier: [...next.earlier] }
+    await press('Run NPC clothing')
+    await says(words)
+  }
   played = null
 })
 
@@ -673,9 +697,9 @@ test('that mod comes into the game from this window', async () => {
   await show()
   expect(status()).toContain('is missing')
   expect(button('Enable SPID')).toBeDefined()
+  // Saving deploys it too, so nobody has to do that first.
   await save(true)
   await show()
-  await press('Deploy SPID')
   await until(() => status() === '1 mod has clothes that nobody wears yet.')
   await press('Dress everyone')
   await until(() => status().startsWith('2 people'))
