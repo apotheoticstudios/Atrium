@@ -17,7 +17,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nobody.
+- Session Pictures in Browse, 2027-01-01, several pictures of a mod with arrows at the sides: `ui/features/BrowseMod.tsx`, a new `ui/features/Gallery.tsx`, `pictures` beside `plain` in `ui/features/format.ts`, one icon in `ui/icons.tsx`, the lines of the gallery in `ui/design.css`, `ui/tests/nexus.test.tsx`, one test in `ui/tests/logic.test.ts` and the line about pictures in DEVELOPMENT.md.
 
 ## Hands-on queue for Codex
 
