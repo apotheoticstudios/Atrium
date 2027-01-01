@@ -1863,11 +1863,16 @@ export function Clothing({
     if (!first) return 'Match what they wear now'
     return [first, ...others.map((name) => name.toLowerCase())].join(', or ')
   }
-  /** What a mod has of each type, first what it has the most of. */
+  /** What a mod has of each type, first what it has the most of. Its page has the smallest too. */
   function amounts(mod: ClothingMod) {
     const all = shelves(types, '', closets.get(mod.name)!.things)
     all.sort((a, b) => b.all.length - a.all.length)
-    return all.map(({ kind, name, all }) => [kind, name, all.length.toLocaleString('en-US')])
+    const shown: [Kind | undefined, string, number][] = all
+      .splice(0, all.length > 4 ? 3 : 4)
+      .map(({ kind, name, all }) => [kind, name, all.length])
+    const rest = all.reduce((n, { all }) => n + all.length, 0)
+    if (rest) shown.push([undefined, 'Other things', rest])
+    return shown.map(([kind, name, n]) => [kind, name, n.toLocaleString('en-US')] as const)
   }
   function about(mod: ClothingMod) {
     const { things } = closets.get(mod.name)!
@@ -1900,8 +1905,8 @@ export function Clothing({
           </span>
         )}
         {amounts(mod).map(([kind, name, n]) => (
-          <span key={kind}>
-            <Icon name={iconOf(kind)} />
+          <span key={name}>
+            {kind && <Icon name={iconOf(kind)} />}
             {name}: {n}
           </span>
         ))}

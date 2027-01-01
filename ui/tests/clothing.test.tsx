@@ -1507,6 +1507,18 @@ test('merchants sell what people wear, if SkyPatcher is there', async () => {
   expect(button(label)).toBeUndefined()
 })
 
+test('a mod with many types names the three that it has the most of', async () => {
+  const sizes = { heavy: 2, light: 5, robes: 3, fine: 4, simple: 1, hats: 1 }
+  const all = Object.entries(sizes).map(([kind, n]) => [kind, some(n, 'Big.esp', kind)])
+  const mod = {
+    ...{ name: 'Big.esp', game: false, worn: 0, left_out: 0, unsorted: {} },
+    clothes: Object.fromEntries(all) as Record<string, Garment[]>,
+  }
+  await made(() => ({ ...SHOP, mods: [mod, ...SHOP.mods] }))
+  await open('Your mods')
+  expect(text('.at-pane .mods')).toContain('Light armor: 5Fine clothes: 4Robes: 3Other things: 4')
+})
+
 test('modern clothes are only for those that they are chosen for', async () => {
   const styles = [...SHOP.types.styles, { id: 'modern', name: 'Modern', of: ['simple', 'fine'] }]
   // An outfit and its only piece are one thing.
