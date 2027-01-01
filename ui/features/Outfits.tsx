@@ -320,12 +320,13 @@ export function Outfits({
     // The build itself is not in the game, whatever each outfit says.
     if ((needed && !changed) || !built.has(key)) return ''
     if (hiddenBy(one)) return `Overridden by ${hiddenBy(one)}`
+    const fine = one.fitted ? FITTED : 'Up to date'
     const gap = gaps.get(key)
     if (gap && !doubts.has(key))
       return gap.size > 0
         ? `The body may show through at the ${gap.where}`
-        : `Up to date. A gap at the ${gap.where} was closed`
-    return capital(doubts.get(key) ?? (one.fitted ? FITTED : 'Up to date'))
+        : `${fine}. A gap at the ${gap.where} was closed`
+    return capital(doubts.get(key) ?? fine)
   }
   const lineOf = (one: Piece, mod?: string | null): Line => ({
     ...{ key: one.mesh, name: shown(one.set), of: one.mesh },
@@ -411,7 +412,7 @@ export function Outfits({
         title: ALL,
         icon: 'outfits',
         about:
-          'Disabled outfits are not built, so they keep the shape their mod gave them.' +
+          'If one looks wrong in the game, the line below its name says what Atrium knows. Disabled outfits keep the shape their mod gave them.' +
           (known > FEW ? ' You can also search for words such as boots, new or failed.' : ''),
         size: all.filter((one) => !isGone(one)).length,
         lines: [],
@@ -559,7 +560,12 @@ export function Outfits({
           'With the shape you chose, the body may show through these outfits, and Atrium could not fix it. The worst come first. Another shape or version may fit better.',
         lines: poor.map(({ set, mesh, size, where }) => ({
           ...{ key: mesh, of: mesh, name: shown(set) },
-          more: `${size < 60 ? 'A small spot' : size < 200 ? 'An area like a hand' : 'A large area'} at the ${where}`,
+          more: [
+            all.find(isOne(mesh))?.mod,
+            `${size < 60 ? 'A small spot' : size < 200 ? 'An area like a hand' : 'A large area'} at the ${where}`,
+          ]
+            .filter(Boolean)
+            .join('. '),
         })),
       },
       {
@@ -787,7 +793,7 @@ export function Outfits({
                     ? plan.left.length
                       ? `No other outfits are enabled for ${who.body}.`
                       : `None of your mods has outfits for ${who.body}.`
-                    : `Fitted to ${who.body}${shapes[0] === PLAIN ? '' : ' and the shape below'}.`,
+                    : `${plan.saved ? 'Fitted' : 'Building fits them'} to the body ${who.body}${shapes[0] === PLAIN ? '' : ' and the shape below'}.`,
                   // It stands beside the other one, and most people do not have it.
                   who.name === who.body && 'Only its own races use this body.',
                   // The line below says the rest, which can be about another body.
@@ -797,7 +803,7 @@ export function Outfits({
                       ? `${now.changed.toLocaleString('en-US')} to build.`
                       : missed
                         ? `${missed.toLocaleString('en-US')} failed${missed < now.sets ? ', the rest are up to date' : ''}.`
-                        : 'Up to date.',
+                        : 'Up to date. Deploy keeps it that way.',
                 ]
                   .filter(Boolean)
                   .join(' ')}

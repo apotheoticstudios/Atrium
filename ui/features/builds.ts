@@ -174,6 +174,7 @@ export function useOutfits({
     try {
       const target = await save()
       const { choice, plan } = latest.current
+      const isFirst = plan && !plan.is.saved
       const new_ = plan?.is.builds.reduce((sum, { changed }) => sum + changed, 0) ?? 0
       const build = async (bodySlide: boolean) => {
         const is = await task.run(() =>
@@ -213,7 +214,8 @@ export function useOutfits({
       if (!own.open) return say(`${after} Deploy ${own.name} to use ${name}.`.trim())
       works.current = false
       setBuilding(undefined)
-      await deploy(() => say(after || 'Your changes are in the game.'))
+      const then = isFirst ? ' From now on, Deploy and Launch build new ones.' : ''
+      await deploy(() => say(after ? after + then : 'Your changes are in the game.'))
     } catch (err) {
       const { code, message } = failure(err)
       if (code !== 'CANCELLED') show({ kind: 'cross', title: 'Can’t build outfits', text: message })

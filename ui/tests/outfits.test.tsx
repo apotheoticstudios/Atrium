@@ -111,7 +111,9 @@ test('one press builds the outfits, makes them a mod and deploys it', async () =
   expect(news()).not.toBeNull()
   await press(build()!.textContent!)
   await until(() => document.querySelector('.at-note'))
-  expect(text('.at-note')).toContain('Outfits are up to date2 outfits built.')
+  expect(text('.at-note')).toContain(
+    '2 outfits built. From now on, Deploy and Launch build new ones.',
+  )
   expect([read(IRON), read(SILK)]).toEqual(['Mine: iron', 'Mine: silk'])
   await until(() => status() === '2 outfits up to date.')
   expect(status()).toBe('2 outfits up to date.')
@@ -504,7 +506,9 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
     ],
   }
   const { sent } = await show({ ...plan, withoutGame: ['HIMBO'] })
-  expect(text('.at-pane .part')).toContain('12 to build.')
+  expect(text('.at-pane .part')).toContain(
+    'Building fits them to the body 3BA and the shape below. 12 to build.',
+  )
   // Only the body that lacks them says so.
   const lacks = 'None of your mods fits Skyrim’s original clothes to HIMBO'
   expect(text('.at-pane')).not.toContain('Vanilla clothes')
@@ -713,7 +717,10 @@ test('an outfit that Atrium fitted without BodySlide files has a name, and can b
   const name = 'Harvest Dress'
   expect(all).toEqual([[name, 'Up to date. Fitted without BodySlide files', 'Enabled']])
   await show({ ...PLAN, guessed: [], pieces: [one], through }, false)
-  expect(await lines('Poor fit')).toEqual([[name, 'An area like a hand at the hips']])
+  expect(await lines('Poor fit')).toEqual([[name, 'Harvest. An area like a hand at the hips']])
+  await show({ ...PLAN, guessed: [], pieces: [one], through: [{ ...through[0], size: 0 }] }, false)
+  const [, [, closed]] = await lines('All outfits')
+  expect(closed).toBe('Up to date. Fitted without BodySlide files. A gap at the hips was closed')
   const { sent } = await show({ ...PLAN, pieces: [one] }, false)
   await go('All outfits')
   await flip(name)
