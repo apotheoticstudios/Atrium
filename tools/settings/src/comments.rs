@@ -778,9 +778,16 @@ fn names_of(help: &str, plain: bool) -> Vec<(i64, String)> {
         let mut numbers: Vec<_> = all.iter().map(|(number, _)| *number).collect();
         numbers.sort_unstable();
         let first = numbers.first().map_or(2, |number| *number);
+        // Four with a gap are still a list, as `0, 3, 4, 5, 6`. But 1, 2, 4 and 8 can be added up.
+        let has_gaps = || {
+            let last = numbers.last().map_or(0, |number| *number);
+            let rises = numbers.windows(2).all(|two| two[0] < two[1]);
+            let adds_up = numbers.iter().all(|number| number.count_ones() < 2);
+            numbers.len() > 3 && rises && !adds_up && last < first + 2 * numbers.len() as i64
+        };
         (-1..=1).contains(&first)
             && numbers.len() > 1
-            && numbers.iter().copied().eq(first..first + all.len() as i64)
+            && (numbers.iter().copied().eq(first..first + all.len() as i64) || has_gaps())
     };
     for line in help.lines() {
         let starts = starts(line, plain);
@@ -843,7 +850,7 @@ fn starts(line: &str, plain: bool) -> Vec<(usize, usize, i64)> {
             Some(rest) if rest.starts_with(['=', ':']) => rest,
             _ => after,
         };
-        let signs = ["=>", "->", "=", ":", ")", "-", "–", "—"];
+        let signs = ["=>", "->", "=", ":", ")", "-", "–", "—", "is"];
         let Some(sign) = signs.iter().find(|sign| after.starts_with(**sign)) else {
             // A table, as in `0  Left   1  Right`.
             let is_wide = |space: &str| space.starts_with("  ") || space.starts_with('\t');
@@ -868,6 +875,10 @@ fn starts(line: &str, plain: bool) -> Vec<(usize, usize, i64)> {
             continue;
         }
         let name = name.trim_start();
+        // As in `0 is a ring`, but not in `1 is default, 2 is the most`.
+        if *sign == "is" && (name.starts_with("default") || name.starts_with("the default")) {
+            continue;
+        }
         let is_name = |c: char| c.is_alphabetic() || is_equal && c.is_ascii_digit();
         // As in `1 - + Warnings`, and `0: "[name]"`.
         if name.starts_with(is_name) || name.starts_with("+ ") || name.starts_with('"') {
@@ -977,6 +988,14 @@ mod tests {
             ("-1 -> always\n0 -> never", "-1 Always | 0 Never"),
             ("0 - left or 1 - right", "0 Left | 1 Right"),
             ("0 - left and 1 - right", "0 Left | 1 Right"),
+            ("The sign: 0 is a key, 1 is a ring.", "0 A key | 1 A ring"),
+            ("0 blocks it, 1 is default, 2 is the most.", ""),
+            (
+                "0=Oil, 3=Wax, 4=Gas (new), 5=Fat 3.1, 6=Fat 4",
+                "0 Oil | 3 Wax | 4 Gas (new) | 5 Fat 3.1 | 6 Fat 4",
+            ),
+            ("1 = left, 2 = right, 4 = up, 8 = down", ""),
+            ("0 = off, 100 = low, 200 = more, 300 = most", ""),
             (
                 "0 = auto      - what fits\n1 = 60 fps",
                 "0 Auto - what fits | 1 60 fps",
