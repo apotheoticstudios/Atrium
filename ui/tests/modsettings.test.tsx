@@ -1025,12 +1025,25 @@ test('the search looks through all mods', async () => {
   await type(labelled('Search all settings'), 'magic')
   expect(mods()).toEqual(['Magic Lamp7'])
   expect(document.querySelectorAll('.at-mcm li')).toHaveLength(7)
+  // Its name and a setting together.
+  await type(labelled('Search all settings'), 'lamp size')
+  expect(mods()).toEqual(['Magic Lamp1'])
   await type(labelled('Search all settings'), 'nothing has this')
   expect(text('.at-bench')).toContain('No settings match.')
   await type(labelled('Search all settings'), '')
   expect(mods()).toHaveLength(2)
   expect(text('.at-bench nav > p')).toBe('1 file cannot be read')
   expect(text('.at-mcm')).toContain('Same in all profiles.')
+})
+
+test('what has the name that somebody searches is above what only mentions it', async () => {
+  const mods = structuredClone(MODS)
+  mods.mods[1].pages[0].settings[0].title = 'Light at night'
+  await open({ mods })
+  await type(labelled('Search all settings'), 'light')
+  const lines = [...document.querySelectorAll('.at-bench .cats .ln')]
+  expect(lines.map((line) => line.textContent)).toEqual(['Quiet Rain1', 'Magic Lamp1'])
+  expect(text('.at-mcm')).toContain('Light at night')
 })
 
 test('changed settings can be saved as a mod', async () => {

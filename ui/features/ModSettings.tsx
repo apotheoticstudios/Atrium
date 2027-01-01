@@ -940,20 +940,29 @@ export function ModSettings({
   /** The mods with what the search finds in each, and all of them without one. */
   const found = useMemo(() => {
     const mods = (all?.mods ?? []).map((menu) => {
-      const own = menu.title.toLowerCase().includes(wanted)
+      const title = plain(menu.title).toLowerCase()
+      // As in `skyui font`: what the name of the mod does not have, its settings need.
+      const rest = wanted.split(/\s+/).filter((word) => !title.includes(word))
+      const own = !rest.length
       const pages = own
         ? menu.pages
         : menu.pages.map((page) => ({
             ...page,
-            settings: page.settings.filter((one) => has(menu, page.title, one, wanted)),
+            settings: page.settings.filter((one) => has(menu, page.title, one, rest.join(' '))),
           }))
       const all = pages.flatMap(({ settings }) => settings)
       const any = all.length > 0 || (own && !!menu.damaged)
-      return { menu, pages, any, total: all.filter(isSetting).length }
+      // First the mod with that name, then settings with it, then where only an explanation has it.
+      const isNamed = (one: ModSetting) => {
+        const name = `${nameOf(one)}\n${one.title}`.toLowerCase()
+        return rest.every((word) => name.includes(word))
+      }
+      const rank = own ? 0 : all.some(isNamed) ? 1 : 2
+      return { menu, pages, any, rank, total: all.filter(isSetting).length }
     })
     return mods
       .filter(({ any }) => any)
-      .sort((a, b) => order.compare(plain(a.menu.title), plain(b.menu.title)))
+      .sort((a, b) => a.rank - b.rank || order.compare(plain(a.menu.title), plain(b.menu.title)))
   }, [all, wanted, has])
 
   /** The lines at the left. The open one stays in sight, also when the search ends. */
