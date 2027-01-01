@@ -154,7 +154,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             let engine = own_engine().is_some();
             let version = racemenu::game_version(&data);
             choices.no_paints = version.and_then(|version| no_paints(Some(version), engine));
-            let json = serde_json::to_string_pretty(&choices).map_err(|e| e.to_string())?;
+            let json = serde_json::to_string(&choices).map_err(|e| e.to_string())?;
             println!("{json}");
             Ok(true)
         }
@@ -439,7 +439,9 @@ fn write(
         let from = "From the settings for OBody NG and OSkin NG";
         let (shapes, skins) = (theirs.shapes, theirs.skins);
         plan.note(format!(
-            "{from}: a shape for {shapes} people, a skin for {skins}"
+            "{from}: a shape for {}, a skin for {}",
+            persons(shapes),
+            with_commas(skins)
         ));
     }
     let by_bodygen = |look: &&Look| look.shape.1 == From::BodyGen;
@@ -463,7 +465,7 @@ fn write(
     };
     let kept = list.looks.iter().filter(is_meant);
     let kept: Vec<_> = kept.filter_map(|l| rules.kept(&game, l.npc)).collect();
-    let own = "a body of their own from a mod, and keep it unless you choose for them alone";
+    let own = "a body of their own from a mod. It stays unless you choose for them alone";
     for (what, [one, more], why) in [
         (
             Kept::Never,
@@ -709,7 +711,7 @@ fn write(
         pieces.push(format!("and {} more", clothes.stiff.len() - SHOWN));
     }
     let whose = if clothes.people == shaped.len() {
-        people(clothes.people, "", "").trim_end().to_owned()
+        persons(clothes.people)
     } else {
         let [some, all] = [clothes.people, shaped.len()].map(with_commas);
         format!("{some} of {all} people")
@@ -842,7 +844,8 @@ impl Plan {
             let (name, shapes, skins) = (&rule.name, rule.shapes, rule.skins);
             let paints = rule.paints;
             println!(
-                "{name}: a shape for {shapes} people, a skin for {skins}, a tattoo for {paints}"
+                "{name}: a shape for {}, a skin for {skins}, a tattoo for {paints}",
+                persons(shapes)
             );
         }
         self.notes.iter().for_each(|note| println!("{note}"));
@@ -856,9 +859,14 @@ impl Plan {
 
 /// "1 person keeps" or "2 people keep"
 fn people(count: usize, one: &str, more: &str) -> String {
+    let what = if count == 1 { one } else { more };
+    format!("{} {what}", persons(count))
+}
+
+fn persons(count: usize) -> String {
     match count {
-        1 => format!("1 person {one}"),
-        _ => format!("{} people {more}", with_commas(count)),
+        1 => "1 person".into(),
+        _ => format!("{} people", with_commas(count)),
     }
 }
 

@@ -152,10 +152,10 @@ fn the_first_rule_that_fits_counts() {
         })
     );
     for line in [
-        "Guards: a shape for 1 people, a skin for 0",
+        "Guards: a shape for 1 person, a skin for 0",
         "Mages: a shape for 0 people, a skin for 1",
         "Women: a shape for 2 people, a skin for 1",
-        "All: a shape for 1 people, a skin for 0",
+        "All: a shape for 1 person, a skin for 0",
     ] {
         assert!(written.text.contains(line), "{}", written.text);
     }
@@ -288,7 +288,7 @@ fn others_can_write_ids_and_names_in_their_way() {
     assert_eq!(written.obody["npcFormID"].get("Gerda.esp"), None);
     let text = written.text;
     assert!(
-        text.contains("OSkin NG: a shape for 1 people, a skin for 0\n"),
+        text.contains("OSkin NG: a shape for 1 person, a skin for 0\n"),
         "{text}"
     );
     assert!(

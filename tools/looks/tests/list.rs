@@ -778,7 +778,7 @@ fn without_rules_everybody_gets_what_fits() {
         "{text}"
     );
     assert!(
-        text.contains("Men: a shape for 1 people, a skin for 1"),
+        text.contains("Men: a shape for 1 person, a skin for 1"),
         "{text}"
     );
     // Without a rule a file is needed.

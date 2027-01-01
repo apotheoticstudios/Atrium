@@ -821,7 +821,7 @@ export function Looks({
         ...(!unfit.length
           ? []
           : fits
-            ? [`${what}: it fits ${fits} of ${people(size)}.`]
+            ? [`${what}: it fits ${fits.toLocaleString('en-US')} of ${people(size)}.`]
             : [`${gone(bag) ?? `${what}: it does not fit`}, so they get what their group gets.`]),
       ]
     })
