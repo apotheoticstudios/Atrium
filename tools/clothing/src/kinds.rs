@@ -110,6 +110,8 @@ pub struct Kinds {
     worn: HashMap<Id, Main>,
     /// Pieces for the body that several people have, by their names.
     shared: HashSet<Id>,
+    /// Pieces that only one person has, who is from the same mod, such as the clothes of a follower.
+    of_one: HashMap<Id, Id>,
     /// What many people wear without any rules, by its meshes.
     common: HashMap<Vec<Id>, Id>,
     pub meshes: Meshes,
@@ -145,6 +147,7 @@ impl Kinds {
             unsure: HashMap::new(),
             worn: HashMap::new(),
             shared: shared(game),
+            of_one: of_one(game),
             common: common(game),
             meshes: Meshes::default(),
             owners: Owners::new(game),
@@ -215,6 +218,8 @@ impl Kinds {
                     tag.owner = Some(For::Creatures);
                 } else if let Some(one) = named.of(&armor.name) {
                     tag.owner = Some(For::One(one));
+                } else if let (None, Some(one)) = (tag.owner, self.of_one.get(&armor.id)) {
+                    tag.owner = Some(For::One(*one));
                 }
                 self.tags.insert(armor.id, tag);
             }
@@ -334,12 +339,18 @@ impl Kinds {
             && bodies.iter().all(|armor| !self.shared.contains(&armor.id))
     }
 
+    /// If somebody has this outfit or piece on already whom it is made for, and nobody else.
+    pub fn is_at_home(&self, game: &Game, thing: Id) -> bool {
+        let bodies = on_body(game, thing);
+        bodies.iter().any(|one| self.of_one.contains_key(&one.id))
+    }
+
     /// If this person wears what their own faction or race has, such as the armor of a guard.
     pub fn has_uniform(&self, game: &Game, person: &Person) -> bool {
         let outfit = person.outfit().and_then(|id| game.outfit(id));
         let bodies = outfit.map_or(Vec::new(), |outfit| bodies(game, outfit));
-        let owner = |armor: &&Armor| self.tag(armor.id)?.owner;
-        let mut all = bodies.iter().filter_map(owner);
+        let all = bodies.iter().filter(|a| !self.of_one.contains_key(&a.id));
+        let mut all = all.filter_map(|armor| self.tag(armor.id)?.owner);
         all.any(|owner| self.owners.has(owner, person))
     }
 
@@ -839,11 +850,34 @@ fn add(unsure: &mut Unsure, plugin: &str, why: &'static str, thing: Id) {
     unsure.entry(why).or_default().push(thing);
 }
 
-fn name_of(npc: &Npc) -> &str {
+pub fn name_of(npc: &Npc) -> &str {
     match npc.name.is_empty() {
         true => &npc.editor_id,
         false => &npc.name,
     }
+}
+
+fn of_one(game: &Game) -> HashMap<Id, Id> {
+    let mut wearers: HashMap<Id, Option<&Npc>> = HashMap::new();
+    for npc in game.adults() {
+        let outfit = npc.outfit.and_then(|id| game.outfit(id));
+        let worn = outfit.iter().flat_map(|outfit| armors(game, outfit));
+        // Many followers carry their clothes and have no outfit.
+        let carried = npc.carries.iter().filter_map(|id| game.armor(*id));
+        for armor in worn.chain(carried) {
+            let one = wearers.entry(armor.id).or_insert(Some(npc));
+            *one = one.filter(|one| name_of(one) == name_of(npc));
+        }
+    }
+    let home = |id| game.home(id).map(|home| &home.name);
+    let is_theirs = |(armor, npc): (Id, Option<&Npc>)| {
+        let npc = npc.filter(|npc| npc.unique && home(npc.id) == home(armor))?;
+        let is_new = !OF_THE_GAME
+            .iter()
+            .any(|own| home(armor).is_some_and(|one| same(own, one)));
+        is_new.then_some((armor, npc.id))
+    };
+    wearers.into_iter().filter_map(is_theirs).collect()
 }
 
 /// The pieces for the body that people with different names wear.

@@ -1080,8 +1080,12 @@ test('clothes that some people wear already can be for all others too', async ()
   const [shop] = SHOP.mods
   // What a child wears is never for others.
   const small = { ...shop!, name: 'Small.esp', worn: 1, not_for_adults: true }
-  const mods = [{ ...shop!, worn: 2 }, small]
-  const sent = await made(() => ({ ...SHOP, mods }))
+  // What only a follower wears is theirs.
+  const own = { simple: [{ id: '0x1~Hilde.esp', name: 'Star Dress', for: 'Hilde' }] }
+  const hilde = { ...shop!, name: 'Hilde.esp', worn: 1, clothes: own }
+  const mods = [{ ...shop!, worn: 2 }, small, hilde]
+  const npcs = [{ id: '9', name: 'Hilde', woman: true, other_records: [] }]
+  const sent = await made(() => ({ ...SHOP, mods, npcs }))
   expect(text('.at-bench')).toContain('All others can too.')
   await press('Dress everyone')
   await looked()

@@ -4056,6 +4056,51 @@ fn a_mod_that_somebody_wears_can_be_for_all_others_too() {
 }
 
 #[test]
+fn the_clothes_of_a_follower_stay_theirs() {
+    const UNIQUE: u32 = 0x20;
+    let own = 0x0100_0000;
+    let robes = [
+        ("NightRobe", 0x4, NO_ARMOUR, 0, 50, 0),
+        ("SpareRobe", 0x4, NO_ARMOUR, 0, 50, 0),
+    ];
+    let mira = clothes(of_mod(), own, &robes);
+    let mira = outfit(mira, own | 0xE00, "MiraOutfit", &[own | 0xC00]);
+    let has = [
+        base(UNIQUE, 0),
+        link("RNAM", NORD),
+        link("DOFT", own | 0xE00),
+    ];
+    let mira = mira.record("NPC_", own | 0xB80, "Mira", &has).bytes();
+    let folder = city_with("follower", &[("Mira.esp", mira)]);
+    let given = |rules: Value| {
+        let plan = run(&folder, "plan", Some(rules)).unwrap();
+        let all = looks(&plan);
+        let of_mira = all.iter().any(|look| look.0 == "Mira");
+        let all: Vec<_> = all.into_iter().flat_map(|look| look.2).collect();
+        let has = |name: &str| all.iter().any(|one| one == name);
+        (
+            of_mira,
+            has("NightRobe") || has("MiraOutfit"),
+            has("SpareRobe"),
+        )
+    };
+    let all = json!({"men": {"robes": 100}, "women": {"robes": 100}, "others": true});
+    let mut rules = json!({"rules": [], "general": all});
+    assert_eq!(given(rules.clone()), (false, false, false));
+    rules["also"] = json!(["Mira.esp"]);
+    assert_eq!(given(rules), (false, false, true));
+    // Whoever names the mod wants all of it.
+    let named = json!([{"name": "All", "who": {}, "mods": ["Mira.esp"], "kinds": ["robes"]}]);
+    assert!(given(named).1);
+    let choices = run(&folder, "choices", None).unwrap();
+    assert!(
+        choices["mods"].to_string().contains(r#""for":"Mira""#),
+        "{}",
+        choices["mods"]
+    );
+}
+
+#[test]
 fn says_that_all_mods_are_worn() {
     let folder = folder("nothing-new", city());
     let plan = run(&folder, "plan", Some(everyone(&folder))).unwrap();

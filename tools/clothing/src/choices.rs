@@ -2,7 +2,7 @@
 use crate::combine::{BODY, PLUGIN, is_ours, to_combine};
 use crate::everyone::{everyone, for_town, not_for_adults};
 use crate::groups::{GROUPS, TOWNS};
-use crate::kinds::{For, Kind, Kinds, OF_THE_GAME, is_clothes, is_for_people};
+use crate::kinds::{For, Kind, Kinds, OF_THE_GAME, is_clothes, is_for_people, name_of};
 use crate::person::{Adults, Person, same, several_records};
 use crate::rules::{
     Given, Groups, Named, Others, can_give, given, in_parallel, is_no_piece, is_placeholder,
@@ -497,7 +497,7 @@ fn mods(
                 Some(For::Some(at)) => Some(OWNERS[at].name.into()),
                 Some(For::One(id)) => {
                     let one = game.adults().find(|npc| npc.id == id);
-                    one.map(|npc| npc.name.clone())
+                    one.map(|npc| name_of(npc).into())
                 }
                 Some(For::Nobody) => Some("nobody by itself".into()),
                 Some(For::Creatures) | None => None,

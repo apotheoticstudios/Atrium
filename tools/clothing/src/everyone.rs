@@ -114,7 +114,7 @@ pub fn expand(
     if free.is_empty() && is_read && survey.is_some() {
         problems.push("There is no mod with clothes that nobody wears yet.".into());
     }
-    let special = special(kinds, &free);
+    let special = special(game, kinds, &free);
     // A town that keeps its clothes also gets nothing from the rules for the work of its people.
     let general = rules.general.as_ref();
     let keeps = general.map_or(&[][..], |general| &general.keeps).iter();
@@ -223,9 +223,10 @@ fn of_game(game: &Game) -> Vec<String> {
 }
 
 /// Whom these mods have clothes for that nobody else gets by itself.
-fn special(kinds: &Kinds, mods: &[String]) -> Vec<For> {
+fn special(game: &Game, kinds: &Kinds, mods: &[String]) -> Vec<For> {
     let stock = mods.iter().filter_map(|name| kinds.stock(name));
     let things = stock.flat_map(|stock| stock.outfits.iter().chain(&stock.bodies));
+    let things = things.filter(|id| !kinds.is_at_home(game, **id));
     let owners = things.filter_map(|id| kinds.tag(*id)?.owner);
     let owners: BTreeSet<_> = owners.collect();
     let is_somebody = |owner: &For| matches!(owner, For::Some(_) | For::One(_));

@@ -227,9 +227,9 @@ def moves(names):
     return files
 
 
-def clothes(name, items):
+def clothes(name, items, more=()):
     made = meshes([item[0] for item in items])
-    files = {f'{name}.esp': plugin(0, ['Skyrim.esm'], wear(0x1000000, items))}
+    files = {f'{name}.esp': plugin(0, ['Skyrim.esm'], [*wear(0x1000000, items), *more])}
     for item, *_, women in items:
         for end in ['f'] if women else ['f', '']:
             files[f'meshes/{mesh(item)}{end}.nif'] = made[item]
@@ -286,8 +286,10 @@ mods = [
     # In the game these are called something else.
     ('Workwear for 3BA', {TOOL + 'SliderSets/Workwear 3BA.osp': slider_sets('', [(f'Farmer {n}', mesh(name) + 'f', mesh(name)) for n, name in enumerate(WORK)]), **shapes(WORK)}),
     ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(f'Farmer {n}', mesh(name), mesh(name)) for n, name in enumerate(WORK)], more='<RemovedSlider name="x"/>')}),
-    # A follower with a body of its own, which no slider changes.
-    ('Mira - A Follower', {f'meshes/actors/character/mira/femalebody_{weight}.nif': meshes(['Mira'])['Mira'] for weight in (0, 1)}),
+    # A follower with a body of its own, which no slider changes, and with a dress that nobody else gets.
+    ('Mira - A Follower', {**clothes('Mira', [('Star Dress', BODY, CLOTH, 0, 9, POOR, 1)], [record('NPC_', 0x1000900, text('EDID', 'Mira'), text('FULL', 'Mira'),
+                                field('ACBS', struct.pack('<I', 0x21) + bytes(20)), link('RNAM', 0x801), link('DOFT', 0x1000E00), field('SNAM', struct.pack('<I', 0x5C84D) + bytes(4)))])[1],
+                           **{f'meshes/actors/character/mira/femalebody_{weight}.nif': meshes(['Mira'])['Mira'] for weight in (0, 1)}}),
     ('Faster HDT-SMP', {'SKSE/Plugins/hdtSMP64.dll': b'made up'}),
     # It takes the clothes of two people away. The log below says what that did in the last game.
     ('Bath House', {'Bath House.esp': plugin(0, ['Skyrim.esm'], [record('OTFT', 0x1000800, text('EDID', 'BathHouseNothing'))]),

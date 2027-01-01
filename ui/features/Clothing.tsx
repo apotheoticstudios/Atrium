@@ -240,6 +240,7 @@ export function Clothing({
     () => new Map(everybody.flatMap(({ id, group }) => (group ? [[id, group] as const] : []))),
     [everybody],
   )
+  const everyName = useMemo(() => new Set(everybody.map(({ name }) => name)), [everybody])
   const { covered } = all
   /** What covers too little, by its ID. */
   const bare = useMemo(
@@ -348,8 +349,15 @@ export function Clothing({
   const fresh = mods.filter((mod) => isNew(mod) && gives(mod))
   const unworn = fresh.filter((mod) => !mod.worn).length
   const used = mods.filter(({ name }) => clothes[name] !== null)
-  /** Mods that dress some people by themselves. All others can have their clothes too. */
-  const partly = used.filter((mod) => mod.worn > 0 && !mod.not_for_adults && gives(mod))
+  /** Mods that dress some people by themselves. All others can have their clothes too, but not what
+   * belongs to one person, such as a follower. */
+  const partly = used.filter(
+    (mod) =>
+      mod.worn > 0 &&
+      !mod.not_for_adults &&
+      gives(mod) &&
+      closets.get(mod.name)!.all.some((one) => one.kind && !everyName.has(one.for ?? '')),
+  )
   const closed = partly.filter((mod) => !isNew(mod))
   const setAlso = (some: ClothingMod[], on: boolean) => {
     const names = some.map(({ name }) => name)
@@ -2007,7 +2015,8 @@ export function Clothing({
                 : isOnly
                   ? `Only ${people(mod.worn)} may wear it, because of the mod itself`
                   : owners.length && !owners.includes(undefined)
-                    ? `Made for ${list(owners.map(String))}, who wear something else`
+                    ? `Made for ${list(owners.map(String))}` +
+                      (mod.worn ? '' : ', who wear something else')
                     : outfits.length && outfits.every(isAsked)
                       ? 'Nobody gets it until you choose it'
                       : 'Nobody gets it'}
