@@ -167,6 +167,8 @@ fn work_of(tags: &Tags) -> Option<(usize, &'static str)> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Suits {
     Everybody,
+    /// Skins that wind and cold have made rough: those who live in the snow, and all of the next.
+    Weathered,
     /// Scars and dirt: those who work hard, live poorly or fight.
     Worn,
     /// War paint and tribal tattoos.
@@ -180,10 +182,11 @@ impl Suits {
         const BORN: &str = "freckle, mole, birthmark, beauty mark, vitiligo, stretch mark, \
             stretchmark, tan line, tanline";
         const ROUGH: &str = "dirt, dirty, grime, grimy, mud, muddy, blood, bloody, scar, scarred, \
-            bruise, bruised, weathered, rugged, battle";
+            bruise, bruised, battle";
         let said = Said::by(name);
         match about.kind[0] {
             _ if is_skin && said.any(ROUGH) => Self::Worn,
+            _ if is_skin && said.any("weathered, rugged") => Self::Weathered,
             _ if is_skin => Self::Everybody,
             "war-paint" => Self::Fighters,
             _ if about.kind.contains(&"nordic") => Self::Fighters,
@@ -202,6 +205,7 @@ impl Suits {
         let is_clean = || is(&["well-off", "priest"]);
         match self {
             Self::Everybody => true,
+            Self::Weathered => !is_clean() && is(&["cold"]) || Self::Worn.is_for(tags),
             Self::Worn => {
                 !is_clean() && (is(&["hard-workers", "outdoors", "needy", "thief"]) || fights())
             }
@@ -457,8 +461,15 @@ fn suiting<'a>(of: &Rules, all: &[&'a Item], is_skin: bool) -> Vec<(Option<Suits
         let mine = mine.filter(|(_, suits)| most.contains(suits));
         mine.map(|(item, _)| *item).collect()
     };
-    const EACH: [Suits; 3] = [Suits::Everybody, Suits::Worn, Suits::Fighters];
-    let special = [2, 1].into_iter().filter(|at| suits.contains(&EACH[*at]));
+    const EACH: [Suits; 4] = [
+        Suits::Everybody,
+        Suits::Weathered,
+        Suits::Worn,
+        Suits::Fighters,
+    ];
+    let special = (1..EACH.len())
+        .rev()
+        .filter(|at| suits.contains(&EACH[*at]));
     let special = special.map(|at| (Some(EACH[at]), up_to(&EACH[..=at])));
     special.chain([(None, up_to(&EACH[..1]))]).collect()
 }
@@ -882,6 +893,16 @@ mod tests {
             let is = [Suits::Worn, Suits::Fighters].map(|suits| suits.is_for(&tags));
             assert_eq!(is, [worn, fighter], "{work:?} {standing} {fights:?}");
             assert!(Suits::Everybody.is_for(&tags));
+            assert_eq!(Suits::Weathered.is_for(&tags), worn);
+        }
+        for (work, expected) in [("bard", [true, false]), ("jarl", [false, false])] {
+            let mut tags = tags(&[work], "common", None);
+            tags.place.push(Tag {
+                id: "cold",
+                why: String::new(),
+            });
+            let is = [Suits::Weathered, Suits::Worn].map(|suits| suits.is_for(&tags));
+            assert_eq!(is, expected, "{work} in the snow");
         }
         let of = |name: &str, kind: &[&'static str], is_skin| {
             let about = About {
@@ -907,7 +928,8 @@ mod tests {
         );
         assert_eq!(of("Old Scar", &["scars", "face"], false), Suits::Worn);
         assert_eq!(of("Freckles", &["scars", "face"], false), Suits::Everybody);
-        assert_eq!(of("Weathered", &["medium"], true), Suits::Worn);
+        assert_eq!(of("Weathered", &["medium"], true), Suits::Weathered);
+        assert_eq!(of("Weathered and dirty", &["medium"], true), Suits::Worn);
         assert_eq!(of("Fair", &["light"], true), Suits::Everybody);
     }
 }
