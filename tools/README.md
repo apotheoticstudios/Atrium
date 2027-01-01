@@ -541,6 +541,7 @@ The rules, from top to bottom:
 - `src/figure.rs`: a body in underwear, its light and its picture, also for `outfits`
 - `src/cloth.rs`: the smooth cloth over it
 - `src/form.rs`: where the parts of a body are, and its outline at each height, also for `outfits`
+- `src/shape_kind.rs`: which type a shape is ("Athletic"), by its name, its sliders and how it changes the body without a preset, also for `outfits`
 - `src/shown.rs`: what shapes look like, for a window
 - `src/played.rs`: what the log of the engine says about the last game
 - `src/list.rs`: the list for our engine

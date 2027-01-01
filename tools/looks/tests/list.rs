@@ -371,6 +371,7 @@ fn a_shape_says_how_much_larger_it_is() {
     // Nothing in it is for this body.
     assert_eq!(form("Elbow"), Value::Null);
     assert_eq!(form("Gone"), Value::Null);
+    let plain = sizes();
 
     // Without a weight it is somebody heavy. The others are between the two meshes of the body, with their own share
     // of each slider.
@@ -398,9 +399,11 @@ fn a_shape_says_how_much_larger_it_is() {
     };
     setup.write(&format!("{folder}/femalebody_1.nif"), &built.bytes());
     assert_ne!(form("Wider"), wider);
+    assert_ne!(sizes(), plain);
     let start = "CalienteTools/BodySlide/ShapeData/CBBE/body.nif";
     setup.write(start, &body.bytes());
     assert_eq!([form("Same"), form("Wider")], [same, wider]);
+    assert_eq!(sizes(), plain);
 
     setup.write(&tri, &cube::wider(BODY.shape)[..60]);
     assert_eq!(sizes(), named([None; 6]));

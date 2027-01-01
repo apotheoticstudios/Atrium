@@ -1,10 +1,10 @@
 //! How a preset changes the body, as a few numbers. The names of presets rarely say that.
 use crate::figure::{Figure, Mesh};
 use crate::files::{Files, below};
-use crate::form::{Cuts, Form, Parts};
-use crate::kinds::Build;
+use crate::form::{Cuts, Form};
 use crate::nif::{self, Moves, Point, Surface};
 use crate::rules::Sex;
+use crate::shape_kind::Build;
 use crate::shapes::Slider;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -20,6 +20,8 @@ struct Moved {
 /// The body that is installed.
 pub struct Body {
     mesh: Moved,
+    /// The points of its mesh as it is installed, also after `without_shape`.
+    installed: Vec<Point>,
     is_man: bool,
 }
 
@@ -110,6 +112,7 @@ impl Body {
         let body = moved(files, nif::body_of(sex == Sex::Female))?;
         let body = body.filter(|mesh| !mesh.morphs.is_empty());
         Ok(body.map(|mesh| Self {
+            installed: mesh.surface.points.clone(),
             mesh,
             is_man: sex == Sex::Male,
         }))
@@ -152,10 +155,10 @@ impl Body {
             let mut points = start.to_vec();
             self.mesh
                 .move_by(&mut points, sliders, |slider| slider.heavy);
-            let mut both = points.iter().zip(&self.mesh.surface.points);
+            let mut both = points.iter().zip(&self.installed);
             both.all(|(a, b)| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>() < FAR * FAR)
         };
-        (start.len() == self.mesh.surface.points.len()).then(|| !built.iter().any(is_this))
+        (start.len() == self.installed.len()).then(|| !built.iter().any(is_this))
     }
 
     /// Somebody of this weight, from 0 to 1, with these sliders. `None` if they are for another body, or if this
@@ -186,64 +189,15 @@ impl Body {
     /// what people get, so it is somebody between slim and heavy. `None` if they are for another body.
     pub fn more(&self, sliders: &[Slider]) -> Option<Build> {
         let both = [&self.with(&[], 0.5)?, &self.with(sliders, 0.5)?];
-        let more = |[usual, now]: [f32; 2]| (now / usual - 1.) * 100.;
-        let size = more(both.map(|points| self.room(points)));
-        let [chest, waist, hips] = [0, 1, 2].map(|at| {
-            let around = more(both.map(|points| self.around(points)[at]));
-            if around.is_finite() { around } else { 0. }
-        });
-        size.is_finite().then_some(Build {
-            size: size.round() as i32,
-            waist: waist.round() as i32,
-            curves: if self.is_man { chest } else { chest.max(hips) }.round() as i32,
-            is_man: self.is_man,
-        })
-    }
-
-    /// How wide and deep together the chest, the waist and the hips are, without the arms.
-    fn around(&self, points: &[Point]) -> [f32; 3] {
-        const HEIGHTS: [[f32; 2]; 3] = [[0.76, 0.86], [0.64, 0.72], [0.48, 0.58]];
-        // By where a point was before, so that a wide hip does not become an arm.
-        let Some(parts) = Parts::of(&self.mesh.surface.points) else {
-            return [0.; 3];
-        };
-        HEIGHTS.map(|[from, to]| {
-            let usual = self.mesh.surface.points.iter().zip(points);
-            let here = usual.filter(|(usual, _)| {
-                let up = parts.up(**usual);
-                (from..to).contains(&up) && !parts.is_arm(**usual)
-            });
-            let edges = here.fold(
-                [f32::MAX, f32::MIN, f32::MAX, f32::MIN],
-                |edges, (_, now)| {
-                    let [left, right, back, front] = edges;
-                    [
-                        left.min(now[0]),
-                        right.max(now[0]),
-                        back.min(now[1]),
-                        front.max(now[1]),
-                    ]
-                },
-            );
-            edges[1] - edges[0] + edges[3] - edges[2]
-        })
-    }
-
-    /// The body is open at the neck, the hands and the feet. That is the same for all shapes.
-    fn room(&self, points: &[Point]) -> f32 {
-        let count = points.len() as f32;
-        let middle =
-            [0, 1, 2].map(|i| self.mesh.surface.points.iter().map(|p| p[i]).sum::<f32>() / count);
-        let parts = self.mesh.surface.triangles.iter().map(|corners| {
-            let [a, b, c] = corners.map(|at| {
-                let point = points[usize::from(at)];
-                [0, 1, 2].map(|i| point[i] - middle[i])
-            });
-            a[0] * (b[1] * c[2] - b[2] * c[1])
-                + a[1] * (b[2] * c[0] - b[0] * c[2])
-                + a[2] * (b[0] * c[1] - b[1] * c[0])
-        });
-        parts.sum::<f32>().abs()
+        let Surface {
+            points, triangles, ..
+        } = &self.mesh.surface;
+        Build::of(
+            points,
+            triangles,
+            both.map(|points| &points[..]),
+            !self.is_man,
+        )
     }
 }
 

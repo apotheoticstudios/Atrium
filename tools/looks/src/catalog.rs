@@ -57,16 +57,19 @@ impl About {
     }
 }
 
-/// The body of women and that of men: its sliders, and how it is built now.
+/// The body of women and that of men: its sliders, and its mesh.
 pub struct Bodies([(shapes::Body, Option<size::Body>); 2]);
 
 impl Bodies {
     pub fn read(files: &Files, project: &Project) -> io::Result<Self> {
         let read = |sex| -> io::Result<_> {
-            Ok((
-                shapes::Body::read(project, sex)?,
-                size::Body::read(files, sex)?,
-            ))
+            let usual = shapes::Body::read(project, sex)?;
+            let mut body = size::Body::read(files, sex)?;
+            // As in the pictures and in Outfit builder: a shape that is built in counts for nothing.
+            if let (Some(body), [start]) = (&mut body, &usual.starts[..]) {
+                body.without_shape(start, &usual.built(&Vec::new()));
+            }
+            Ok((usual, body))
         };
         Ok(Self([read(Sex::Female)?, read(Sex::Male)?]))
     }
