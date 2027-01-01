@@ -381,6 +381,51 @@ test('all changes that are not saved can go back at once', async () => {
   expect(sent).toEqual([])
 })
 
+test('Ctrl+Z takes back one change after the other, Ctrl+S saves, and Ctrl+F searches', async () => {
+  const { sent } = await open()
+  const hold = async (key: string) => {
+    const event = new KeyboardEvent('keydown', {
+      key,
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => void (document.activeElement ?? document.body).dispatchEvent(event))
+    return event.defaultPrevented
+  }
+  const shape = () => row('Shape').querySelector('select')!
+  const before = shape().value
+  await press('Reset Size')
+  await type(shape(), '0')
+  await press('Undo changes')
+  expect(status()).toBe('2 settings changed, all saved.')
+  // Also what was taken back all at once.
+  await hold('z')
+  expect(shape().value).toBe('0')
+  expect(status()).toContain('2 changes.')
+  await hold('z')
+  expect(shape().value).toBe(before)
+  expect(status()).toContain('1 change.')
+  await hold('z')
+  await hold('z')
+  expect(status()).toBe('2 settings changed, all saved.')
+  await hold('s')
+  expect(sent).toEqual([])
+
+  const search = labelled('Search all settings')
+  expect(await hold('f')).toBe(true)
+  expect(document.activeElement).toBe(search)
+  // What somebody types is taken back by the field itself.
+  expect(await hold('z')).toBe(false)
+
+  const size = labelled('Size, as a number') as HTMLInputElement
+  await act(async () => size.focus())
+  await type(size, '2')
+  await hold('s')
+  expect(sent).toHaveLength(1)
+  expect(document.activeElement).toBe(size)
+})
+
 test('without a change there is nothing to save', async () => {
   const mods = structuredClone(MODS)
   for (const { pages } of mods.mods)
@@ -2373,6 +2418,16 @@ test('a mod with few settings that explains none has no search and no hint', asy
   await press('Quiet Rain2')
   expect(document.querySelector('.at-logbar [type=search]')).toBe(null)
   expect(text('.at-told')).toBe('')
+})
+
+test('if a mod says nothing about its settings, its page has the room', async () => {
+  const mods = structuredClone(MODS)
+  for (const setting of mods.mods[1].pages.flatMap(({ settings }) => settings))
+    Object.assign(setting, { help: '', default: null, place: 'plugin' })
+  await open({ mods })
+  expect(document.querySelector('.at-told')).not.toBeNull()
+  await press('Quiet Rain2')
+  expect(document.querySelector('.at-told')).toBeNull()
 })
 
 test('the line below a page says what the setting under the pointer is for', async () => {

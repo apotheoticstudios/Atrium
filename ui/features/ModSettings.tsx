@@ -13,7 +13,7 @@ import {
   type CSSProperties,
   type SyntheticEvent,
 } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import type { DeploymentState } from '../deployment'
 import { keep, read, useKept } from '../kept'
 import {
@@ -503,6 +503,8 @@ export function ModSettings({
   /** They are still there after the window was closed. */
   const [drafts, setDrafts] = useState(() => draftsOf(profile.id))
   const latest = useRef(drafts)
+  /** What the drafts were before each change, for Ctrl+Z. */
+  const past = useRef<Drafts[]>([])
   /** There was room to keep them. */
   const fits = useRef(true)
   /** Everything that changed since the window opened. It stays where it is, so that no line jumps. */
@@ -622,6 +624,7 @@ export function ModSettings({
     setDrafts(latest.current)
   }
   const set = (some: [key: string, draft: Draft, isSaved: boolean][]) => {
+    past.current.push(latest.current)
     put((drafts) => {
       const next = { ...drafts }
       for (const [key, draft, isSaved] of some) {
@@ -646,9 +649,43 @@ export function ModSettings({
       ]),
     )
   const undo = () => {
+    past.current.push(latest.current)
     put(() => ({}))
     setRefused(new Map())
   }
+  const shortcut = useRef((_: KeyboardEvent) => {})
+  // As everywhere: Ctrl+F searches, Ctrl+S saves, and Ctrl+Z takes back one change after the other.
+  shortcut.current = (e) => {
+    const at = document.activeElement as HTMLElement
+    const isOver = at.closest('dialog:not(.at-bench)')
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || isOver) return
+    const key = e.key.toLowerCase()
+    // A text that somebody types has its own.
+    if (key === 'z' && at.matches('input:not([type=range], [type=color])')) return
+    if (!['f', 's', 'z'].includes(key)) return
+    e.preventDefault()
+    const bench = document.querySelector('.at-bench')!
+    if (key === 'f') {
+      const search = bench.querySelector<HTMLInputElement>('nav [type=search]')
+      search?.focus()
+      search?.select()
+    } else if (key === 's') {
+      // What is typed counts when the field is left.
+      flushSync(() => at.blur())
+      bench.querySelector<HTMLButtonElement>('footer .primary')?.click()
+      at.focus({ preventScroll: true })
+    } else {
+      const last = state ? undefined : past.current.pop()
+      if (!last || !files) return
+      put(() => cleaned(last, files))
+      setRefused(new Map())
+    }
+  }
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => shortcut.current(e)
+    document.addEventListener('keydown', press)
+    return () => document.removeEventListener('keydown', press)
+  }, [])
   const flip = (key: string, on: boolean) => {
     const own: Parameters<typeof set>[0] = [[key, { on }, on === isOn(files!, key)]]
     const take = drafts[TAKE]
@@ -659,6 +696,7 @@ export function ModSettings({
   }
 
   function saveAll() {
+    past.current = []
     const work = saveNow().finally(() => RUNNING.delete(profile.id))
     RUNNING.set(profile.id, work)
   }
@@ -1370,6 +1408,13 @@ export function ModSettings({
   }
   const isOpen = (menu: ModMenu, setting: ModSetting) =>
     isSetting(setting) && !isFixed(setting) && valueOf(menu, setting) === null
+  /** Whether anything is known about a setting of this mod, besides its name. */
+  const explains = open?.menu.pages.some(({ settings }) =>
+    settings.some(
+      (one) =>
+        one.default !== null || helpOf(one) || one.why || one.needs || isOpen(open.menu, one),
+    ),
+  )
   /** What the line below a page says about one of its settings, or before anybody points at one. */
   const about = (key: string) => {
     const line = byId.get(key)
@@ -1496,7 +1541,14 @@ export function ModSettings({
       buttons={
         <>
           {waiting.length > 0 && (
-            <button className="at-btn t-strong" disabled={!!state} onClick={undo}>
+            <button
+              className="at-btn t-strong"
+              disabled={!!state}
+              {...hint(
+                waiting.length > 1 ? 'All of them. Ctrl+Z takes back only the last' : undefined,
+              )}
+              onClick={undo}
+            >
               Undo changes
             </button>
           )}
@@ -1660,7 +1712,7 @@ export function ModSettings({
         </>
       }
     >
-      <Told of={open && !hits && !open.menu.damaged ? about : undefined}>
+      <Told of={explains && !hits && !open!.menu.damaged ? about : undefined}>
         {/* A new one for each page, so that it starts at its top. */}
         <section
           className="at-pane at-mcm"
