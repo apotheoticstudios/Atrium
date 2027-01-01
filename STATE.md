@@ -17,7 +17,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nobody.
+- Resolution of Skyrim, 2027-01-01: a line in Settings, applied right before the start. Files: in `crates/storage/src` `handover.rs` with its tests, the new `screen.rs`, `mod` in `lib.rs`, `RunGame` in `launcher.rs`, one request in `requests.rs`; in `src-tauri` `launcher.rs`, `runs.rs`, `logs.rs`, `capabilities/main.json`; in `ui` `features/Settings.tsx`, `features/IniSettings.tsx`, `launcher.ts`, `requests.ts`, `main.tsx`, `play` in `App.tsx`, and a new test.
 
 ## Hands-on queue for Codex
 
