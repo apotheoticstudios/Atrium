@@ -1031,6 +1031,32 @@ test('followers stand together by their names', async () => {
   expect(followers()).toBeUndefined()
 })
 
+test('a person whose mod gave them another number keeps their choice', async () => {
+  let people = ['Hilde', 'Guard']
+  let end = ''
+  const npcs = () =>
+    people.map((name, n) => ({
+      ...{ ...person(name), id: `0x${name}${end}${end && n}`, woman: true, other_records: [] },
+    }))
+  const sent = await made(() => ({ ...TWO, plan: { ...TWO.plan!, npcs: npcs() } }))
+  for (const name of people) {
+    await find(name.toLowerCase())
+    await press(name)
+    await press(`Choose a look: ${name}`)
+    await choose(`Shape of ${name}`, 'Slim')
+    await looked()
+  }
+  const ids = () => sent.at(-1)!.rules.map(({ who }) => who.npcs)
+  expect(ids()).toEqual([['0xGuard'], ['0xHilde']])
+  // Of two guards, nobody knows which one it was.
+  people = ['Hilde', 'Guard', 'Guard']
+  end = 'New'
+  await press('Your character')
+  await choose('Shape of your character', 'Slim')
+  await until(() => ids().flat().includes('0xHildeNew0'))
+  expect(ids()).toEqual([['0xGuard'], ['0xHildeNew0']])
+})
+
 test('one person can get a look without one for everybody', async () => {
   const sent = await made(() => TWO)
   await find('hilde')

@@ -170,6 +170,11 @@ export function Looks({
   const none = error.startsWith('Atrium cannot read your choices.') ? NONE : all
   const acts = { maker, none, idle: nothing && !is?.saved, off, deploy }
   const { lines, dressed } = useMemo(() => inOrder(is), [is])
+  useEffect(() => {
+    if (!is || looking || saving) return
+    const rules = foundAgain(all.rules, lines)
+    if (rules.some((rule, n) => rule !== all.rules[n])) maker.choose({ ...all, rules })
+  }, [is, looking, saving])
   const pictures = usePictures(async (textures) => {
     const all = await maker.tattoos(textures)
     return all.map(({ file, why }) => ({ women: file, men: null, why }))
@@ -1749,6 +1754,20 @@ function summary(is: Answer, { presets, skins, paints, chance, stay }: LooksRule
   ].join('. ')
 }
 
+/** Another version of a mod can give its people other numbers. Whoever has a choice of their own is
+ * found again by their name then, if only one adult has it. */
+function foundAgain(rules: LooksRule[], all: Gets[]) {
+  const idsOf = ({ id, other_records = [] }: Gets) => [id, ...other_records]
+  const there = new Set(all.flatMap(idsOf))
+  const chosen = new Set(rules.flatMap(({ who }) => who.npcs ?? []))
+  return rules.map((rule) => {
+    if (!rule.who.npcs || rule.who.npcs.some((id) => there.has(id))) return rule
+    const same = all.filter(({ name }) => name === rule.name)
+    const npcs = [...new Set(same.flatMap(idsOf))]
+    const isOne = sizeOf(same) === 1 && !npcs.some((id) => chosen.has(id))
+    return isOne ? { ...rule, who: { npcs } } : rule
+  })
+}
 /** They roll once more. After as many times as the program counts, it is the first look again. */
 function anew(all: Gets[], again: LooksRules['again'] = {}) {
   const next = { ...again }
