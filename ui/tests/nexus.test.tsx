@@ -1,5 +1,5 @@
 import { act } from 'react'
-import { expect, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import type { AppProps } from '../App'
 import type { Dispatch, Offer } from '../types'
 import { add, app, button, column, dispatch, installed, key, labelled, library } from './app'
@@ -214,6 +214,72 @@ test('a description is only ever text', async () => {
   await press('Pines')
   await wait(250)
   expect(text('.at-page h2')).toBe('Mod 5')
+})
+
+test('arrows go through the pictures of a description, without its banners', async () => {
+  const at = (name: string) => `https://staticdelivery.nexusmods.com/${name}.png`
+  const sizes: Record<string, [number, number]> = {
+    wide: [1000, 333],
+    shot: [999, 333],
+    small: [299, 299],
+    tall: [300, 900],
+    late: [1600, 900],
+  }
+  const asked: HTMLImageElement[] = []
+  vi.stubGlobal('Image', function () {
+    asked.push({} as HTMLImageElement)
+    return asked.at(-1)
+  })
+  onTestFinished(() => void vi.unstubAllGlobals())
+  const arrive = (name: string) =>
+    act(async () => {
+      const own = asked.find(({ src }) => src === at(name))!
+      const [naturalWidth, naturalHeight] = sizes[name]
+      Object.assign(own, { naturalWidth, naturalHeight }).onload!(new Event('load'))
+    })
+  const images = (names: string[]) => names.map((name) => `[img]${at(name)}[/img]`).join('\n')
+  const own = nexus({
+    details: async (id) =>
+      details(id, { description: id === 1 ? images([...Object.keys(sizes), 'broken']) : '' }),
+  })
+  await browse(own)
+  const shown = () => query<HTMLImageElement>('.at-gallery img')
+  const buttons = () => document.querySelectorAll('.at-gallery button').length
+  // The others wait until the picture of the page is there.
+  expect([asked.length, buttons(), shown().src]).toEqual([0, 0, at('a')])
+  const first = shown()
+  await act(async () => first.dispatchEvent(new Event('load')))
+  expect(asked.map(({ src }) => src)).toEqual(['a', ...Object.keys(sizes), 'broken'].map(at))
+  expect(asked.every(({ referrerPolicy }) => referrerPolicy === 'no-referrer')).toBe(true)
+  for (const name of ['wide', 'small']) await arrive(name)
+  expect(buttons()).toBe(0)
+  for (const name of ['tall', 'shot']) await arrive(name)
+  expect([text('.at-gallery .count'), shown() === first]).toEqual(['1 / 3', true])
+
+  await press('Next picture')
+  await press('Next picture')
+  expect([shown().src, shown().className]).toEqual([at('tall'), 'big whole'])
+  // One that arrives later does not move the picture that is shown.
+  await arrive('late')
+  expect([shown().src, text('.at-gallery .count')]).toEqual([at('tall'), '3 / 4'])
+  const next = button('Next picture')!
+  next.focus()
+  await key(next, 'ArrowRight')
+  await key(next, 'ArrowRight')
+  expect([shown().src, shown().className, text('.at-gallery .count')]).toEqual([
+    at('a'),
+    'big',
+    '1 / 4',
+  ])
+  await key(next, 'ArrowLeft')
+  expect(shown().src).toBe(at('late'))
+  expect([document.activeElement, text('.at-page h2')]).toEqual([next, 'Mod 1'])
+
+  await act(async () => document.querySelectorAll<HTMLElement>('.hit')[1].click())
+  await settle()
+  expect([text('.at-page h2'), shown().src, buttons()]).toEqual(['Mod 2', at('a'), 0])
+  // Whatever was still loading stops.
+  expect(asked.every(({ src, onload }) => !src && !onload)).toBe(true)
 })
 
 test('Install downloads with Premium, and the mod is then in the library and the profile', async () => {

@@ -168,6 +168,14 @@ const ENTITIES: Record<string, string> = {
   apos: "'",
   nbsp: ' ',
 }
+/** From the hosts that the CSP of the window allows. Anything can stand behind the address. */
+const PICTURE =
+  /(?:\[img\b[^[:]*?|<img\b[^<>]*?\ssrc\s*=[\s"']*)(https:\/\/(?:staticdelivery|images|media)\.nexusmods\.com\/[^\s"'<>[\]]+\.(?:png|jpe?g|gif|webp))/gi
+/** The picture of a page, then those in its description. The API has no others. */
+export function pictures(first: string | null, description: string): string[] {
+  const own = Array.from(description.matchAll(PICTURE), ([, at]) => at)
+  return [...new Set(first ? [first, ...own] : own)].slice(0, 12)
+}
 /** The paragraphs of a description, which has forum codes and HTML in it. */
 export function plain(text: string): string[] {
   return text

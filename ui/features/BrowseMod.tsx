@@ -7,7 +7,8 @@ import type { Choice, Option } from './advice'
 import { date } from './BrowseFilters'
 import { Download, Get, Quick, stageOf } from './Downloads'
 import { failure } from './failure'
-import { bytes, isFile, nexusId, older, plain, short } from './format'
+import { bytes, isFile, nexusId, older, pictures, plain, short } from './format'
+import { Gallery } from './Gallery'
 import { hint } from './Hint'
 import {
   aboutFile,
@@ -125,6 +126,8 @@ export function BrowseMod({
   const ready = details
   const mod = ready?.mod ?? listed
   const text = useMemo(() => plain(ready?.description ?? ''), [ready])
+  const picture = mod?.pictureUrl ?? null
+  const all = useMemo(() => pictures(picture, ready?.description ?? ''), [picture, ready])
   const files = ready?.files ?? []
   const main = pick(files, nexus.runtime)
   // Whoever sees another version than the page's should know why.
@@ -397,15 +400,7 @@ export function BrowseMod({
         {tab === 'Files' && ready && !files.length && <p className="t-body">No files.</p>}
         {tab === 'Details' && mod && (
           <>
-            {mod.pictureUrl && (
-              <img
-                key={mod.pictureUrl}
-                className="big"
-                src={mod.pictureUrl}
-                alt=""
-                referrerPolicy="no-referrer"
-              />
-            )}
+            <Gallery key={id} first={picture} all={all} />
             <h2 className="t-title">{mod.name ?? 'Mod ' + id}</h2>
             <p className="t-small muted">
               {/* A tag often has the name of the category. */}

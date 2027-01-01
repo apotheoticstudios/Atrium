@@ -3754,6 +3754,47 @@ p.at-fail2:not(.warning) {
   border-radius: var(--radius-md);
   object-fit: cover;
 }
+.at-gallery {
+  position: relative;
+}
+.at-gallery .whole {
+  background: var(--well);
+  object-fit: contain;
+}
+.at-gallery :is(.step, .count) {
+  position: absolute;
+  right: 8px;
+  box-sizing: border-box;
+  /* Only the contrast themes of Windows show it. */
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--sheet) 85%, transparent);
+  color: var(--ink);
+}
+.at-gallery .step {
+  top: calc(50% - 16px);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.at-gallery .step:first-of-type {
+  right: auto;
+  left: 8px;
+  rotate: 180deg;
+}
+.at-gallery .step:hover {
+  background: color-mix(in srgb, var(--ink) 11%, var(--sheet));
+}
+/* Inside of the button, so that it is clear on every picture. */
+.at-gallery .step:focus-visible {
+  outline-offset: -3px;
+}
+.at-gallery .count {
+  bottom: 8px;
+  padding: 1px 7px;
+}
 .at-page .body h3 {
   margin: 16px 0 4px;
   font-weight: 600;

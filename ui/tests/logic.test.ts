@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { changesOf, moved } from '../features/changes'
 import { byVersion, bytes, inferMetadata, newestFirst } from '../features/format'
 import { dependants } from '../features/Mods'
-import { isFile, nexusFile, nexusPage, older, plain, short } from '../features/format'
+import { isFile, nexusFile, nexusPage, older, pictures, plain, short } from '../features/format'
 import { active, ask, blank } from '../features/BrowseFilters'
 import { detailsOf } from '../features/Imports'
 import { families } from '../features/Library'
@@ -443,6 +443,22 @@ test('a description becomes plain paragraphs', () => {
     '<script>alert(1)</script> x [Optional] • &bogus;',
   ])
   expect(plain('')).toEqual([])
+})
+
+test('the pictures of a description come from Nexus Mods only, without what stands around them', () => {
+  const at = (name: string) => 'https://staticdelivery.nexusmods.com/mods/1704/images/' + name
+  const text = `[center][img]${at('1/a.png')}[/img][/center] [IMG=left]${at('b.JPG')}[/IMG]
+    [img=${at('c.jpeg')}] [img width=300] ${at('d.gif')}?width=9 [/img] <img alt="x: y" src='${at('e.webp')}'/>
+    [url=${at('link.jpg')}][img]${at('f.jpg')}][/img][/url] [img]${at('page.png')}[/img] [img]${at('b.JPG')}[/img]
+    [img]http://staticdelivery.nexusmods.com/g.png[/img] [img]https://i.imgur.com/h.png[/img]
+    [img]https://i.imgur.com/?${at('i.png')}[/img] [img]https://staticdelivery.nexusmods.com.evil.org/j.png[/img]
+    [img][/img] ${at('k.png')} [img]${at('no-picture')}[/img]`
+  const own = ['1/a.png', 'b.JPG', 'c.jpeg', 'd.gif', 'e.webp', 'f.jpg', 'page.png'].map(at)
+  expect(pictures(null, text)).toEqual(own)
+  expect(pictures(at('page.png'), text)).toEqual([at('page.png'), ...own.slice(0, -1)])
+  expect(pictures(null, '')).toEqual([])
+  const many = Array.from({ length: 20 }, (_, i) => `[img]${at(i + '.png')}[/img]`).join('')
+  expect(pictures(at('page.png'), many)).toHaveLength(12)
 })
 
 test('filters become a question for Nexus Mods and chips', () => {

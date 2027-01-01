@@ -699,6 +699,13 @@ const shapes = {
   changed: (
     <path d="M15.4 3.6a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L9 20l-5.4 1.4a.8.8 0 0 1-1-1L4 15z" />
   ),
+  /** The next of several pictures. The style sheet turns it around for the one before. */
+  next: (
+    <g transform="translate(-2.4 0) rotate(45 12 12)">
+      <rect x="6.5" y="6" width="11.5" height="4" rx="1" />
+      <rect x="14" y="6" width="4" height="11.5" rx="1" />
+    </g>
+  ),
   /** Back to what it was. */
   undo: (
     <path d="M9.5 3.2v4H14a6.9 6.9 0 0 1 0 13.800H7.5v-3.400H14a3.5 3.5 0 0 0 0-7H9.5v4a.8.8 0 0 1-1.300.6L2 9.5a.8.8 0 0 1 0-1.200l6.200-5.700a.8.8 0 0 1 1.300.6z" />
