@@ -3,34 +3,123 @@
 use super::{
     acquire, beside, browse, database, db, dialog,
     launcher::{confirm, open_local, starting},
-    library, places, reporter, work,
+    places, reporter, work,
 };
 use atrium_run::Start;
 use atrium_storage::{
     backups::{self, Backup},
-    place,
+    patient, place,
     requests::{Context, Pick, Request},
-    Failure,
+    Failure, Progress, Waiter,
 };
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Mutex, MutexGuard, PoisonError,
     },
+    thread,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter};
 
 /// Held by the one long request that `cancel_request` can stop.
 static LONG: Mutex<()> = Mutex::new(());
 static CANCEL: AtomicBool = AtomicBool::new(false);
+/// How many that somebody can stop wait for that one, and whether they shall give up.
+static QUEUED: AtomicUsize = AtomicUsize::new(0);
+static GIVE_UP: AtomicBool = AtomicBool::new(false);
 /// The folder of another manager that the user chose. The page never learns or sends it.
 static MANAGER: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 #[tauri::command]
 pub fn cancel_request() {
-    CANCEL.store(true, Ordering::Relaxed)
+    // What it waits for goes on.
+    let waits = QUEUED.load(Ordering::Relaxed) > 0;
+    let stop = if waits { &GIVE_UP } else { &CANCEL };
+    stop.store(true, Ordering::Relaxed)
+}
+
+/// Tells the windows with these titles what they wait for, until it is dropped.
+struct Waiting {
+    app: AppHandle,
+    windows: &'static [&'static str],
+    since: Instant,
+    told: bool,
+}
+/// The windows that wait.
+static TOLD: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+impl Waiting {
+    fn start(app: &AppHandle, windows: &'static [&'static str]) -> Self {
+        Self {
+            app: app.clone(),
+            windows,
+            since: Instant::now(),
+            told: false,
+        }
+    }
+    fn tell(&mut self) {
+        // Most are over in a moment.
+        if self.since.elapsed() < Duration::from_millis(300) {
+            return;
+        }
+        self.since = Instant::now();
+        let mut all = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        if !std::mem::replace(&mut self.told, true) {
+            all.extend(self.windows);
+        }
+        // What this said itself before it had to wait is not the reason.
+        let own = thread::current().id();
+        let what = super::now().clone().filter(|(of, _)| *of != own);
+        let what = what.map(|(_, progress)| progress);
+        let _ = self.app.emit("request-waiting", (&*all, what));
+    }
+}
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if !self.told {
+            return;
+        }
+        let mut all = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        for window in self.windows {
+            if let Some(at) = all.iter().position(|one| one == window) {
+                all.remove(at);
+            }
+        }
+        let _ = self.app.emit("request-waiting", (&*all, None::<Progress>));
+    }
+}
+/// Tries again for as long as something else is in the way, and nobody stops it.
+fn until<T>(
+    mut waiting: Waiting,
+    stops: impl Fn() -> bool,
+    get: impl Fn() -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    loop {
+        match get() {
+            Err(failure) if failure.code == "BUSY" => {
+                if stops() {
+                    return Err(Failure::new("CANCELLED", "Cancelled. Nothing was changed."));
+                }
+                waiting.tell();
+                thread::sleep(Duration::from_millis(50));
+            }
+            done => return done,
+        }
+    }
+}
+/// Waits for the long request that goes on now.
+fn in_line(waiting: Waiting, can_stop: bool) -> Result<MutexGuard<'static, ()>, Failure> {
+    if can_stop && QUEUED.fetch_add(1, Ordering::Relaxed) == 0 {
+        GIVE_UP.store(false, Ordering::Relaxed);
+    }
+    let stops = || can_stop && GIVE_UP.load(Ordering::Relaxed);
+    let long = until(waiting, stops, || acquire(&LONG));
+    if can_stop {
+        QUEUED.fetch_sub(1, Ordering::Relaxed);
+    }
+    long
 }
 
 /// Answers nothing if the user closes the dialog that some of these open.
@@ -67,7 +156,13 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
     let text = format!("{request:?}");
     let name = text.split([' ', '{']).next().unwrap_or_default().to_owned();
     work(name, move || {
-        let long = request.is_long().then(|| acquire(&LONG)).transpose()?;
+        let windows = request.windows();
+        let waits = !windows.is_empty();
+        let long = match request.is_long() {
+            true if waits => Some(in_line(Waiting::start(&app, windows), request.builds())?),
+            true => Some(acquire(&LONG)?),
+            false => None,
+        };
         if long.is_some() {
             CANCEL.store(false, Ordering::Relaxed);
         }
@@ -78,7 +173,12 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
         // waits itself for the checks that the page starts after every deployment.
         let _deployed = request
             .builds()
-            .then(|| library(&app).map(|_library| starting()))
+            .then(|| {
+                let stops = || CANCEL.load(Ordering::Relaxed);
+                until(Waiting::start(&app, windows), stops, || {
+                    db(&app).map(|_library| starting())
+                })
+            })
             .transpose()?;
         let looks = matches!(request, Request::LookAtManager);
         let moves = matches!(request, Request::MoveLibrary);
@@ -101,6 +201,17 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
         let answer = if moves {
             // Everything else has to use the new folder from then on.
             db(&app)?.answer(request, &context, progress)?
+        } else if waits {
+            let (app, is_long) = (app.clone(), long.is_some());
+            let mut store = beside(&app)?;
+            let waiter = move || -> Waiter {
+                let mut waiting = Waiting::start(&app, windows);
+                Box::new(move || {
+                    waiting.tell();
+                    !(is_long && CANCEL.load(Ordering::Relaxed))
+                })
+            };
+            patient(waiter, || store.answer(request, &context, progress))?
         } else {
             beside(&app)?.answer(request, &context, progress)?
         };

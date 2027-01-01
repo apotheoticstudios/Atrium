@@ -16,10 +16,12 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, File, TryLockError},
-    io::{ErrorKind, Read},
+    io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
         Mutex,
@@ -159,6 +161,26 @@ pub(super) fn directory(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Asked again and again while something waits, and dropped once that is over. Answers false if it
+/// shall not wait any longer.
+pub type Waiter = Box<dyn FnMut() -> bool>;
+thread_local! {
+    static PATIENCE: RefCell<Option<Rc<dyn Fn() -> Waiter>>> = const { RefCell::new(None) };
+}
+/// Whatever `work` does on this thread waits for the library if something else has it, where it
+/// would fail otherwise.
+pub fn patient<T>(waiter: impl Fn() -> Waiter + 'static, work: impl FnOnce() -> T) -> T {
+    struct End;
+    impl Drop for End {
+        fn drop(&mut self) {
+            PATIENCE.take();
+        }
+    }
+    PATIENCE.set(Some(Rc::new(waiter)));
+    let _end = End;
+    work()
+}
+
 // Serialize filesystem changes across app instances. Keep this lock until
 // cleanup finishes, including when an operation returns early.
 pub(super) fn lock(root: &Path) -> Result<File> {
@@ -176,18 +198,32 @@ pub(super) fn lock(root: &Path) -> Result<File> {
         .create(true)
         .truncate(false)
         .open(root.join("writer.lock"))?;
+    let try_it = || match guard.try_lock() {
+        Err(TryLockError::WouldBlock) => {
+            go_first();
+            Err(io::Error::from(ErrorKind::ResourceBusy))
+        }
+        done => Ok(done?),
+    };
     // On a Mac, a program that is just being started shares the lock for a moment.
-    let locked = || {
-        retry(|| match guard.try_lock() {
-            Err(TryLockError::WouldBlock) => {
-                go_first();
-                Err(ErrorKind::ResourceBusy.into())
+    let locked = || retry(try_it);
+    let mut result = if let Some(patience) = PATIENCE.with_borrow(Clone::clone) {
+        let mut waiter = patience();
+        loop {
+            match try_it() {
+                Err(error) if error.kind() == ErrorKind::ResourceBusy && !has_left(root) => {
+                    if !waiter() {
+                        return Err(unpack::CANCELLED);
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                done => break done,
             }
-            done => Ok(done?),
-        })
+        }
+    } else {
+        locked()
     };
     // A check that gives way can still have to finish reading a large file, and so can a mod.
-    let mut result = locked();
     while result.is_err() && (SPARE.load(Relaxed) > 0 || BRIEF.load(Relaxed) > 0) {
         result = locked();
     }

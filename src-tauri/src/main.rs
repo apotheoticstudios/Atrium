@@ -36,6 +36,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Mutex, MutexGuard, PoisonError, TryLockError,
     },
+    thread::{self, ThreadId},
     time::{Duration, Instant},
 };
 use tauri::{
@@ -184,13 +185,35 @@ async fn work<T: Send + 'static>(
             )
         })?
 }
+/// What Atrium does now and how far it is, for whoever waits for that. Of several, it is the one
+/// that said something last.
+static NOW: Mutex<Option<(ThreadId, Progress)>> = Mutex::new(None);
+fn now() -> MutexGuard<'static, Option<(ThreadId, Progress)>> {
+    NOW.lock().unwrap_or_else(PoisonError::into_inner)
+}
+/// The one of a thread, until it is dropped.
+struct Doing(ThreadId);
+impl Doing {
+    fn says(&self, progress: &Progress) {
+        // One that waits itself is in nobody's way.
+        if progress.stage != "Waiting for the library" {
+            *now() = Some((self.0, progress.clone()));
+        }
+    }
+}
+impl Drop for Doing {
+    fn drop(&mut self) {
+        now().take_if(|(id, _)| *id == self.0);
+    }
+}
+
 /// Passes progress on to the page, though not every one of thousands of files. Answers false
 /// once `cancel` is set, for as long as the operation can still stop.
 fn reporter<'a>(
     cancel: &'a AtomicBool,
     mut send: impl FnMut(Progress) + 'a,
 ) -> impl FnMut(Progress) -> bool + 'a {
-    let mut last = None;
+    let (mut last, doing) = (None, Doing(thread::current().id()));
     move |progress| {
         if progress.cancellable && cancel.load(Ordering::Relaxed) {
             return false;
@@ -199,6 +222,7 @@ fn reporter<'a>(
         let now = Instant::now();
         if last.is_none_or(|(sent, at)| sent != kind || now.duration_since(at).as_millis() >= 80) {
             last = Some((kind, now));
+            doing.says(&progress);
             send(progress);
         }
         true

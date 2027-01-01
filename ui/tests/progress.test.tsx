@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { Bench } from '../features/Bench'
 import { Notice, type Note } from '../features/Notice'
 import { Progress, type ProgressRow } from '../features/Progress'
+import { hear } from '../waiting'
 import './app'
 
 const row = (more: Partial<ProgressRow>): ProgressRow => ({
@@ -82,6 +83,37 @@ test('the window of a tool shows that something goes on, and how far it is if th
     expect(await bars(50, children)).toEqual(['50'])
     expect(await bars(false, children)).toEqual([])
   }
+  await act(async () => root.unmount())
+})
+
+test('the window of a tool says what it waits for, and goes on by itself', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const window = { title: 'Tool', state: 'Looking', works: true, close: () => {} }
+  const line = async (...next: Parameters<typeof hear>) => {
+    await act(async () => hear(...next))
+    const bar = host.querySelector('[role=progressbar]')
+    return [host.querySelector('[role=status]')!.textContent, bar?.getAttribute('aria-valuenow')]
+  }
+  const stage = (stage: string, done = 0, total = 0) => ({ stage, done, total, cancellable: true })
+  await act(async () => root.render(<Bench {...window} />))
+  expect(await line([['Tool'], null])).toEqual([
+    'Waiting until Atrium is done with something else',
+    null,
+  ])
+  expect(await line([['Tool'], stage('Building outfits', 455, 1820)])).toEqual([
+    'Waiting: Building outfits, 455 of 1,820',
+    '25',
+  ])
+  // That one counts bytes.
+  expect(await line([['Tool'], stage('Verifying shared file', 5 * MB, 20 * MB)])).toEqual([
+    'Waiting: Verifying shared file, 25%',
+    '25',
+  ])
+  expect(await line([['Tool'], stage('Saving profile')])).toEqual(['Waiting: Saving profile', null])
+  // Another window waits.
+  expect(await line([['Other'], stage('Saving profile')])).toEqual(['Looking', null])
+  expect(await line([[], null])).toEqual(['Looking', null])
   await act(async () => root.unmount())
 })
 

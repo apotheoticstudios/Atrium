@@ -513,6 +513,36 @@ impl Request {
                 | Self::ChangeBack { .. }
         )
     }
+    /// The titles of the windows that ask for it, for the tools for outfits, clothing, looks and
+    /// settings. What these ask for waits for whatever else Atrium does, and then goes on.
+    pub fn windows(&self) -> &'static [&'static str] {
+        match self {
+            Self::ModSettings { .. }
+            | Self::OtherSettings { .. }
+            | Self::SetModSettings { .. }
+            | Self::SetInSaves { .. }
+            | Self::SaveModSettings { .. } => &["Mod settings"],
+            Self::Outfits { .. }
+            | Self::OutfitModel { .. }
+            | Self::OutfitFigures { .. }
+            | Self::BuildOutfits { .. }
+            | Self::KeepOutfits { .. }
+            | Self::LastOutfits { .. } => &["Outfit builder"],
+            Self::Clothing { .. }
+            | Self::ClothingPictures { .. }
+            | Self::ClothingModel { .. }
+            | Self::OutfitNames { .. }
+            | Self::KeepClothing { .. } => &["NPC clothing"],
+            Self::Looks { .. }
+            | Self::TattooPictures { .. }
+            | Self::ShapeFigures { .. }
+            | Self::KeepLooks { .. } => &["NPC looks"],
+            Self::Person { .. } => &["NPC clothing", "NPC looks"],
+            // A deploy brings what these tools made up to date.
+            Self::Update { .. } => &["Deploy"],
+            _ => &[],
+        }
+    }
     /// It builds outfits, which reads the deployed files for minutes.
     pub fn builds(&self) -> bool {
         matches!(self, Self::BuildOutfits { .. } | Self::Update { .. })

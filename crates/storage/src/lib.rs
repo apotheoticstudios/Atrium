@@ -44,7 +44,9 @@ mod update;
 pub use unpack::{is_archive, several};
 pub mod view;
 pub use bookmarks::Bookmark;
-pub use library::{Archive, ImportResult, LibraryFile, Metadata, NexusFile, Progress};
+pub use library::{
+    patient, Archive, ImportResult, LibraryFile, Metadata, NexusFile, Progress, Waiter,
+};
 pub mod report;
 pub mod requests;
 mod rows;

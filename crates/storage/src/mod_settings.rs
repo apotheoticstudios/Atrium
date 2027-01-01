@@ -1020,7 +1020,11 @@ mod tests {
     use super::*;
     use crate::{plugins::tests::World, runs::made_from, Action};
     use serde_json::json;
-    use std::time::Instant;
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::Instant,
+    };
 
     /// `examples/atrium-settings.rs`
     fn stand_in() -> Option<PathBuf> {
@@ -2227,7 +2231,32 @@ mod tests {
         let busy = library::lock(&world.store.1).unwrap();
         let refused = set(&mut world, "Lamp.ini", "fSize", Some("5")).unwrap_err();
         assert_eq!(refused.code, "LIBRARY_BUSY");
+        // A window of a tool waits for that instead, until it shall not wait any longer.
+        let refused = crate::patient(
+            || Box::new(|| false),
+            || set(&mut world, "Lamp.ini", "fSize", Some("5")).unwrap_err(),
+        );
+        assert_eq!(refused.code, "CANCELLED");
+        let (busy, asked) = (Rc::new(RefCell::new(Some(busy))), Rc::new(Cell::new(0)));
+        let asks = asked.clone();
+        let waiter = move || -> crate::Waiter {
+            let (busy, asks) = (busy.clone(), asks.clone());
+            Box::new(move || {
+                asks.set(asks.get() + 1);
+                // The other one is done.
+                if asks.get() == 3 {
+                    busy.take();
+                }
+                true
+            })
+        };
+        crate::patient(waiter, || {
+            set(&mut world, "Lamp.ini", "fSize", Some("5")).unwrap();
+        });
+        assert_eq!(asked.get(), 3);
+        let busy = library::lock(&world.store.1).unwrap();
+        let refused = set(&mut world, "Lamp.ini", "fSize", Some("6")).unwrap_err();
+        assert_eq!(refused.code, "LIBRARY_BUSY", "only what asks for it waits");
         drop(busy);
-        set(&mut world, "Lamp.ini", "fSize", Some("5")).unwrap();
     }
 }

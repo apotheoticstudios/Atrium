@@ -8,6 +8,7 @@ import {
   type RefCallback,
 } from 'react'
 import { Arrow, Icon, type IconName } from '../icons'
+import { useWaiting } from '../waiting'
 import { Dialog } from './Dialog'
 import { Track } from './Downloads'
 import { same } from './dress'
@@ -61,10 +62,13 @@ export function Bench({
     const next = line?.querySelector<HTMLElement>(':is(input, select, button):not(:disabled)')
     ;(next ?? main.current)?.focus({ preventScroll: true })
   })
-  const bar = works !== false && <Track name="Progress" at={works === true ? undefined : works} />
+  // It goes on by itself after that.
+  const waiting = useWaiting(title)
+  const at = waiting ? (waiting.at ?? true) : works
+  const bar = at !== false && <Track name="Progress" at={at === true ? undefined : at} />
   const line = (
     <p className="t-body" role="status">
-      {state}
+      {waiting?.text ?? state}
     </p>
   )
   return (
@@ -81,7 +85,7 @@ export function Bench({
         <div className="none">
           {line}
           {bar}
-          {works === true && (
+          {works === true && !waiting && (
             <p className="t-small muted at-late">This can take longer with many mods.</p>
           )}
           {buttons && <div className="row">{buttons}</div>}
