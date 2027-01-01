@@ -119,6 +119,20 @@ export function Outfits({
   }, [again])
   const [at, setAt] = useState<string>()
   const [wanted, setWanted] = useState('')
+  const { names: askNames } = outfits
+  const [called, setCalled] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (at !== ALL) return
+    let isHere = true
+    // They only help to find an outfit, so nothing is said if they cannot be read.
+    askNames().then(
+      (all) => isHere && setCalled(all),
+      () => {},
+    )
+    return () => {
+      isHere = false
+    }
+  }, [at, askNames])
   /** What was enabled or disabled on this page. It stays in its place, to take it back. */
   const [here, setHere] = useState<Piece[]>([])
   const { builds = [], failed = [], needed } = plan ?? {}
@@ -316,7 +330,7 @@ export function Outfits({
     if (one.fixed) return one.fixed
     if (isGone(one)) return one.bare ? 'Invisible in the game while disabled' : ''
     if (lost.has(one.set)) return `Failed. ${lost.get(one.set)}`
-    if (one.why) return `To build. ${allNew ? '' : REASONS[one.why].one}`.trim()
+    if (one.why) return allNew ? 'To build' : `To build. ${REASONS[one.why].one}`
     // The build itself is not in the game, whatever each outfit says.
     if ((needed && !changed) || !built.has(key)) return ''
     if (hiddenBy(one)) return `Overridden by ${hiddenBy(one)}`
@@ -333,6 +347,13 @@ export function Outfits({
     more: [mod, BODY.test(one.mesh) && 'Body mesh', stateOf(one)].filter(Boolean).join('. '),
     aside: canChange(one) && toggle(shown(one.set), [one]),
   })
+  /** The name from the game, if the other one does not have it already. */
+  const calledOf = ({ mesh, set }: Piece) => {
+    const name = called[mesh.toLowerCase().replace(/(_[01])?(\.nif)?$/, '')]
+    return name && !shown(set).toLowerCase().includes(name.toLowerCase())
+      ? `In the game: ${name}`
+      : ''
+  }
   const ownBodies = plan.noFiles?.filter((mesh) => OWN_BODY.test(mesh)) ?? []
   const noFiles = plan.noFiles?.filter((mesh) => !OWN_BODY.test(mesh)) ?? []
   /** Nothing can be built for these, so only a search finds them here. */
@@ -413,7 +434,9 @@ export function Outfits({
         icon: 'outfits',
         about:
           'If one looks wrong in the game, the line below its name says what Atrium knows. Disabled outfits keep the shape their mod gave them.' +
-          (known > FEW ? ' You can also search for words such as boots, new or failed.' : ''),
+          (known > FEW
+            ? ' Search finds them by their names in the game too, and by words such as boots, new or failed.'
+            : ''),
         size: all.filter((one) => !isGone(one)).length,
         lines: [],
       },
@@ -751,8 +774,8 @@ export function Outfits({
               all={wanted.trim() ? [...all, ...others()] : all}
               wanted={wanted}
               isGone={isGone}
-              stateOf={stateOf}
-              lineOf={lineOf}
+              stateOf={(one) => `${calledOf(one)}\n${stateOf(one)}`}
+              lineOf={(one) => lineOf(one, calledOf(one))}
               toggle={(name, those) => {
                 const own = those.filter(canChange)
                 return own.length > 0 && toggle(name, own)

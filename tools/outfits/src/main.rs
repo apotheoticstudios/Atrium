@@ -455,15 +455,17 @@ fn no_change(plan: &mut Plan) {
         let bodies = build.sets.iter().filter(|set| plan::is_body(set));
         let mut known: HashSet<_> = bodies.flat_map(moved).collect();
         known.extend(values.into_keys());
-        let unsure = plan.guessed.iter_mut();
-        for doubt in unsure.filter(|doubt| doubt.why == plan::UNSURE) {
+        plan.guessed.retain_mut(|doubt| {
             let is_it = |set: &&Set| Some(&set.output) == doubt.mesh.as_ref();
             let set = build.sets.iter().find(is_it);
-            if set.is_some_and(|set| moved(set).is_disjoint(&known)) {
-                doubt.why =
-                    "your shape does not change it, since it was not made for your body".into();
-            }
-        }
+            let still = set.filter(|set| moved(set).is_disjoint(&known));
+            let Some(set) = still.filter(|_| doubt.why == plan::UNSURE) else {
+                return true;
+            };
+            doubt.why = "your shape does not change it, since it was not made for your body".into();
+            // No shape moves hands, feet and heads much, so these are fine as they are.
+            matches!(parts::part(&set.output, &set.name), None | Some("body"))
+        });
     }
 }
 

@@ -310,6 +310,12 @@ export function useOutfits({
         answers: sent(choice),
         mesh,
       }),
+    /** What they are called in the game, by their meshes. */
+    names: useCallback(
+      () => desk!.ask('outfitNames', { target: { id: profile!, revision: 0 } }),
+      // Only a deploy can change them.
+      [desk, profile, deployed],
+    ),
     build: () => void (done ? work() : deploy(work)),
     restore: () => void (done ? back() : deploy(back)),
     /** What is finished stays, so the next build only does the rest. */

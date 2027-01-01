@@ -238,6 +238,8 @@ export type Answers = {
   outfits: Outfits
   /** The outfit with this `mesh` in 3D, as the next build makes it. */
   outfitModel: ClothingModel
+  /** What a thing with this mesh is called in the game. The paths are in small letters. */
+  outfitNames: Record<string, string>
   /** Builds what has changed and then says the same as `outfits`. With `bodySlide` the desktop asks
    * first whether that may start for the rest, and nothing comes back after a no. */
   buildOutfits: Outfits | null

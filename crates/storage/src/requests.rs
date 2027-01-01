@@ -231,6 +231,10 @@ pub enum Request {
         answers: outfits::Answers,
         mesh: String,
     },
+    /// What the outfits are called in the game, by their meshes.
+    OutfitNames {
+        target: Target,
+    },
     /// Builds what has changed. `KeepOutfits` then makes a mod of it. With `body_slide` the desktop
     /// asks whether that may start, for the outfits that nothing else can build.
     BuildOutfits {
@@ -680,6 +684,9 @@ impl Store {
             } => {
                 let programs = [outfits::PROGRAM, clothing::PROGRAM].map(|own| own.find());
                 self.outfit_model(programs, &target, &answers, &mesh)?
+            }
+            Request::OutfitNames { target } => {
+                json!(self.outfit_names(clothing::PROGRAM.find(), &target)?)
             }
             Request::BuildOutfits {
                 target, answers, ..

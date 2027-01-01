@@ -355,7 +355,7 @@ const PLAN: Outfits = {
 }
 type Sent = { type: string; answers?: OutfitAnswers }
 /** The page with this plan. A build waits until `answer` is called. */
-async function show(plan: Outfits | string, first = true) {
+async function show(plan: Outfits | string, first = true, called?: Record<string, string>) {
   const sent: Sent[] = []
   let answer = (_: Outfits | { code: string; message: string } | null) => {}
   const ask = (async (type: string, body: { answers: Sent['answers'] }) => {
@@ -374,6 +374,10 @@ async function show(plan: Outfits | string, first = true) {
     if (type === 'clothingPictures') {
       const { things } = body as unknown as { things: string[] }
       return things.map((id) => ({ id, women: /[>+]/.test(id) ? `data:,${id}` : undefined }))
+    }
+    if (type === 'outfitNames') {
+      if (!called) throw { code: 'CLOTHING', message: 'It broke.' }
+      return called
     }
     if (type === 'clothingModel' || type === 'outfitModel') {
       sent.push({ type, answers: body.answers })
@@ -745,6 +749,30 @@ test('an outfit that Atrium fitted without BodySlide files has a name, and can b
   await go('All outfits')
   await flip(name)
   expect(sent.at(-1)!.answers!.leave).toEqual([mesh])
+})
+
+test('an outfit is found by its name in the game', async () => {
+  const piece = (set: string) => {
+    return { set, mesh: `Meshes\\${set}`, mod: 'Robes', body: '3BA' }
+  }
+  const pieces = [piece('Tunic'), piece('CT77 Ebony Mail')]
+  const plan = { ...PLAN, guessed: [], pieces, noFiles: ['meshes\\odd_1.nif'] }
+  const called = {
+    'meshes\\tunic': 'Fine Clothes',
+    'meshes\\ct77 ebony mail': 'Ebony Mail',
+    'meshes\\odd': 'Odd Hat',
+  }
+  await show(plan, true, called)
+  const [, ...all] = await lines('All outfits')
+  expect(all.map((one) => one.slice(0, 2))).toEqual([
+    // Its own name says it already.
+    ['CT77 Ebony Mail', 'Up to date'],
+    ['Tunic', 'In the game: Fine Clothes. Up to date'],
+  ])
+  // Without the names all else is there.
+  await show(plan, false)
+  const [, , tunic] = await lines('All outfits')
+  expect(tunic!.slice(0, 2)).toEqual(['Tunic', 'Up to date'])
 })
 
 test('each outfit says in one sentence how it is, and why a build is needed', async () => {

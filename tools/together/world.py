@@ -280,8 +280,9 @@ mods = [
     clothes('Warm Coats', [('Warm Coat', BODY, CLOTH, 0, 5, POOR, 0)]),
     ('Coats for Farmers', {'Coats for Farmers_DISTR.ini': b'Outfit = 0xE00~Warm Coats.esp|NONE|0x2005~Skyrim.esm\n'}),
     # Two mods with the same names, one for women and one for men. The second needs BodySlide itself.
-    ('Workwear for 3BA', {TOOL + 'SliderSets/Workwear 3BA.osp': slider_sets('', [(name, mesh(name) + 'f', mesh(name)) for name in WORK]), **shapes(WORK)}),
-    ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(name, mesh(name), mesh(name)) for name in WORK], more='<RemovedSlider name="x"/>')}),
+    # In the game these are called something else.
+    ('Workwear for 3BA', {TOOL + 'SliderSets/Workwear 3BA.osp': slider_sets('', [(f'Farmer {n}', mesh(name) + 'f', mesh(name)) for n, name in enumerate(WORK)]), **shapes(WORK)}),
+    ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(f'Farmer {n}', mesh(name), mesh(name)) for n, name in enumerate(WORK)], more='<RemovedSlider name="x"/>')}),
     # A follower with a body of its own, which no slider changes.
     ('Mira - A Follower', {f'meshes/actors/character/mira/femalebody_{weight}.nif': meshes(['Mira'])['Mira'] for weight in (0, 1)}),
     ('Faster HDT-SMP', {'SKSE/Plugins/hdtSMP64.dll': b'made up'}),

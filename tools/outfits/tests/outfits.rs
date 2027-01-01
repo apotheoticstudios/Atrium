@@ -1689,6 +1689,8 @@ fn sliders_tell_the_body_if_no_name_does() {
             robe("m Men", &ten[1..]),
             // Both have one of them, and only the men have the other.
             robe("n", &["Arms", "Chest"]),
+            // No shape moves feet, so there is nothing to look at.
+            strange("o", "meshes\\shop", "sandals"),
         ],
     );
     data.presets(&[
@@ -1716,12 +1718,14 @@ fn sliders_tell_the_body_if_no_name_does() {
         "j of the body",
         "k for CBBE",
         "l GangMen",
+        "o",
     ];
     assert_eq!(data.chosen("CBBE"), women, "{text}");
     assert_eq!(data.chosen("HIMBO"), ["HIMBO Body", "b", "m Men", "n"]);
     assert_eq!(unsure(&text), "d", "{text}");
     // They have nothing that the shape could move.
     assert_eq!(such(&text, "your shape does not change it"), "eh", "{text}");
+    assert!(!text.contains("  o: "), "{text}");
 
     // BHUNP has the sliders of CBBE too, so they do not tell which of the two it is.
     bodies("BHUNP Body");

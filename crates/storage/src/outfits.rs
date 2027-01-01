@@ -1,7 +1,7 @@
 //! Clothing in the shape of the body, which the program `atrium-outfits` builds with the BodySlide
 //! of the profile. It is not a part of Atrium. Without it, the page for that is not there.
 use crate::{
-    check,
+    check, clothing,
     deployment::free,
     helper::Helper,
     library, logs,
@@ -229,6 +229,20 @@ impl Store {
             return Ok(json!({ "why": "can only be shown after the build" }));
         }
         self.clothing_model(clothing, target, mesh, true, Some(&file))
+    }
+
+    /// What a thing with one of these meshes is called in the game, by the path of the mesh in small
+    /// letters. Nothing without the program for clothing, which reads the plugins.
+    pub(crate) fn outfit_names(
+        &mut self,
+        clothing: Option<PathBuf>,
+        target: &Target,
+    ) -> Result<HashMap<String, String>> {
+        let Some(program) = clothing else {
+            return Ok(HashMap::new());
+        };
+        let ready = self.ready_for(&clothing::PROGRAM, program, target, false)?;
+        ready.parse(&ready.ask(ready.command("names"))?)
     }
 
     /// The meshes of the last build that are not in the game, since the file of another mod wins, and
@@ -693,7 +707,10 @@ fn plain(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{plugins::tests::World, Action};
+    use crate::{
+        plugins::tests::{plugin, World},
+        Action,
+    };
 
     const IRON: &str = "meshes/iron/robe_1.nif";
     const SILK: &str = "meshes/silk/robe_1.nif";
@@ -841,6 +858,19 @@ mod tests {
         assert_eq!(ask(mesh, "Mine"), json!({ "why": "is not there" }));
         let unknown = json!({ "why": "can only be shown after the build" });
         assert_eq!(ask("meshes\\strange", "Other"), unknown);
+    }
+
+    #[test]
+    fn outfits_have_their_names_from_the_game() {
+        let mut world = world();
+        world.add("Gowns", &[("Gowns.esp", &plugin(0, &["Skyrim.esm"]))]);
+        deploy(&mut world);
+        let target = world.target();
+        let mut ask = |program| world.store.outfit_names(program, &target).unwrap();
+        // The stand-in has a gown for each active plugin.
+        let names = ask(crate::helper::stand_in("atrium-clothing"));
+        assert_eq!(names["meshes\\gowns.esp"], "Gown");
+        assert!(ask(None).is_empty());
     }
 
     #[test]
