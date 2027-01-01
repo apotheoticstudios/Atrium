@@ -2011,7 +2011,7 @@ export function Clothing({
             {worn
               ? `For ${people(worn)}`
               : mod.not_for_adults
-                ? 'Made for children or very small people, so nobody else gets it'
+                ? 'Nobody else gets it by itself: a child or a very small person wears some of it'
                 : isOnly
                   ? `Only ${people(mod.worn)} may wear it, because of the mod itself`
                   : owners.length && !owners.includes(undefined)

@@ -1091,6 +1091,13 @@ test('clothes that some people wear already can be for all others too', async ()
   await looked()
   expect(sent.at(-1)!.also).toEqual(['Shop.esp'])
   await open('Your mods')
+  const [ofChild, ofOne] = ['Small', 'Hilde'].map((name) =>
+    wardrobe().find(([mod]) => mod === name),
+  )
+  expect(ofChild).toContain(
+    'Nobody else gets it by itself: a child or a very small person wears some of it',
+  )
+  expect(ofOne).toContain('Made for Hilde')
   await press('Shop')
   expect(text('.at-pane')).toContain('The mod itself gives its clothes to 2 people.')
   await press('For all others too')
