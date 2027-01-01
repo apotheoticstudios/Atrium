@@ -247,7 +247,7 @@ const Shown = ({
   if (setting.kind !== 'color' || !value) return words
   return (
     <>
-      <i className="patch" style={{ backgroundColor: String(value) }} />
+      <i className="patch" style={{ backgroundColor: String(value).slice(0, 7) }} />
       {!short && words}
     </>
   )
@@ -291,6 +291,17 @@ const withoutCodes = (help: string) =>
 const NUMBER = /(^|[\s,;(|/])-?\d+\s*(?:[=-]>|[=:)–—-])\s*/g
 const letters = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase()
 const OFF_ON = /^((off|on|no|yes|false|true|disabled?|enabled?)\W*)+$/i
+/** As in `Follows you, 0 = off, 1 = on`, which every switch is. In a sentence of its own, its dot
+ * belongs to it. */
+const SWITCH = (() => {
+  const is = (number: number, words: string) =>
+    `${number}\\s*(?:[=-]>|[=:–—-])\\s*(?:${words}|${number ? 'enabled?' : 'disabled?'})`
+  const [off, on] = [is(0, 'off|no|false'), is(1, 'on|yes|true')]
+  const gap = '[ \\t]*(?:[,;/|.]|or|and)?[ \\t]*'
+  const both = `(?:${off}${gap}${on}|${on}${gap}${off})\\b(?![ \\t]*\\()`
+  const alone = `(?<=^|[.!?][ \\t]+)${both}\\.?`
+  return RegExp(`${alone}|(?<![.!?\\s])[ \\t,;:([-]*\\b${both}[ \\t]*[)\\]]?`, 'gim')
+})()
 /** What a setting is for. Nobody needs the numbers behind a switch or a list, or its names twice. */
 export const helpOf = (setting: ModSetting) => {
   const isSwitch = setting.kind === 'toggle' && setting.place === 'plugin'
@@ -308,6 +319,7 @@ export const helpOf = (setting: ModSetting) => {
       lines
         .filter((line) => bare(line) === line || !OFF_ON.test(bare(line)))
         .join('\n')
+        .replace(SWITCH, '')
         .replace(
           /(^|[,;(]\s*)(?:\w+\s*=\s*)?([01])\s*[=:]\s+(?=\S)/gm,
           (_, before, number) => before + (number === '1' ? 'On: ' : 'Off: '),
@@ -327,6 +339,7 @@ export const helpOf = (setting: ModSetting) => {
           /\b(if|when) set to ([01])\b/gi,
           (_, when, number) => `${when} ${number === '1' ? 'on' : 'off'}`,
         )
+        .trim()
     )
   const names = (('names' in setting && setting.names) || []).map(([, name]) => letters(name))
   if (!names.length) return help

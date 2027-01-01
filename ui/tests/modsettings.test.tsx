@@ -2012,6 +2012,10 @@ test('a list of values and a switch do not say numbers', () => {
   expect(said('How many lamps. Default[6]')).toBe('How many lamps. Default: 6')
   expect(toggle('Smoke.\n1 = show a message')).toBe('Smoke.\nOn: show a message')
   expect(toggle('Smoke.\n0 = Disabled, 1 = Enabled.')).toBe('Smoke.')
+  expect(toggle('Follows you, 0 = off, 1 = on\nNeeds oil')).toBe('Follows you\nNeeds oil')
+  expect(toggle('Smoke (1: yes; 0: no).')).toBe('Smoke.')
+  expect(toggle('0 = off, 1 = on. Turn it on for smoke')).toBe('Turn it on for smoke')
+  expect(toggle('1 = on, 0 = off (no smoke at all)')).toBe('On: on, Off: off (no smoke at all)')
   expect(toggle('0 = far (as before)\n1 = near')).toBe('Off: far (as before)\nOn: near')
   expect(toggle('Near. 1 holds it, 0 lets go.')).toBe('Near. On: holds it, Off: lets go.')
   expect(toggle('Set to 0 to see it. If set to 1, it is far.')).toBe(
