@@ -355,6 +355,18 @@ static void the_number_of_an_npc_stays()
 	CHECK(lasting(0xFE001812) == 0x812 && lasting(0xFE123812) == 0x812);
 }
 
+// The tool rolls with the names as they are in the list, so the same one must win here.
+static void only_files_are_named_as_in_the_game()
+{
+	auto list = read("Atrium looks 3\nshape\tGr\xC3\xB6\xC3\x9F" "er\nslider\tH\xC3\xB6he\t0\t1\nskin\tSch\xC3\xB6n\ntexture\t\xC3\xB6.dds\ttextures\\\xC3\xB6.dds\n"
+					 "paint\tM\xC3\xB6we\npart\tbody\ttextures\\m\xC3\xB6we.dds\nplugin\tM\xC3\xB6we.esp\nend\t0\n");
+	name_files(list, [](std::string a_text) { return a_text.replace(a_text.find("\xC3\xB6"), 2, "\xF6"); });
+	CHECK(list.shapes[0].name == "Gr\xC3\xB6\xC3\x9F" "er" && list.shapes[0].sliders[0].name == "H\xC3\xB6he");
+	CHECK(list.skins[0].name == "Sch\xC3\xB6n" && list.skins[0].textures.at("\xF6.dds") == "textures\\\xF6.dds");
+	CHECK(list.paints[0].name == "M\xC3\xB6we" && list.paints[0].parts[0].texture == "textures\\m\xF6we.dds");
+	CHECK(list.plugins[0].name == "M\xF6we.esp");
+}
+
 int main(int a_count, char** a_args)
 {
 	CHECK(a_count == 2);
@@ -376,5 +388,6 @@ int main(int a_count, char** a_args)
 	children_never_get_a_look(sample.str());
 	a_player_who_is_a_child_gets_no_shape(sample.str());
 	the_number_of_an_npc_stays();
+	only_files_are_named_as_in_the_game();
 	std::puts("All tests of the engine passed.");
 }

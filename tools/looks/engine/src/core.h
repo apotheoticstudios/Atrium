@@ -376,6 +376,27 @@ namespace atrium
 		bool                     _ended = false;
 	};
 
+	// The list is in UTF-8, and the game names files and plugins in the code page of Windows. All other
+	// names stay: the tool rolls with those of shapes, skins and paints, and meshes have the sliders like this.
+	void name_files(List& a_list, const auto& a_as_in_game)
+	{
+		for (auto& skin : a_list.skins) {
+			std::unordered_map<std::string, std::string> textures;
+			for (const auto& [place, file] : skin.textures) {
+				textures.emplace(a_as_in_game(place), a_as_in_game(file));
+			}
+			skin.textures = std::move(textures);
+		}
+		for (auto& paint : a_list.paints) {
+			for (auto& part : paint.parts) {
+				part.texture = a_as_in_game(part.texture);
+			}
+		}
+		for (auto& plugin : a_list.plugins) {
+			plugin.name = a_as_in_game(plugin.name);
+		}
+	}
+
 	// FNV-1a, so that an NPC gets the same each time, also in the next version. The tool rolls the
 	// same in `looks/src/dice.rs`.
 	inline std::uint32_t dice(std::uint32_t a_who, std::string_view a_what)

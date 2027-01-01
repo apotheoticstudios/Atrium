@@ -14,7 +14,6 @@
 #include <fstream>
 #include <mutex>
 #include <ranges>
-#include <sstream>
 #include <unordered_set>
 
 namespace
@@ -586,7 +585,6 @@ namespace
 		}
 	};
 
-	// The list is in UTF-8, and the game names files in the code page of Windows.
 	std::string for_the_game(const std::string& a_text)
 	{
 		const auto wide = SKSE::stl::utf8_to_utf16(a_text).value_or(L"");
@@ -604,10 +602,8 @@ namespace
 		if (!file) {
 			throw std::runtime_error("there is no list");
 		}
-		std::ostringstream text;
-		text << file.rdbuf();
-		std::istringstream lines{ for_the_game(text.str()) };
-		list = atrium::Reader::read(lines);
+		list = atrium::Reader::read(file);
+		atrium::name_files(list, for_the_game);
 
 		// These do the same work, and doing it twice adds up.
 		const bool shapes_of_others = REX::W32::GetModuleHandleW(L"OBody.dll") || REX::W32::GetModuleHandleW(L"autoBodyAE.dll");
