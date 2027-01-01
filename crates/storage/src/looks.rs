@@ -80,9 +80,9 @@ pub struct Rules {
     /// Old people get a shape by chance as well. And this one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     old: bool,
-    /// By chance, shapes go by what somebody does. This one too.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    work: bool,
+    /// By chance, looks go by what somebody does and how they live, if it is not `false`. This one too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    work: Option<bool>,
     /// Who shall have another look than the one by chance, and how often they were asked for. This one too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     again: Option<Value>,
@@ -180,6 +180,9 @@ struct Person {
     /// How heavy they are, from 0 to 100. A program from before does not say it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     weight: Option<u8>,
+    /// What they are, such as `cook`. A program from before does not say it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
     shape: Option<String>,
     /// If the game chooses one of several, one of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -610,7 +613,7 @@ mod tests {
         assert_eq!(all["needed"], true);
         let first = json!({
             "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
-            "name": "First of the Guards", "group": "Guards", "woman": true,
+            "name": "First of the Guards", "group": "Guards", "tags": ["guard", "common", "nord"], "woman": true,
             "shape": "Slim", "example": "Slim", "shape_by": "by a rule",
             "skin": "Fair, Rough", "skin_by": "by a rule", "paints": [], "is_rolled": true
         });

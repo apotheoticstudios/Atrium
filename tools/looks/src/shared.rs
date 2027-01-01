@@ -20,6 +20,8 @@ pub mod project;
 pub mod skypatcher;
 #[path = "../../clothing/src/spid.rs"]
 pub mod spid;
+#[path = "../../clothing/src/tags.rs"]
+pub mod tags;
 #[path = "../../clothing/src/texture.rs"]
 pub mod texture;
 #[path = "../../outfits/src/xml.rs"]

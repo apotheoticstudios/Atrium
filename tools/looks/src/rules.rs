@@ -5,8 +5,9 @@ use atrium_plugins::{Data, Game, Id, Npc, Part, childish};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use shared::bodies::{self, is_for_children};
 use shared::groups::{self, GROUPS};
-use shared::person::{Adults, Fits, Person, all, any, can_follow, each};
+use shared::person::{Adults, Fits, Person, all, any, can_follow, each, several_records};
 use shared::spid;
+use shared::tags::{self, Tags};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::{io, slice, thread};
 
@@ -37,12 +38,15 @@ pub struct Rules {
     /// Old people get a shape by chance too.
     #[serde(default)]
     pub old: bool,
-    /// By chance, people get a shape that fits their work more often, see `general::WORK`.
-    #[serde(default)]
+    /// By chance, people get what suits their work and how they live more often, see `general::WORK`.
+    #[serde(default = "yes")]
     pub work: bool,
     /// Who had enough of what chance gave them, by the ID, and how often.
     #[serde(default)]
     pub again: HashMap<String, u8>,
+    /// See `tags_of`.
+    #[serde(skip)]
+    pub tags: HashMap<Id, Tags>,
     /// See `clothes::own_bodies`.
     #[serde(skip)]
     pub own_bodies: HashSet<Id>,
@@ -109,9 +113,8 @@ pub struct People {
     pub never: Vec<String>,
     /// If the rules are also about those who can follow the player.
     pub followers: bool,
-    /// What the user knows better about somebody. Only NPC clothing uses it so far.
-    #[allow(dead_code)]
-    pub tags: HashMap<String, serde_json::Value>,
+    /// What the user knows better about somebody.
+    pub tags: tags::Corrections,
 }
 
 /// Why no rule is about somebody.
@@ -300,6 +303,10 @@ impl Rules {
     }
 }
 
+fn yes() -> bool {
+    true
+}
+
 fn all_of_them() -> u8 {
     100
 }
@@ -332,6 +339,8 @@ pub struct Who {
     pub keywords: Vec<String>,
     /// People with a name that everybody knows, such as "Guards", as in the clothing tool, and "Orcs".
     pub groups: Vec<String>,
+    /// What people are, such as `cook`, as in the clothing tool. See `tags.rs` there.
+    pub tags: Vec<String>,
     /// The NPCs that these plugins bring.
     pub plugins: Vec<String>,
     /// Single NPCs, by their EditorID or like `0x1A696~Skyrim.esm`.
@@ -348,9 +357,33 @@ pub struct Who {
     /// Only in rules for OSkin NG.
     #[serde(skip)]
     pub voices: Vec<String>,
+    /// Only these: those with one of the tags, or whom `general` means.
+    #[serde(skip)]
+    pub only: Option<HashSet<Id>>,
 }
 
-/// What the game must be known for. Without it a group fits nobody.
+/// What everybody is whom rules can be about.
+pub fn tags_of(game: &Game, people: &People) -> HashMap<Id, Tags> {
+    let adults: Adults = game.adults().map(|npc| (npc.id, npc)).collect();
+    let all: Vec<_> = game.adults().filter(|npc| is_person(game, npc)).collect();
+    let records = several_records(game, all.iter().copied());
+    let said = tags::said(game, &people.tags, &records);
+    let tags = in_parallel(&all, |npc| {
+        let person = Person::new(game, &adults, npc, None);
+        (npc.id, tags::of(game, &person, said.get(&npc.id)))
+    });
+    let mut tags: HashMap<_, _> = tags.into_iter().collect();
+    // One person has one look, also if only one of the records says what they do.
+    for (id, all) in &records {
+        let says = all.iter().find(|id| !tags[id].work.is_empty());
+        if let Some(says) = says.filter(|says| *says != id) {
+            tags.insert(*id, tags[says].clone());
+        }
+    }
+    tags
+}
+
+/// What the game must be known for. Without it a group or a tag fits nobody.
 ///
 /// SPID gives keywords by the rules of all mods, and those count too. What depends on chance or on
 /// a place is only a maybe.
@@ -358,9 +391,15 @@ pub fn look_up<'a>(
     all: impl Iterator<Item = &'a mut Who>,
     game: &Game,
     data: &Data,
+    tags: &HashMap<Id, Tags>,
 ) -> io::Result<()> {
     let mut all: Vec<_> = all.collect();
     for who in &mut all {
+        if !who.tags.is_empty() {
+            let is_one = |(_, tags): &(&Id, &Tags)| who.tags.iter().any(|tag| tags.has(tag));
+            let only = tags.iter().filter(is_one).map(|(id, _)| *id).collect();
+            who.only = Some(only);
+        }
         let found = who.groups.iter().filter_map(|g| groups::factions(game, g));
         let names = found.flatten().filter_map(|id| game.other(id));
         who.of_groups = names.map(|faction| faction.editor_id.clone()).collect();
@@ -464,6 +503,10 @@ pub fn read(json: &[u8]) -> Result<Rules, String> {
             let why = format!("there is no group \"{group}\". There are \"{all}\"");
             return Err(format!("The rule \"{name}\": {why}."));
         }
+        let mut tags = both().flat_map(|who| &who.tags);
+        if let Some(tag) = tags.find(|tag| !tags::is_one(tag)) {
+            return Err(format!("The rule \"{name}\": there is no tag \"{tag}\"."));
+        }
         let mut looks = presets.iter().chain(skins).chain(paints);
         if let Some(look) = looks.find(|look| !is_fine(look)) {
             let why = "has a name as if it were for children. Such looks are never given";
@@ -564,8 +607,16 @@ pub fn is_ube(game: &Game, npc: &Npc) -> bool {
 
 /// They get no shape by chance, as with the settings that OBody NG 5.3.3 comes with. OSkin NG 1.3.0
 /// gives them a skin.
-pub fn is_old(game: &Game, npc: &Npc) -> bool {
+fn is_old(game: &Game, npc: &Npc) -> bool {
     is_of_race(game, npc, |race| race.starts_with("elderrace"))
+}
+
+impl Rules {
+    /// If this is somebody old who keeps their shape, unless the user chose one for them.
+    pub fn is_too_old(&self, game: &Game, npc: &Npc) -> bool {
+        let tags = self.tags.get(&npc.id);
+        !self.old && (is_old(game, npc) || tags.is_some_and(|tags| tags.old.is_some()))
+    }
 }
 
 /// Whoever only may be of it counts too.
@@ -638,6 +689,10 @@ impl Who {
                     one_of(&self.of_races, npc.race.as_slice())
                 });
                 any([by_faction, by_race])
+            }),
+            (!self.tags.is_empty() || self.only.is_some()).then(|| {
+                let only = self.only.as_ref();
+                Some(only.is_some_and(|only| only.contains(&npc.id)))
             }),
             list(&self.keywords, &|| {
                 any([

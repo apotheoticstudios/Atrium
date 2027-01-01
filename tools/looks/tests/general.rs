@@ -70,7 +70,7 @@ fn example(plan: &Value, name: &str) -> Value {
 #[test]
 fn what_is_made_for_somebody_is_only_for_them() {
     let setup = setup("what_is_made_for_somebody");
-    let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true }));
+    let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true, "work": false }));
     let by = "made for High Elves";
     assert_eq!(
         gets(&plan, "Celann"),
@@ -104,10 +104,11 @@ fn what_is_made_for_somebody_is_only_for_them() {
     // A choice of the user counts first, and what is off is for nobody.
     let one =
         json!([{ "name": "Elves", "who": { "races": ["HighElfRace"] }, "presets": ["Slim"] }]);
-    let (_, plan) = setup.plan(&json!({ "rules": one, "everybody": true }));
+    let (_, plan) = setup.plan(&json!({ "rules": one, "everybody": true, "work": false }));
     assert_eq!(gets(&plan, "Celann").0, "Slim");
     let off = json!({ "presets": ["Altmer Beauty"] });
-    let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true, "without": off }));
+    let (_, plan) =
+        setup.plan(&json!({ "rules": [], "everybody": true, "work": false, "without": off }));
     assert_eq!(gets(&plan, "Celann").0, "one of Slim, Strong");
 }
 
@@ -197,7 +198,8 @@ fn a_look_named_after_somebody_is_theirs() {
         paint.to_string().as_bytes(),
     );
     let shares = json!({ "women": { "paints": { "tattoos": 100 } } });
-    let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true, "shares": shares }));
+    let (_, plan) =
+        setup.plan(&json!({ "rules": [], "everybody": true, "work": false, "shares": shares }));
     let shape = |name| gets(&plan, name).0;
     assert_eq!(shape("Rosa Dune"), "CBBE Rosa SSE");
     assert_eq!(gets(&plan, "Rosa Dune").1, "made for Rosa Dune");
@@ -231,7 +233,7 @@ fn a_shape_can_fit_the_work() {
     let obody = setup.0.data().join("SKSE/Plugins/OBody.dll");
     fs::remove_file(&obody).unwrap();
     let without = json!({ "presets": ["Altmer Beauty"] });
-    let mut rules = json!({ "rules": [], "everybody": true, "without": without });
+    let mut rules = json!({ "rules": [], "everybody": true, "work": false, "without": without });
     let (_, before) = setup.plan(&rules);
     let elenwen = "one of Slim, Strong";
     let by = "by chance, from General, and the game chooses for each of them";
@@ -240,15 +242,24 @@ fn a_shape_can_fit_the_work() {
     let has = |line: &str| list(&setup).lines().any(|one| one == line);
     assert!(has("look\tf\t0,1\t0,1") && !has("look\tf\t8571:0;1428:1\t0,1"));
 
-    rules["work"] = json!(true);
+    // That is so without a word about it.
+    rules.as_object_mut().unwrap().remove("work");
     let (_, plan) = setup.plan(&rules);
     let by = "by chance, from General, more often slim or average for their work, and the game chooses for each of them";
     let expected = (json!(elenwen), json!(by), vec![]);
     assert_eq!(gets(&plan, "Elenwen"), expected);
-    assert_eq!(gets(&plan, "Anna Stone"), gets(&before, "Anna Stone"));
+    let guard = gets(&plan, "Anna Stone").1;
+    assert!(
+        guard
+            .as_str()
+            .unwrap()
+            .contains("more often athletic for their work")
+    );
     assert_eq!(plan["rules"], before["rules"]);
     // The slim one six times as often as the strong one.
-    assert!(has("look\tf\t0,1\t0,1") && has("look\tf\t8571:0;1428:1\t0,1"));
+    assert!(has("look\tf\t8571:1;1428:0\t0,1"));
+    // A guard has the strong one three times as often.
+    assert!(has("look\tf\t7500:0;2500:1\t0,1"));
     let one_of_two = |plan| ["Slim", "Strong"].map(|name| example(plan, "Elenwen") == name);
     assert!(one_of_two(&plan).contains(&true), "{plan}");
     let is_said = |plan: &Value| {
@@ -333,7 +344,7 @@ fn a_ready_start_goes_by_the_shapes_that_there_are() {
     let setup = setup("a_ready_start");
     fs::remove_file(setup.0.data().join("SKSE/Plugins/OBody.dll")).unwrap();
     let shares = json!({ "start": "natural" });
-    let mut rules = json!({ "rules": [], "everybody": true, "shares": shares });
+    let mut rules = json!({ "rules": [], "everybody": true, "work": false, "shares": shares });
     setup.plan(&rules);
     let has = |line: &str| list(&setup).lines().any(|one| one == line);
     // Slim and Strong: slim ones have the rest, since there is nothing average.
@@ -352,7 +363,7 @@ fn the_numbers_of_general_are_in_the_list() {
     let women =
         json!({ "presets": { "slim": 25 }, "paints": { "tattoos": 30, "tattoos/arms": 10 } });
     let men = json!({ "presets": { "other": 0 } });
-    let rules = json!({ "rules": [], "everybody": true, "shares": { "women": women, "men": men } });
+    let rules = json!({ "rules": [], "everybody": true, "work": false, "shares": { "women": women, "men": men } });
     let (_, plan) = setup.plan(&rules);
     let text = list(&setup);
     let has = |line: &str| assert!(text.lines().any(|one| one == line), "{line}\n{text}");
@@ -422,8 +433,9 @@ fn the_user_knows_better() {
     });
     let shares = json!({ "women": { "paints": { "war-paint": 100 } } });
     let paints = json!([{ "name": "All", "presets": ["*/curvy", "Slim"], "paints": ["*/scars", "*/nails"] }]);
-    let (_, plan) =
-        setup.plan(&json!({ "rules": [], "everybody": true, "shares": shares, "types": types }));
+    let (_, plan) = setup.plan(
+        &json!({ "rules": [], "everybody": true, "work": false, "shares": shares, "types": types }),
+    );
     let (shape, _, tattoos) = gets(&plan, "Anna Stone");
     assert_eq!(shape, "one of Slim, Altmer Beauty");
     assert_eq!(tattoos, ["Pack: Oak Arm, by chance, from General"]);
@@ -435,11 +447,13 @@ fn the_user_knows_better() {
     assert_eq!(tattoos, [all]);
     // Creatures stay creatures, whatever their type is.
     let hag = json!({ "presets": { "Hagraven Body": { "kind": "slim" } } });
-    let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true, "types": hag }));
+    let (_, plan) =
+        setup.plan(&json!({ "rules": [], "everybody": true, "work": false, "types": hag }));
     assert_eq!(gets(&plan, "Anna Stone").0, "one of Slim, Strong");
     // What does not exist any more changes nothing.
     let old = json!({ "presets": { "Slim": { "kind": "Gone", "for": "Nobody" } } });
-    let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true, "types": old }));
+    let (_, plan) =
+        setup.plan(&json!({ "rules": [], "everybody": true, "work": false, "types": old }));
     assert_eq!(gets(&plan, "Anna Stone").0, "one of Slim, Strong");
 }
 
@@ -478,4 +492,60 @@ fn children_get_nothing_by_themselves_either() {
     for child in ["B01", "B02", "B03", "B04", "B05"] {
         assert!(!text.contains(&format!("npc\t{child}\t")), "{text}");
     }
+}
+
+/// What the user says about somebody counts, a rule can be for a tag, and children never have one.
+#[test]
+fn a_rule_can_be_for_a_tag() {
+    let setup = setup("a_rule_can_be_for_a_tag");
+    let rule = json!([{ "name": "Cooks", "who": { "tags": ["cook"] }, "presets": ["Slim"] }]);
+    let mut rules = json!({ "rules": rule });
+    let none = "no rule that fits has one";
+    let (code, plan) = setup.plan(&rules);
+    assert_eq!((code, &gets(&plan, "Anna Stone").1), (0, &json!(none)));
+
+    rules["people"] = json!({ "tags": { "0xA01~Skyrim.esm": { "work": "cook" }, "0xB01~Skyrim.esm": { "work": "cook" } } });
+    let (_, plan) = setup.plan(&rules);
+    assert_eq!(gets(&plan, "Anna Stone").0, "Slim");
+    assert_eq!(gets(&plan, "Elenwen").1, none);
+    let people = plan["npcs"].as_array().unwrap();
+    let anna = people.iter().find(|one| one["name"] == "Anna Stone");
+    assert_eq!(anna.unwrap()["tags"][0], "cook");
+    assert!(!people.iter().any(|one| one["name"] == "Dora"));
+    assert!(!list(&setup).contains("npc\tB01\t"));
+
+    // And without the tag it is for nobody, also as an exception.
+    rules["rules"][0]["who"] = json!({ "sex": "female" });
+    rules["rules"][0]["except"] = json!({ "tags": ["cook"] });
+    let (_, plan) = setup.plan(&rules);
+    assert_eq!(gets(&plan, "Anna Stone").1, none);
+    assert_eq!(gets(&plan, "Elenwen").0, "Slim");
+    rules["rules"][0]["who"] = json!({ "tags": ["baker"] });
+    let (code, text) = setup.run(&rules);
+    assert!(
+        code == 1 && text.contains("there is no tag \"baker\""),
+        "{text}"
+    );
+}
+
+/// By chance, only those who work hard or fight have scars. A choice of the user still counts.
+#[test]
+fn scars_are_for_those_whom_they_suit() {
+    let setup = setup("scars_are_for_those_whom_they_suit");
+    let shares = json!({ "women": { "paints": { "scars": 100 } } });
+    let mut rules = json!({ "rules": [], "everybody": true, "shares": shares });
+    let has = |rules: &Value| {
+        let (_, plan) = setup.plan(rules);
+        ["Anna Stone", "Elenwen"].map(|name| {
+            let paints = gets(&plan, name).2;
+            paints.iter().any(|paint| paint.contains("Scar 1"))
+        })
+    };
+    assert_eq!(has(&rules), [true, false]);
+    rules["work"] = json!(false);
+    assert_eq!(has(&rules), [true, true]);
+    rules["work"] = json!(true);
+    let own = json!({ "name": "Own", "who": { "tags": ["thalmor"] }, "paints": ["Pack: Scar 1"] });
+    rules["rules"] = json!([own]);
+    assert_eq!(has(&rules), [true, true]);
 }

@@ -5,6 +5,7 @@ use crate::skins::Skin;
 use atrium_plugins::{Game, Part};
 use serde::Serialize;
 use shared::person::can_follow;
+use shared::tags::Tags;
 
 /// What an adult gets, for a page. Without a shape, a skin or a paint it is nothing of these.
 #[derive(Serialize)]
@@ -26,6 +27,9 @@ pub struct PersonGets {
     /// They can follow the player.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     follows: bool,
+    /// What they are, such as `cook`, the work first. NPC clothing also says why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<&'static str>,
     /// From 0 for somebody slim to 100 for somebody heavy. If the game picks one of several, it is that of one of them.
     weight: u8,
     shape: Option<String>,
@@ -89,6 +93,10 @@ impl Known<'_> {
             group,
             race,
             follows: can_follow(&self.game.sources(npc, Part::Factions)) == Some(true),
+            tags: {
+                let tags = self.rules.tags.get(&npc.id).into_iter().flat_map(Tags::all);
+                tags.map(|tag| tag.id).collect()
+            },
             weight: {
                 let all = self.game.sources(npc, Part::Traits);
                 let weight = all.first().map_or(100., |npc| npc.weight);
@@ -114,7 +122,7 @@ impl Known<'_> {
                     Source::MadeFor => rule.name.replacen('M', "m", 1),
                     Source::General => {
                         let more = rule.splits[0].more(shapes);
-                        let more = more.map(|kinds| format!(", more often {kinds} for their work"));
+                        let more = more.map(|kinds| format!(", more often {kinds}"));
                         format!("by chance, from General{}", more.unwrap_or_default())
                     }
                 }

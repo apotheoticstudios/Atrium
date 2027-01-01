@@ -577,7 +577,9 @@ fn it_says_why_somebody_gets_a_look() {
     }
     // The same for a page, which knows each by the ID.
     let (code, text) = ask(file.to_str().unwrap(), "0xA01~Skyrim.esm", &["--json"]);
-    let answer: Value = serde_json::from_str(&text).unwrap();
+    let mut answer: Value = serde_json::from_str(&text).unwrap();
+    let tags = answer[0].as_object_mut().unwrap().remove("tags").unwrap();
+    assert_eq!(tags, json!(["guard", "common", "nord"]));
     let anna = json!([{
         "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true, "race": "Nords", "weight": 100,
         "shape": "one of Slim, Strong", "example": "Slim",
@@ -762,7 +764,14 @@ fn a_page_can_show_who_gets_what() {
     let problem = json!({ "title": "Not there, so nobody gets it", "lines": lines });
     assert_eq!(plan["problems"][0], problem);
     let none = "no rule that fits has one";
-    let npcs = plan["npcs"].as_array().unwrap();
+    let mut npcs = plan["npcs"].as_array().unwrap().clone();
+    for npc in &mut npcs {
+        let tags = npc.as_object_mut().unwrap().remove("tags").unwrap();
+        assert!(
+            tags.as_array().unwrap().contains(&json!("common")),
+            "{tags}"
+        );
+    }
     assert_eq!(npcs.len(), 5, "{npcs:?}");
     let anna = json!({
         "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true, "race": "Nords", "weight": 100,
@@ -1218,7 +1227,7 @@ fn what_the_user_does_not_want_is_only_for_who_is_named() {
     let setup = setup("what_the_user_does_not_want");
     let run = |rules: Value| {
         let rules = json!({
-            "rules": rules, "everybody": true,
+            "rules": rules, "everybody": true, "work": false,
             "without": { "presets": ["slim", "Gone"], "skins": ["Rough"] }
         });
         setup.whole(&rules)

@@ -332,6 +332,7 @@ fn write(
     let names = for_all(2, None);
     let of_game: Vec<Sex> = report.of_game.iter().map(|sex| (*sex).into()).collect();
     let changes = |sex| !of_game.contains(&sex);
+    rules.tags = rules::tags_of(&game, &rules.people);
     let everybody = rules.everybody;
     if everybody {
         let sexes = [Sex::Female, Sex::Male];
@@ -358,7 +359,7 @@ fn write(
     let who = rules.rules.iter_mut();
     let who = who.flat_map(|rule| [&mut rule.who].into_iter().chain(&mut rule.except));
     let who = who.chain(others.skins.who());
-    rules::look_up(who, &game, data).map_err(named(&place))?;
+    rules::look_up(who, &game, data, &rules.tags).map_err(named(&place))?;
     for rule in &mut rules.rules {
         rule.fill_in_shapes(&own);
         rules::fill_in(&mut rule.skins, &own_skins);
@@ -564,7 +565,7 @@ fn write(
     let shares = has_menu && (shares || rules.work);
     if everybody && shares && has_obody {
         plan.note(
-            "OBody NG chooses for each guard, bandit and others like them, so the numbers for shapes do not count there"
+            "OBody NG chooses for each guard, bandit and others like them. Their work and your numbers do not count there"
                 .into(),
         );
     }

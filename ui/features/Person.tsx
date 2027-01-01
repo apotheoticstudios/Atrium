@@ -615,6 +615,54 @@ export function Everybody({
   )
 }
 
+/** How many people have each tag. */
+export function byTags(everybody: Person[]) {
+  const all = new Map<string, Person[]>()
+  for (const one of everybody)
+    for (const tag of one.tags ?? []) {
+      const same = all.get(tag)
+      if (same) same.push(one)
+      else all.set(tag, [one])
+    }
+  return new Map([...all].map(([tag, all]) => [tag, sizeOf(all)]))
+}
+const TAGS = {
+  ...{ work: 'Work', standing: 'Standing', origin: 'Where they are from' },
+  ...{ fights: 'How they fight', age: 'Age' },
+}
+/** Everybody, or only those with one tag, such as all cooks. */
+export const ByTag = ({
+  names,
+  sizes,
+  value,
+  set,
+}: {
+  names: TagNames
+  sizes: Map<string, number>
+  value: string
+  set: (tag: string) => void
+}) => (
+  <select
+    className="t-small"
+    aria-label="Which people"
+    value={value}
+    onChange={(e) => set(e.currentTarget.value)}
+  >
+    <option value="">Everybody</option>
+    {(Object.keys(TAGS) as (keyof typeof TAGS)[]).map((part) => (
+      <optgroup key={part} label={TAGS[part]}>
+        {names[part]
+          .filter(([id]) => sizes.has(id) || id === value)
+          .map(([id, name]) => (
+            <option key={id} value={id}>
+              {name} ({(sizes.get(id) ?? 0).toLocaleString('en-US')})
+            </option>
+          ))}
+      </optgroup>
+    ))}
+  </select>
+)
+
 /** What somebody is and why, and what the user can say better. It counts in both tools. */
 function Known({
   name,

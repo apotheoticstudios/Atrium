@@ -6,7 +6,7 @@ export type Person = {
   name: string
   /** Nothing if the game decides it, as for many bandits, or if it does not matter. */
   woman?: boolean | null
-  /** What they are, such as `cook`, the work first. NPC looks does not say it. */
+  /** What they are, such as `cook`, the work first. */
   tags?: string[]
 }
 

@@ -12,7 +12,6 @@ import type {
   Worn,
 } from '../clothing'
 import { Arrow, Icon } from '../icons'
-import type { TagNames } from '../people'
 import {
   Acts,
   Back,
@@ -61,6 +60,8 @@ import {
   type Side,
 } from './Kinds'
 import {
+  ByTag,
+  byTags,
   apart,
   begin,
   Earlier,
@@ -246,16 +247,7 @@ export function Clothing({
     [everybody],
   )
   /** How many people have each tag. */
-  const tagged = useMemo(() => {
-    const all = new Map<string, Somebody[]>()
-    for (const one of everybody)
-      for (const tag of one.tags ?? []) {
-        const same = all.get(tag)
-        if (same) same.push(one)
-        else all.set(tag, [one])
-      }
-    return new Map([...all].map(([tag, all]) => [tag, sizeOf(all)]))
-  }, [everybody])
+  const tagged = useMemo(() => byTags(everybody), [everybody])
   const everyName = useMemo(() => new Set(everybody.map(({ name }) => name)), [everybody])
   const { covered } = all
   /** What covers too little, by its ID. */
@@ -2125,43 +2117,6 @@ export function Clothing({
     choose({ ...all, clothes: to === undefined ? others : { ...others, [mod.name]: to } })
   }
 }
-
-const TAGS = {
-  ...{ work: 'Work', standing: 'Standing', origin: 'Where they are from' },
-  ...{ fights: 'How they fight', age: 'Age' },
-}
-/** Everybody, or only those with one tag, such as all cooks. */
-const ByTag = ({
-  names,
-  sizes,
-  value,
-  set,
-}: {
-  names: TagNames
-  sizes: Map<string, number>
-  value: string
-  set: (tag: string) => void
-}) => (
-  <select
-    className="t-small"
-    aria-label="Which people"
-    value={value}
-    onChange={(e) => set(e.currentTarget.value)}
-  >
-    <option value="">Everybody</option>
-    {(Object.keys(TAGS) as (keyof typeof TAGS)[]).map((part) => (
-      <optgroup key={part} label={TAGS[part]}>
-        {names[part]
-          .filter(([id]) => sizes.has(id) || id === value)
-          .map(([id, name]) => (
-            <option key={id} value={id}>
-              {name} ({(sizes.get(id) ?? 0).toLocaleString('en-US')})
-            </option>
-          ))}
-      </optgroup>
-    ))}
-  </select>
-)
 
 /** What somebody can say that something is. */
 function Sorts({

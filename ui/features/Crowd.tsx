@@ -9,7 +9,8 @@ import { hint } from './Hint'
 const ROOM = 12
 type Gets = NonNullable<Looks['plan']>['npcs'][number]
 /** A guard who is an orc is on both pages. */
-export const isIn = (one: Gets, group: string) => one.group === group || one.race === group
+export const isIn = (one: Gets, group: string, tag?: string) =>
+  tag ? !!one.tags?.includes(tag) : one.group === group || one.race === group
 
 /** The same number for the same text each time. */
 const dice = (text: string) => {
@@ -121,21 +122,23 @@ export function Row({
 export function Crowd({
   is,
   group,
+  tag,
   ...row
 }: {
   is: Looks
-  /** Only these. */
+  /** Only these, or those with this tag. */
   group?: string
+  tag?: string
   pictures: Pictures
   go: (one: Figure) => void
 }) {
   const all = useMemo(() => {
     const people = is.plan?.npcs ?? []
-    const own = group === undefined ? people : people.filter((one) => isIn(one, group))
+    const own = group === undefined ? people : people.filter((one) => isIn(one, group, tag))
     return someOf(own, is.presets).all.map(({ one, shape, isWoman }) => ({
       ...{ id: one.id, name: one.name, of: weighing(shape, one.weight), about: shape },
       ...{ woman: isWoman, isExample: !!one.example },
     }))
-  }, [is, group])
+  }, [is, group, tag])
   return <Row {...row} all={all} icon="figure" />
 }

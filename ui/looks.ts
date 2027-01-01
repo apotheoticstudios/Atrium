@@ -1,4 +1,4 @@
-import type { People, Person } from './people'
+import type { People, Person, TagNames } from './people'
 
 export type Sex = 'female' | 'male'
 /** The three lists of looks, as the rules call them. */
@@ -11,8 +11,8 @@ export type LookTags = { kind?: string; for?: string }
  * `presets`, `*women` and `*men` are all for them, and `*women/athletic` too. */
 export type LooksRule = {
   name: string
-  /** Groups by their names, or single people by all their IDs. */
-  who: { groups?: string[]; npcs?: string[] }
+  /** Groups by their names, people who are something, or single people by all their IDs. */
+  who: { groups?: string[]; npcs?: string[]; tags?: string[] }
   /** Who is not meant, although `who` fits. */
   except?: { groups?: string[] }
   /** Shapes of the body, by the names of their presets for BodySlide. */
@@ -47,7 +47,7 @@ export type LooksRules = {
   }
   /** Old people get a shape by chance too. */
   old?: boolean
-  /** By chance, people get a shape that fits their work more often, such as guards an athletic one. */
+  /** If not `false`, looks by chance go by what people are, such as more athletic guards. */
   work?: boolean
   /** By the ID, who shall have another look than the one by chance, and how often that was pressed. */
   again?: Record<string, number>
@@ -148,6 +148,8 @@ export type Looks = {
     names: Record<string, string>
     /** For whom something can be made, apart from single people. */
     made_for: string[]
+    /** What people can be. */
+    tags?: TagNames
   }
   /** Why nobody gets a tattoo in this game, whatever the rules say. */
   no_paints?: string

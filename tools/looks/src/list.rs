@@ -5,7 +5,7 @@
 use crate::dice::{Share, another, dice, one_of};
 use crate::others::{Others, SkinRule};
 use crate::paints::{Area, Paints, sexes_of};
-use crate::rules::{Kept, Rules, Sex, Source, is_old, is_person, lists, sex};
+use crate::rules::{Kept, Rules, Sex, Source, is_person, lists, sex};
 use crate::shapes::Slider;
 use crate::skins::{Skin, people_of};
 use crate::write::no_such;
@@ -237,7 +237,7 @@ pub fn make<'a, 'n>(
             let group = || others.group(game, npc, sex).map(known).filter(is_there);
             let by_chance = || {
                 let found = ours(Source::General)?;
-                let is_left_out = !rules.old && is_old(game, npc);
+                let is_left_out = rules.is_too_old(game, npc);
                 Some(if is_left_out {
                     (Vec::new(), From::Old)
                 } else {

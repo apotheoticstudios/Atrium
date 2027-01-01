@@ -11,7 +11,8 @@ use shared::bodies::named_in;
 use shared::bodies_of_preset;
 use shared::groups::GROUPS;
 use shared::project::Preset;
-use std::collections::{BTreeMap, BTreeSet};
+use shared::tags;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::Path;
 
@@ -135,6 +136,8 @@ struct Kinds {
     names: BTreeMap<String, String>,
     /// For whom something can be made, apart from single people.
     made_for: Vec<String>,
+    /// What people can be, as in NPC clothing.
+    tags: tags::Names,
 }
 
 fn kinds(special: &Special) -> Kinds {
@@ -146,6 +149,7 @@ fn kinds(special: &Special) -> Kinds {
             .map(|part| (part.into(), kinds::name_of(part)))
             .collect(),
         made_for: special.groups().map(|group| group.name).collect(),
+        tags: tags::names(),
         presets,
         skins,
         paints,
@@ -168,7 +172,7 @@ pub fn who_is_in(game: &Game, data: &Data) -> io::Result<[Vec<(&'static str, Who
         race_groups().map(named).collect(),
     ];
     let who = all.iter_mut().flatten().map(|(_, who)| who);
-    look_up(who, game, data)?;
+    look_up(who, game, data, &HashMap::new())?;
     Ok(all)
 }
 

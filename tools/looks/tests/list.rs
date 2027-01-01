@@ -2411,7 +2411,7 @@ fn each_skin_mod_is_a_choice() {
     now["now"] = json!(true);
     now["sexes"] = json!(["female"]);
     assert_eq!(ask("choices", &[]).1["skins"], json!([now]));
-    let everybody = json!({ "everybody": true, "rules": [] });
+    let everybody = json!({ "everybody": true, "work": false, "rules": [] });
     assert_eq!(lines(&write(everybody.clone()).1, "skin"), [""; 0]);
     let vampire = files(
         "Pale",

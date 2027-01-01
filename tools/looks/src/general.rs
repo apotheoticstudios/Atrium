@@ -2,15 +2,15 @@
 //! shape, so many with a tattoo. And what a mod made for one race, group or person, which comes before.
 use crate::catalog::About;
 use crate::dice::Share;
-use crate::kinds::CREATURES;
+use crate::kinds::{CREATURES, Said};
 use crate::rules::{EVERYBODY, Rule, Rules, Sex, Source, Who, is_person};
 use crate::special::MadeFor;
 use crate::with_commas;
-use atrium_plugins::{Game, Npc};
+use atrium_plugins::{Game, Id, Npc};
 use serde::Deserialize;
-use shared::groups::ARMIES;
+use shared::tags::Tags;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// How many of 100 get one of a kind, like `tattoos/back`. Nobody has to say it for each: the rest is for
 /// those that have no number, as much for each look. Kinds that are not there do not count.
@@ -93,98 +93,163 @@ impl Shares {
     }
 }
 
-/// Which shapes the people of some groups have more often than others, and which less. Each shape that the
-/// numbers allow stays possible.
+/// Which shapes people have more often than others, and which less. Each shape that the numbers allow stays
+/// possible.
 pub struct Work {
-    groups: &'static [&'static str],
-    /// For those who are only a part of a group.
-    factions: &'static [&'static str],
+    /// Of `tags.rs`: what they do, how they fight, or how they live.
+    tags: &'static [&'static str],
     more: &'static [&'static str],
     less: &'static [&'static str],
 }
 
-/// Only for who wants it, and by what somebody does, never by race. The first one that fits counts, in about
-/// the order of the groups.
-const WORK: [Work; 10] = [
+/// Never by race.
+const WORK: [Work; 6] = [
     Work {
-        groups: &["Jarls and stewards"],
-        factions: &[],
-        more: &["average", "heavy"],
-        less: &["athletic"],
-    },
-    Work {
-        groups: &["Housecarls"],
-        factions: &[],
-        more: &["athletic"],
-        less: &["heavy"],
-    },
-    Work {
-        groups: &["Mages", "Priests"],
-        factions: &[],
-        more: &["slim", "average"],
-        less: &["athletic"],
-    },
-    Work {
-        groups: &[
-            "Guards",
-            ARMIES,
-            "Companions",
-            "Vampire hunters and Silver Hand",
-            "Forsworn",
+        tags: &[
+            "smith",
+            "miner",
+            "lumberjack",
+            "housecarl",
+            "guard",
+            "soldier",
+            "companion",
+            "mercenary",
+            "vampire-hunter",
+            "forsworn",
+            "heavy",
         ],
-        factions: &[],
         more: &["athletic"],
         less: &["heavy"],
     },
     Work {
-        groups: &["Thalmor", "Warlocks and necromancers"],
-        factions: &[],
-        more: &["slim", "average"],
-        less: &["athletic"],
-    },
-    Work {
-        groups: &["Thieves Guild", "Dark Brotherhood"],
-        factions: &[],
+        tags: &["thief", "assassin", "hunter", "courier", "bow", "stealth"],
         more: &["slim", "athletic"],
-        less: &["heavy"],
-    },
-    // They are among the shopkeepers and the farmers.
-    Work {
-        groups: &[],
-        factions: &[
-            "JobBlacksmithFaction",
-            "JobMinerFaction",
-            "JobLumberjackFaction",
-        ],
-        more: &["athletic"],
-        less: &["heavy"],
+        less: &["curvy", "heavy"],
     },
     Work {
-        groups: &["Beggars"],
-        factions: &[],
+        tags: &["mage", "scholar", "priest", "thalmor", "warlock", "magic"],
+        more: &["slim", "average"],
+        less: &["athletic", "curvy", "heavy"],
+    },
+    Work {
+        tags: &["beggar", "prisoner", "poor"],
         more: &["slim"],
-        less: &["athletic", "heavy"],
+        less: &["athletic", "curvy", "heavy"],
     },
     Work {
-        groups: &["Shopkeepers, innkeepers and bards"],
-        factions: &[],
-        more: &["average", "heavy"],
+        tags: &[
+            "jarl",
+            "steward",
+            "noble",
+            "cook",
+            "innkeeper",
+            "merchant",
+            "ruler",
+            "rich",
+        ],
+        more: &["average", "curvy", "heavy"],
         less: &["athletic"],
     },
     Work {
-        groups: &["Farmers and workers", "Bandits"],
-        factions: &[],
+        tags: &["farmer", "fisher", "sailor", "hostler", "bandit", "light"],
         more: &["average", "athletic"],
         less: &[],
     },
 ];
 
+/// What counts for the shape of somebody, and the words for it. Whoever wears heavy armor is strong,
+/// whatever they do. Then their main work says the most.
+fn work_of(tags: &Tags) -> Option<(usize, &'static str)> {
+    const FIGHTS: &str = "for how they fight";
+    let fights = tags.fights.as_ref().map(|tag| tag.id);
+    let all = [
+        (fights.filter(|id| *id == "heavy"), FIGHTS),
+        (tags.work.first().map(|tag| tag.id), "for their work"),
+        (fights, FIGHTS),
+        (Some(tags.standing.id), "for how they live"),
+    ];
+    all.into_iter().find_map(|(id, why)| {
+        let id = id?;
+        let at = WORK.iter().position(|work| work.tags.contains(&id))?;
+        Some((at, why))
+    })
+}
+
+/// Whom something suits that would look wrong on others. By a choice of the user anybody can have it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Suits {
+    Everybody,
+    /// Scars and dirt: those who work hard, live poorly or fight.
+    Worn,
+    /// War paint and tribal tattoos.
+    Fighters,
+}
+
+impl Suits {
+    /// For a skin only its name can say it.
+    fn of(Item { name, about, .. }: &Item, is_skin: bool) -> Self {
+        // People are born with these, or have them from the sun.
+        const BORN: &str = "freckle, mole, birthmark, beauty mark, vitiligo, stretch mark, \
+            stretchmark, tan line, tanline";
+        const ROUGH: &str = "dirt, dirty, grime, grimy, mud, muddy, blood, bloody, scar, scarred, \
+            bruise, bruised, weathered, rugged, battle";
+        let said = Said::by(name);
+        match about.kind[0] {
+            _ if is_skin && said.any(ROUGH) => Self::Worn,
+            _ if is_skin => Self::Everybody,
+            "war-paint" => Self::Fighters,
+            _ if about.kind.contains(&"nordic") => Self::Fighters,
+            "scars" | "dirt" if !said.any(BORN) => Self::Worn,
+            _ => Self::Everybody,
+        }
+    }
+
+    fn is_for(self, tags: &Tags) -> bool {
+        const FIGHTERS: [&str; 9] = [
+            "housecarl",
+            "guard",
+            "soldier",
+            "companion",
+            "mercenary",
+            "vampire-hunter",
+            "forsworn",
+            "bandit",
+            "hunter",
+        ];
+        const WORN: [&str; 10] = [
+            "smith",
+            "miner",
+            "lumberjack",
+            "farmer",
+            "fisher",
+            "sailor",
+            "hostler",
+            "thief",
+            "poor",
+            "prisoner",
+        ];
+        let is = |all: &[&str]| all.iter().any(|id| tags.has(id));
+        // Of the others with armor nothing says what they do.
+        let fights = || {
+            is(&FIGHTERS)
+                || is(&["skaal", "reach"])
+                || tags.work.is_empty() && is(&["heavy", "light", "bow"])
+        };
+        let is_clean = || is(&["ruler", "rich", "priest"]);
+        match self {
+            Self::Everybody => true,
+            Self::Worn => !is_clean() && (is(&WORN) || fights()),
+            Self::Fighters => !is_clean() && fights(),
+        }
+    }
+}
+
 /// How a rule shares out its looks. Without numbers each of them is for as many.
 #[derive(Clone, Default)]
 pub struct Split {
     pub numbers: Numbers,
-    /// Moves the shares, but not how many get a look at all.
-    pub work: Option<&'static Work>,
+    /// Moves the shares, but not how many get a look at all. With the words for why.
+    pub work: Option<(&'static Work, &'static str)>,
     /// Of each look, by its name.
     pub kinds: HashMap<String, String>,
     /// Only of this kind.
@@ -205,7 +270,7 @@ impl Split {
         }
         shares.retain(|(share, _)| *share > 0);
         match self.work {
-            Some(work) => self.fit(work, shares, name),
+            Some((work, _)) => self.fit(work, shares, name),
             None => shares,
         }
     }
@@ -215,13 +280,13 @@ impl Split {
         kind.split('/').next().unwrap_or_default()
     }
 
-    /// The kinds that somebody with one of these looks has more often for their work.
+    /// The kinds that somebody with one of these looks has more often, and why.
     pub fn more(&self, names: &[&str]) -> Option<String> {
-        let work = self.work?;
+        let (work, why) = self.work?;
         let is_more = names
             .iter()
             .any(|name| work.more.contains(&self.main(name)));
-        is_more.then(|| work.more.join(" or "))
+        is_more.then(|| format!("{} {why}", work.more.join(" or ")))
     }
 
     fn fit<'a>(
@@ -411,89 +476,130 @@ fn made_for(all: &[Vec<Item>; 3], shares: &Shares) -> Vec<Rule> {
     rules
 }
 
-/// All that nobody has chosen. `wanted` is whether women and men get a shape and a skin by chance.
+/// If somebody with this ID and these tags is meant.
+type IsOne<'a> = &'a dyn Fn(&Id, &Tags) -> bool;
+
+/// Of these looks, those that suit one group of people after the other: first those whom the most suits, and
+/// last everybody else. `None` is everybody.
+fn suiting<'a>(of: &Rules, all: &[&'a Item], is_skin: bool) -> Vec<(Option<Suits>, Vec<&'a Item>)> {
+    if !of.work {
+        return vec![(None, all.to_vec())];
+    }
+    let suits: Vec<_> = all.iter().map(|item| Suits::of(item, is_skin)).collect();
+    let up_to = |most: &[Suits]| -> Vec<_> {
+        let mine = all.iter().zip(&suits);
+        let mine = mine.filter(|(_, suits)| most.contains(suits));
+        mine.map(|(item, _)| *item).collect()
+    };
+    const EACH: [Suits; 3] = [Suits::Everybody, Suits::Worn, Suits::Fighters];
+    let special = [2, 1].into_iter().filter(|at| suits.contains(&EACH[*at]));
+    let special = special.map(|at| (Some(EACH[at]), up_to(&EACH[..=at])));
+    special.chain([(None, up_to(&EACH[..1]))]).collect()
+}
+
+/// All that nobody has chosen. `of.tags` has to be known. `wanted` is whether women and men get a shape and a skin
+/// by chance.
 pub fn rules(all: &[Vec<Item>; 3], of: &Rules, wanted: [[bool; 2]; 2]) -> Vec<Rule> {
     let shares = &of.shares;
     let mut rules = made_for(all, shares);
     for (title, sex) in EVERYBODY {
         let numbers = shares.of(sex);
-        let of_sex = |items: &[Item]| -> Vec<(String, String)> {
-            let items = items.iter().filter(|item| item.is_for_all());
-            let items = items.filter(|item| item.sexes.contains(&sex));
-            items
-                .map(|item| (item.name.clone(), item.about.kind.join("/")))
-                .collect()
+        let of_sex = |at: usize| -> Vec<&Item> {
+            let items = all[at].iter().filter(|item| item.is_for_all());
+            items.filter(|item| item.sexes.contains(&sex)).collect()
         };
-        let who = || Who {
+        let who = |is_one: Option<IsOne>| Who {
             sex: Some(sex),
+            only: is_one.map(|is_one| {
+                let tags = of.tags.iter().filter(|(id, tags)| is_one(id, tags));
+                tags.map(|(id, _)| *id).collect()
+            }),
             ..Who::default()
         };
-        let looks = |at: usize, numbers: &Numbers| {
-            let items = if wanted[at][sex as usize] {
-                of_sex(&all[at])
-            } else {
-                Vec::new()
-            };
-            let names: Vec<_> = items.iter().map(|(name, _)| name.clone()).collect();
+        let who_suits = |suits: Option<Suits>| match suits {
+            Some(suits) => who(Some(&|_, tags| suits.is_for(tags))),
+            None => who(None),
+        };
+        let split = |items: &[&Item], numbers: &Numbers, kind: &str| {
+            let kinds = items.iter();
+            let kinds = kinds.map(|item| (item.name.clone(), item.about.kind.join("/")));
             let split = Split {
                 numbers: numbers.clone(),
-                kinds: items.into_iter().collect(),
-                ..Split::default()
-            };
-            (split.given(&names), split)
-        };
-        let start = shares.start.map(|start| {
-            let shapes = of_sex(&all[0]);
-            start.numbers(shapes.iter().map(|(_, kind)| &**kind))
-        });
-        let (presets, shapes) = looks(0, start.as_ref().unwrap_or(&numbers.presets));
-        for work in WORK.iter().filter(|_| of.work && !presets.is_empty()) {
-            let texts = |all: &[&str]| all.iter().map(|text| (*text).to_owned()).collect();
-            let who = Who {
-                groups: texts(work.groups),
-                factions: texts(work.factions),
-                ..who()
-            };
-            let split = Split {
-                work: Some(work),
-                ..shapes.clone()
-            };
-            rules.push(Rule {
-                presets: presets.clone(),
-                splits: [split, Split::default(), Split::default()],
-                ..Rule::new(title, who, Source::General)
-            });
-        }
-        let (skins, of_skins) = looks(1, &numbers.skins);
-        rules.push(Rule {
-            presets,
-            skins,
-            splits: [shapes, of_skins, Split::default()],
-            ..Rule::new(title, who(), Source::General)
-        });
-        let paints = of_sex(&all[2]);
-        for (kind, number) in numbers
-            .paints
-            .iter()
-            .filter(|(kind, _)| !kind.contains('/'))
-        {
-            let mine = paints
-                .iter()
-                .filter(|(_, of)| of.split('/').next() == Some(kind));
-            let split = Split {
-                numbers: numbers.paints.clone(),
-                kinds: mine.clone().cloned().collect(),
-                of: kind.clone(),
+                kinds: kinds.collect(),
+                of: kind.into(),
                 work: None,
             };
-            let names = split.given(&mine.map(|(name, _)| name.clone()).collect::<Vec<_>>());
-            if !names.is_empty() {
+            let names: Vec<_> = items.iter().map(|item| item.name.clone()).collect();
+            (split.given(&names), split)
+        };
+        let wanted = |at: usize| {
+            let is_wanted = wanted[at][sex as usize];
+            if is_wanted { of_sex(at) } else { Vec::new() }
+        };
+        let shapes = wanted(0);
+        let start = shares.start.map(|start| {
+            let kinds: Vec<_> = shapes
+                .iter()
+                .map(|item| item.about.kind.join("/"))
+                .collect();
+            start.numbers(kinds.iter().map(|kind| &**kind))
+        });
+        let (presets, shapes) = split(&shapes, start.as_ref().unwrap_or(&numbers.presets), "");
+        if of.work && !presets.is_empty() {
+            let mut people: BTreeMap<_, HashSet<Id>> = BTreeMap::new();
+            for (id, tags) in &of.tags {
+                if let Some(found) = work_of(tags) {
+                    people.entry(found).or_default().insert(*id);
+                }
+            }
+            for ((at, why), people) in people {
+                let split = Split {
+                    work: Some((&WORK[at], why)),
+                    ..shapes.clone()
+                };
                 rules.push(Rule {
-                    paints: names,
-                    chance: *number,
-                    splits: [Split::default(), Split::default(), split],
-                    ..Rule::new(title, who(), Source::General)
+                    presets: presets.clone(),
+                    splits: [split, Split::default(), Split::default()],
+                    ..Rule::new(
+                        title,
+                        who(Some(&|id, _| people.contains(id))),
+                        Source::General,
+                    )
                 });
+            }
+        }
+        let skins = wanted(1);
+        for (suits, skins) in suiting(of, &skins, true) {
+            let (skins, of_skins) = split(&skins, &numbers.skins, "");
+            // The last one is for everybody, with the shapes of those without a tag.
+            let (presets, shapes) = match suits {
+                Some(_) => Default::default(),
+                None => (presets.clone(), shapes.clone()),
+            };
+            rules.push(Rule {
+                presets,
+                skins,
+                splits: [shapes, of_skins, Split::default()],
+                ..Rule::new(title, who_suits(suits), Source::General)
+            });
+        }
+        let paints = of_sex(2);
+        for (kind, number) in &numbers.paints {
+            if kind.contains('/') {
+                continue;
+            }
+            let mine = paints.iter().filter(|item| item.about.kind[0] == kind);
+            let mine: Vec<_> = mine.copied().collect();
+            for (suits, mine) in suiting(of, &mine, false) {
+                let (names, split) = split(&mine, &numbers.paints, kind);
+                if !names.is_empty() {
+                    rules.push(Rule {
+                        paints: names,
+                        chance: *number,
+                        splits: [Split::default(), Split::default(), split],
+                        ..Rule::new(title, who_suits(suits), Source::General)
+                    });
+                }
             }
         }
     }
@@ -537,6 +643,7 @@ pub fn for_others(game: &Game, rules: &Rules, all: &[Vec<Item>; 3]) -> Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::tags::Tag;
 
     const KINDS: [&str; 6] = ["Slim", "Slim", "Curvy", "Curvy/Very", "Curvy/Very", "Other"];
 
@@ -672,11 +779,12 @@ mod tests {
         let shares = |numbers: &[(&str, u8)], work| {
             split(numbers, work).shares(&[0, 1, 2, 3, 4], |at| names[at])
         };
-        let strong = WORK.iter().find(|work| work.groups.contains(&"Guards"));
+        let strong = WORK.iter().find(|work| work.tags.contains(&"guard"));
+        let strong = strong.map(|work| (work, "for their work"));
         let more = |names: &[&str]| split(&[], strong).more(names);
         assert_eq!(
             [more(&["0"]), more(&["0", "3"])],
-            [None, Some("athletic".into())]
+            [None, Some("athletic for their work".into())]
         );
         // Without numbers all are in one share, and 2 of 5 are athletic.
         let all = shares(&[], strong);
@@ -711,23 +819,117 @@ mod tests {
     }
 
     #[test]
-    fn work_is_about_groups_that_there_are() {
-        let known = shared::groups::GROUPS;
+    fn work_is_about_tags_that_there_are() {
+        let mut seen = HashSet::new();
         for work in &WORK {
-            assert!(work.groups.is_empty() != work.factions.is_empty());
-            for group in work.groups {
-                assert!(known.iter().any(|(name, _)| name == group), "{group}");
-            }
-            for faction in work.factions {
-                assert!(
-                    known.iter().any(|(_, all)| all.contains(faction)),
-                    "{faction}"
-                );
+            for tag in work.tags {
+                assert!(shared::tags::is_one(tag) && seen.insert(tag), "{tag}");
             }
             let shapes = &crate::kinds::all()[0];
             for kind in work.more.iter().chain(work.less) {
                 assert!(shapes.iter().any(|known| known == kind), "{kind}");
             }
         }
+    }
+
+    fn tags(work: &[&'static str], standing: &'static str, fights: Option<&'static str>) -> Tags {
+        let tag = |id| Tag {
+            id,
+            why: String::new(),
+        };
+        Tags {
+            work: work.iter().map(|id| tag(*id)).collect(),
+            standing: tag(standing),
+            origin: None,
+            fights: fights.map(tag),
+            old: None,
+        }
+    }
+
+    #[test]
+    fn heavy_armor_counts_before_work_and_that_before_how_somebody_lives() {
+        let of = |work: &[&'static str], standing, fights| {
+            let found = work_of(&tags(work, standing, fights));
+            found.map(|(at, why)| (WORK[at].tags[0], why))
+        };
+        let [by_work, fights, lives] =
+            ["for their work", "for how they fight", "for how they live"];
+        for (work, standing, how, expected) in [
+            (
+                &["smith"][..],
+                "common",
+                Some("peaceful"),
+                Some(("smith", by_work)),
+            ),
+            (
+                &["noble"],
+                "rich",
+                Some("peaceful"),
+                Some(("jarl", by_work)),
+            ),
+            (&["noble"], "rich", Some("heavy"), Some(("smith", fights))),
+            (
+                &["scholar", "smith"],
+                "common",
+                None,
+                Some(("mage", by_work)),
+            ),
+            (&["bard"], "rich", Some("peaceful"), Some(("jarl", lives))),
+            (&[], "common", Some("bow"), Some(("thief", fights))),
+            (&["bard"], "common", Some("peaceful"), None),
+        ] {
+            assert_eq!(
+                of(work, standing, how),
+                expected,
+                "{work:?} {standing} {how:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn war_paint_is_for_fighters_and_dirt_for_those_who_work() {
+        for (work, standing, fights, [worn, fighter]) in [
+            (&["bandit"][..], "common", Some("light"), [true, true]),
+            (&["miner"], "common", Some("peaceful"), [true, false]),
+            (&["beggar"], "poor", None, [true, false]),
+            (&["bard"], "common", Some("peaceful"), [false, false]),
+            (&["bard"], "common", Some("light"), [false, false]),
+            (&[], "common", Some("light"), [true, true]),
+            (&[], "common", None, [false, false]),
+            (&["soldier"], "rich", Some("heavy"), [false, false]),
+            (&["jarl"], "ruler", Some("heavy"), [false, false]),
+            (&["priest", "guard"], "common", None, [false, false]),
+        ] {
+            let tags = tags(work, standing, fights);
+            let is = [Suits::Worn, Suits::Fighters].map(|suits| suits.is_for(&tags));
+            assert_eq!(is, [worn, fighter], "{work:?} {standing} {fights:?}");
+            assert!(Suits::Everybody.is_for(&tags));
+        }
+        let of = |name: &str, kind: &[&'static str], is_skin| {
+            let about = About {
+                kind: kind.to_vec(),
+                ..About::default()
+            };
+            let item = Item {
+                by_chance: true,
+                name: name.into(),
+                sexes: Vec::new(),
+                about,
+            };
+            Suits::of(&item, is_skin)
+        };
+        assert_eq!(of("Woad", &["war-paint", "face"], false), Suits::Fighters);
+        assert_eq!(
+            of("Knot", &["tattoos", "back", "nordic"], false),
+            Suits::Fighters
+        );
+        assert_eq!(
+            of("Rose", &["tattoos", "back", "plants"], false),
+            Suits::Everybody
+        );
+        assert_eq!(of("Old Scar", &["scars", "face"], false), Suits::Worn);
+        assert_eq!(of("Freckles", &["scars", "face"], false), Suits::Everybody);
+        assert_eq!(of("Weathered", &["medium"], true), Suits::Worn);
+        assert_eq!(of("Fair", &["light"], true), Suits::Everybody);
     }
 }

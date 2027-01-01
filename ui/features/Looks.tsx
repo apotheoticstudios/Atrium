@@ -27,6 +27,8 @@ import {
 } from './LookTypes'
 import {
   apart,
+  ByTag,
+  byTags,
   Earlier,
   Everybody,
   NOBODY,
@@ -160,7 +162,9 @@ export function Looks({
   const { looking, error, saving, busy, rules: all } = maker
   // The program says it too, but only after a while.
   const is = useMemo(() => maker.is && corrected(maker.is, all.types), [maker.is, all.types])
-  const { neverChange, person, followersToo, played } = maker
+  const { neverChange, tagPeople, person, followersToo, played } = maker
+  /** Only people who are this are in the list. */
+  const [tag, setTag] = useState('')
   const [first] = useState(() => who && together(all.rules, who))
   const [at, setAt] = useState(first ? ONE + first.ids[0] : EVERYONE)
   const [query, setQuery] = useState('')
@@ -171,6 +175,7 @@ export function Looks({
   const none = error.startsWith('Atrium cannot read your choices.') ? NONE : all
   const acts = { maker, none, idle: nothing && !is?.saved, off, deploy }
   const { lines, dressed } = useMemo(() => inOrder(is), [is])
+  const tagged = useMemo(() => byTags(lines), [lines])
   useEffect(() => {
     if (!is || looking || saving) return
     const rules = foundAgain(all.rules, lines)
@@ -255,7 +260,7 @@ export function Looks({
       />
     )
 
-  const { everybody, rules, player, old = false, work = false } = all
+  const { everybody, rules, player, old = false, work = true } = all
   const heights = all.heights === true ? HEIGHTS : all.heights || 0
   /** Of the others, only those with a choice of their own come before a race. */
   const jobs = is.groups.filter(({ is_race }) => !is_race)
@@ -327,7 +332,17 @@ export function Looks({
   const shared = rules.filter(({ who }) => !who.npcs)
   const gone = shared.filter(({ name }) => !usual.some((group) => group.name === name))
   const isRace = (name: string) => is.groups.some((one) => one.name === name && one.is_race)
-  const empty = (name: string) => ({ name, npcs: 0, is_race: isRace(name) })
+  const tagNames = Object.values(is.kinds.tags ?? {}).flat()
+  /** All cooks can have a page too. Guards have one already, as a group. */
+  const tagOf = (name: string) =>
+    is.groups.some((one) => one.name === name)
+      ? undefined
+      : tagNames.find((one) => one[1] === name)?.[0]
+  const empty = (name: string) => ({
+    name,
+    npcs: tagged.get(tagOf(name) ?? '') ?? 0,
+    is_race: isRace(name),
+  })
   const groups: Answer['groups'] = [...usual, ...gone.map(({ name }) => empty(name))]
   const guest = past.people[at]
   const theirs = guest && ruleOf(personal, guest.ids)
@@ -379,7 +394,11 @@ export function Looks({
     const types = { ...all.types, [key]: Object.keys(now).length ? now : undefined }
     choose({ ...all, types: Object.values(types).some(Boolean) ? types : undefined })
   }
-  const plain = { name: at, who: { groups: [at] }, presets: [], skins: [], paints: [] }
+  const ofTag = tagOf(at)
+  const plain = {
+    ...{ name: at, presets: [], skins: [], paints: [] },
+    who: ofTag ? { tags: [ofTag] } : { groups: [at] },
+  }
   /** Without anything of its own, a group gets what everybody gets. */
   const change = (now: Partial<LooksRule>) => {
     const next = { ...(rule ?? { ...plain, chance: 25 }), ...now }
@@ -536,7 +555,8 @@ export function Looks({
     go(to)
   }
   const persons = {
-    craft: { is, saving, neverChange, person },
+    craft: { is, saving, neverChange, tagPeople, person },
+    names: is.kinds.tags,
     give: { name: 'Choose a look', go: (who: Chosen) => meet(together(personal, who)) },
   }
   /** Opens the page of all who have this name. */
@@ -546,7 +566,12 @@ export function Looks({
     meet(together(personal, knownAs({ name, ids }, all)))
   }
   const crowd = (group?: string) => (
-    <Crowd {...{ is, group }} pictures={figures} go={({ name }) => visit(name)} />
+    <Crowd
+      {...{ is, group }}
+      tag={group && tagOf(group)}
+      pictures={figures}
+      go={({ name }) => visit(name)}
+    />
   )
   const alone = new Map(personal.flatMap((rule) => rule.who.npcs!.map((id) => [id, rule.name])))
   const told = (all: typeof lines) =>
@@ -557,7 +582,7 @@ export function Looks({
       upper(looking ? about(one) : ownFirst(one, alone.get(one.id))),
     ])
   /** Those with a choice of their own come first, since they do not get what the group gets. */
-  const here = lines.filter((one) => isIn(one, at))
+  const here = lines.filter((one) => isIn(one, at, ofTag))
   const chosenIn = here.filter((one) => alone.has(one.id))
   const members = [...chosenIn, ...here.filter((one) => !alone.has(one.id))]
   const firstJob = shared.find(({ name }) => !isRace(name))
@@ -626,7 +651,7 @@ export function Looks({
     [name, mod, made_for, typeName(is, [kind, ...tags].join('/'))].join('\n')
   /** "58 of 120 people" */
   const getting = (name: string) => {
-    const some = lines.filter((one) => isIn(one, name) && gets(one))
+    const some = lines.filter((one) => isIn(one, name, tagOf(name)) && gets(one))
     const size = groups.find((one) => one.name === name)?.npcs ?? 0
     return plan && !looking && `${some.length.toLocaleString('en-US')} of ${people(size)}`
   }
@@ -1009,22 +1034,25 @@ export function Looks({
     )
   }
   function everybodyHere() {
-    const those = told(lines)
-    const { single, crowds } = parted(those, query)
+    /** What those with the chosen tag are called. */
+    const [, they] = tagNames.find(([id]) => id === tag) ?? []
+    const shown = tag ? lines.filter((one) => one.tags?.includes(tag)) : lines
+    const { single, crowds } = parted(told(shown), query)
     const wanted = query.trim().toLowerCase()
-    const some = groups.filter(({ name }) => name.toLowerCase().includes(wanted))
+    const some = tag ? [] : groups.filter(({ name }) => name.toLowerCase().includes(wanted))
     const parts = [
       ['Factions and groups', some.filter(({ is_race }) => !is_race)],
       ['Races', some.filter(({ is_race }) => is_race)],
     ] as const
-    const followers = 'followers'.includes(wanted)
-      ? lines
-          .filter(({ follows }) => follows)
-          .sort((a, b) => +alone.has(b.id) - +alone.has(a.id) || byName(a, b))
-      : []
+    const followers =
+      !tag && 'followers'.includes(wanted)
+        ? lines
+            .filter(({ follows }) => follows)
+            .sort((a, b) => +alone.has(b.id) - +alone.has(a.id) || byName(a, b))
+        : []
     const names = new Set(lines.map(({ name }) => name))
     /** Whoever is not in the plugins any more is left out. */
-    const near = (played?.met ?? [])
+    const near = (tag ? [] : (played?.met ?? []))
       .filter(({ name }) => names.has(name) && name.toLowerCase().includes(wanted))
       .slice(0, MOST)
       .flatMap(({ name, look }) =>
@@ -1032,6 +1060,17 @@ export function Looks({
       )
     return (
       <>
+        {they && (
+          <Part
+            title={they}
+            about={`${people(sizeOf(shown))}. If somebody is wrong here, press the name and choose what is right.`}
+            aside={
+              <button className="at-btn t-small" disabled={saving} onClick={() => go(they)}>
+                Choose a look for all of them
+              </button>
+            }
+          />
+        )}
         {near.length > 0 && (
           <Part
             title="Near you in your last game"
@@ -1206,9 +1245,16 @@ export function Looks({
               go={open('clothing', undefined, knownAs(guest, those))}
             />
           )}
-          {at === PEOPLE && <Find text="Find a person or a faction" value={query} set={setQuery} />}
+          {at === PEOPLE && (
+            <div className="every">
+              {is.kinds.tags && (
+                <ByTag names={is.kinds.tags} sizes={tagged} value={tag} set={setTag} />
+              )}
+              <Find text="Find people" value={query} set={setQuery} />
+            </div>
+          )}
           {at === MODS && <Find text="Find a type or a look" value={wanted} set={setWanted} />}
-          {group && (everybody || rule || past.rules[at]) && (
+          {group && !ofTag && (everybody || rule || past.rules[at]) && (
             <Switch
               label={`A look for ${group.name}`}
               on={rule ? !rule.stay : everybody}
@@ -1471,16 +1517,16 @@ export function Looks({
                   </Part>
                 )}
                 {crowd()}
-                {hasTypes && (
+                {(hasTypes || is.paints.length > 0) && (
                   <Part
-                    title="Bodies fit the work"
-                    about="Guards and smiths are more often athletic, mages and beggars slim, shopkeepers average or heavy. Your own choices come first."
+                    title="Looks fit the work"
+                    about="Guards and smiths are more often athletic, mages and poor people slim, cooks and rich people fuller. War paint is only for fighters, and scars and dirt only for them and for those with hard work. Your own choices come first."
                     aside={
                       <Switch
-                        label="Bodies fit the work"
+                        label="Looks fit the work"
                         on={work}
                         disabled={saving}
-                        set={(on) => choose({ ...all, work: on || undefined })}
+                        set={(on) => choose({ ...all, work: on ? undefined : false })}
                       />
                     }
                   />

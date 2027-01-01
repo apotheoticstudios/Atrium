@@ -6,7 +6,7 @@
 use crate::kinds;
 use crate::others::{OBODY, OLD, OSKIN, OWN, Others};
 use crate::paints::{Paints, bodies_of};
-use crate::rules::{Rules, Sex, Source, is_old, is_person, is_ube, lists, sex};
+use crate::rules::{Rules, Sex, Source, is_person, is_ube, lists, sex};
 use crate::skins::{self, Skin, people_of};
 use crate::why::some;
 use crate::{check, presets};
@@ -200,7 +200,7 @@ pub fn make(
         if source != Source::User && has_theirs {
             continue;
         }
-        if source == Source::General && !rules.old && is_old(game, npc) {
+        if source == Source::General && rules.is_too_old(game, npc) {
             without_shape.push(npc.id);
             continue;
         }
@@ -238,6 +238,11 @@ pub fn make(
             continue;
         }
         let who = &rule.who;
+        // It would have to name these people, and that changes those with a skin of their own too. They
+        // get one of the skins for everybody.
+        if who.only.is_some() && rule.source == Source::General {
+            continue;
+        }
         // OSkin NG has one list for factions and one for races, wants somebody who fits both, and has
         // none for those who are left out.
         let (groups, races) = (&who.of_groups, &who.of_races);
@@ -261,7 +266,7 @@ pub fn make(
             // Always there. Else the rule would reach children of a mod that is added later.
             plugin: homes.map(|home| home.name.as_str()).collect(),
             // Naming NPCs also changes those that bring a skin of their own, so only on request.
-            npcs: if who.npcs.is_empty() && rule.except.is_none() && !both {
+            npcs: if who.npcs.is_empty() && who.only.is_none() && rule.except.is_none() && !both {
                 Ids::new()
             } else {
                 by_plugin(game, &ids)

@@ -128,7 +128,12 @@ fn kinds() -> Value {
             "dark": "Dark", "tattoos": "Tattoos", "hands": "Hands", "plants": "Flowers and plants",
             "body": "Body", "nails": "Nails", "small": "Small"
         },
-        "made_for": ["Orcs", "Guards"]
+        "made_for": ["Orcs", "Guards"],
+        "tags": {
+            "work": [["cook", "Cooks"], ["smith", "Smiths"], ["guard", "Guards"]],
+            "standing": [["rich", "Rich people"], ["common", "Common people"]],
+            "origin": [["nord", "Nords"]], "fights": [], "age": []
+        }
     })
 }
 
@@ -146,7 +151,11 @@ fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
     let (mut counts, mut npcs) = (Vec::new(), Vec::new());
     let rules_of_user = rules["rules"].as_array().unwrap();
     for group in GROUPS {
-        let rule = rules_of_user.iter().find(|r| r["name"] == group);
+        // Farmers are cooks here.
+        let work = if group == "Guards" { "guard" } else { "cook" };
+        let rule = rules_of_user
+            .iter()
+            .find(|r| r["name"] == group || r["who"]["tags"][0] == work);
         let everybody = rules["everybody"] == true;
         let [shape, skin, paint] = match rule {
             Some(rule) => [
@@ -160,7 +169,7 @@ fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
         let n = |look: &Option<String>| if look.is_some() { 2 } else { 0 };
         if rule.is_some() {
             counts.push(json!({
-                "name": group, "shapes": n(&shape), "skins": n(&skin), "paints": n(&paint)
+                "name": rule.map(|rule| &rule["name"]), "shapes": n(&shape), "skins": n(&skin), "paints": n(&paint)
             }));
         }
         let by = if rule.is_some() || everybody {
@@ -173,9 +182,12 @@ fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
             let never = rules["people"]["never"].as_array().unwrap();
             let gets = !never.contains(&json!(ids[at]));
             let by = if gets { by } else { "you chose it" };
+            let said = &rules["people"]["tags"][&ids[at]];
+            let is = |what: &str, found: &str| said[what].as_str().unwrap_or(found).to_owned();
             npcs.push(json!({
                 "id": ids[at], "other_records": [ids[1 - at]],
                 "name": format!("{name} of the {group}"), "group": group, "woman": at == 0,
+                "tags": [is("work", work), is("standing", "common"), "nord".to_owned()],
                 "shape": shape.as_ref().filter(|_| gets), "shape_by": by,
                 "example": shape.as_ref().filter(|_| gets), "is_rolled": gets,
                 "skin": skin.as_ref().filter(|_| gets), "skin_by": by,

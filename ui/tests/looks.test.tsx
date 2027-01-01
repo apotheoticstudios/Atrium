@@ -42,14 +42,14 @@ const go = (name: string) =>
       .find((line) => line.querySelector('span')!.textContent === name)!
       .click(),
   )
-/** What is in the list below this title, or of people. Without the buttons of each. */
+/** What is in the list below this title, or of people. Without the buttons and the tags of each. */
 const lines = (title?: string) => {
   const parts = [...document.querySelectorAll('.at-pane .part')]
   const part = title && parts.find((part) => part.querySelector('h3')!.textContent === title)
   const all = part ? [...part.querySelectorAll('li')] : document.querySelectorAll('.people > li')
   return [...all].map((li) =>
-    [...li.querySelectorAll(':scope > :is(span, .at-link), :scope > div > span')].map((child) =>
-      child.textContent!.trim(),
+    [...li.querySelectorAll(':scope > :is(span, .at-link):not(.tags), :scope > div > span')].map(
+      (child) => child.textContent!.trim(),
     ),
   )
 }
@@ -83,7 +83,7 @@ const chosen = (label: string) =>
     .map((tile) => tile.querySelector('.name')!.textContent)
 const find = async (name: string) => {
   await go('People')
-  await type(labelled('Find a person or a faction'), name)
+  await type(labelled('Find people'), name)
 }
 /** Opens the page with all shapes, skins or tattoos. */
 const see = async (what: string) => {
@@ -1057,9 +1057,9 @@ test('followers stand together by their names', async () => {
     return part && names.filter((name) => at(name) >= 0).sort((a, b) => at(a) - at(b))
   }
   expect(followers()).toEqual(['Lydia', 'Uthgerd'])
-  await type(labelled('Find a person or a faction'), 'follow')
+  await type(labelled('Find people'), 'follow')
   expect(followers()).toEqual(['Lydia', 'Uthgerd'])
-  await type(labelled('Find a person or a faction'), 'hilde')
+  await type(labelled('Find people'), 'hilde')
   expect(followers()).toBeUndefined()
 })
 
@@ -1608,7 +1608,10 @@ test('a press on a name says who decides how somebody looks', async () => {
   await until(() => status().endsWith('it is saved.'))
   await find('of the')
   await press('First of the Guards')
-  const card = () => text('[aria-label="About First of the Guards"]')
+  const card = () => {
+    const parts = document.querySelectorAll('[aria-label="About First of the Guards"] > *')
+    return [...parts].map((one) => (one.matches('.known') ? '' : one.textContent)).join('')
+  }
   await until(() => card().startsWith('Clothes'))
   expect(card()).toBe(
     'ClothesRags, their ownShapeSlim, by a ruleSkinFair, Rough, by a rule' +
@@ -1888,12 +1891,46 @@ test('General says how many get each type, and a slider changes it', async () =>
   await looked()
   expect(sent.at(-1)).toEqual({ everybody: true, player: null, rules: [], shares: {} })
   expect(chosen('How people look')).toEqual(['Mixed'])
-  await press('Bodies fit the work')
+  await press('Looks fit the work')
   await looked()
-  expect(sent.at(-1)!.work).toBe(true)
-  await press('Bodies fit the work')
+  expect(sent.at(-1)!.work).toBe(false)
+  await press('Looks fit the work')
   await looked()
   expect(sent.at(-1)!.work).toBeUndefined()
+})
+
+test('all cooks can get a look, and the user can say who is one', async () => {
+  await open()
+  await go('People')
+  const who = () => labelled<HTMLSelectElement>('Which people')
+  expect([...who().options].map((one) => one.text)).toEqual([
+    ...['Everybody', 'Cooks (1)', 'Guards (1)', 'Common people (2)', 'Nords (2)'],
+  ])
+  await select('Which people', 'cook')
+  expect(lines().map(([name]) => name)).toEqual(['First of the Farmers', 'Second of the Farmers'])
+  await press('Choose a look for all of them')
+  expect(text('.at-logbar h2')).toBe('Cooks')
+  // They are no group of General, so nothing can turn them off there.
+  expect(document.querySelector('.at-logbar [role=switch]')).toBeNull()
+  await choose('Shape of women for Cooks', 'Slim')
+  await looked()
+  expect(status()).toBe('2 people get a look once you save.')
+  await press('Save and deploy')
+  await until(() => status().endsWith('it is saved.'))
+  const list = JSON.parse(readFileSync(data('Atrium looks.json'), 'utf8')) as { rules: LooksRule[] }
+  expect(list.rules[0]).toMatchObject({ name: 'Cooks', who: { tags: ['cook'] }, presets: ['Slim'] })
+  await go('People')
+  await select('Which people', '')
+  await press('First of the Guards')
+  const first = () =>
+    [...document.querySelectorAll('.at-pane .people > li')]
+      .find((li) => li.textContent!.startsWith('First of the Guards'))!
+      .querySelector('.tags')!.textContent
+  expect(first()).toBe('Guard · Common · Nord')
+  await until(() => document.querySelector('.card .known'))
+  expect(text('.card .known')).toContain('Wears "Rags"')
+  await select('Work of First of the Guards', 'smith')
+  await until(() => first() === 'Smith · Common · Nord')
 })
 
 test('a list from before there were sliders gives nobody a tattoo', async () => {
