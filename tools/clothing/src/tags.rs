@@ -1,7 +1,7 @@
 //! What somebody does, how well off they are, where they are from and how they fight, each with
 //! the reason. NPC looks uses this file too, so it only needs the reader and `person`.
 use super::person::{Person, later_factions};
-use atrium_plugins::{Game, Id, Npc, words};
+use atrium_plugins::{Armor, Game, Id, Npc, Outfit, words};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -129,6 +129,7 @@ pub struct Work {
     /// Nobody else wears these.
     uniforms: &'static [&'static str],
     outfits: &'static [&'static str],
+    /// Classes, and factions that say as little.
     classes: &'static [&'static str],
 }
 
@@ -150,7 +151,7 @@ pub const WORK: [Work; 38] = [
         name: "Jarls",
         jobs: &["JobJarlFaction", "JobOrcChiefFaction"],
         words: &["jarl", "emperor", "empress", "high king", "high queen"],
-        uniforms: &["JarlClothes*"],
+        uniforms: &["JarlClothes*", "UlfricOutfit"],
         ..NONE
     },
     Work {
@@ -270,7 +271,10 @@ pub const WORK: [Work; 38] = [
             "DLC1MothPriestFaction",
             "VigilantOfStendarrFaction",
         ],
-        factions: &["WhiterunTempleOfKynarethFaction"],
+        factions: &[
+            "WhiterunTempleOfKynarethFaction",
+            "FalkreathHouseofArkayFaction",
+        ],
         words: &[
             "priest",
             "priestess",
@@ -280,7 +284,8 @@ pub const WORK: [Work; 38] = [
             "vigilant",
             "greybeard",
         ],
-        outfits: &["Monk*", "Greybeard*", "PsijicMonk*"],
+        // The robes of a monk are no sign: travellers and heroes wear them too.
+        outfits: &["PsijicMonk*"],
         classes: &["Priest"],
         ..NONE
     },
@@ -291,6 +296,7 @@ pub const WORK: [Work; 38] = [
             "JobCourtWizardFaction",
             "JobSpellFaction",
             "CollegeOfWinterholdFaction",
+            "DLC2StaffMakerFaction",
         ],
         factions: &[
             "JobTrainerAlterationFaction",
@@ -324,6 +330,7 @@ pub const WORK: [Work; 38] = [
             "TrainerEnchanting*",
             "TrainerIllusion*",
             "TrainerRestoration*",
+            "*Shaman",
         ],
         ..NONE
     },
@@ -422,7 +429,7 @@ pub const WORK: [Work; 38] = [
         jobs: &["JobFarmerFaction", "WEFarmerFaction"],
         factions: &["FavorJobsGatherWheatFaction"],
         words: &["farmer", "farmhand", "shepherd"],
-        classes: &["Farmer"],
+        classes: &["Farmer", "*FarmFaction"],
         ..NONE
     },
     Work {
@@ -460,8 +467,15 @@ pub const WORK: [Work; 38] = [
     Work {
         id: "thalmor",
         name: "Thalmor",
-        jobs: &["ThalmorFaction", "JobJusticiar"],
+        jobs: &[
+            "ThalmorFaction",
+            "JobJusticiar",
+            "MGThalmorFaction",
+            "MS09NorthwatchFaction",
+        ],
         words: &["thalmor"],
+        outfits: &["Thalmor*"],
+        classes: &["EncClassThalmor*"],
         ..NONE
     },
     Work {
@@ -556,6 +570,7 @@ pub const WORK: [Work; 38] = [
         name: "Vampires",
         jobs: &["VampireFaction", "DLC1VampireFaction"],
         words: &["vampire", "vampire lord"],
+        classes: &["EncClassVampire"],
         ..NONE
     },
     Work {
@@ -584,8 +599,8 @@ pub const WORK: [Work; 38] = [
         name: "Forsworn",
         jobs: &["ForswornFaction"],
         words: &["forsworn", "briarheart"],
+        // The class is no sign: a shaman of the Skaal and a witch have it too.
         outfits: &["Forsworn*"],
-        classes: &["EncClassForsworn*"],
         ..NONE
     },
     Work {
@@ -686,6 +701,30 @@ pub const STANDING: [(&str, &str); 4] = [
 const RULERS: [&str; 1] = ["jarl"];
 const RICH: [&str; 2] = ["steward", "noble"];
 const POOR: [&str; 2] = ["beggar", "prisoner"];
+/// A soldier or a guard with one of these in the name, or in one of these factions, leads others.
+const RANKS: [&str; 5] = ["general", "legate", "commander", "captain", "officer"];
+const LEADERS: [&str; 3] = [
+    "CWFieldCOFaction",
+    "CWJobFortCommanderFaction",
+    "JobGuardCaptainFaction",
+];
+/// Clothes that say how well off somebody is, by the outfit or by what is on the body.
+const CLOTHES: [(&str, &[&str], &[&str]); 2] = [
+    (
+        "rich",
+        &[
+            "*FineClothes*",
+            "MavenBlackBriar*",
+            "MageArchmage*",
+            "*Officer*",
+            "*Commander*",
+            "DLC1VolkiharVampire*",
+        ],
+        // The family of Harkon, and the lords of the Telvanni.
+        &["*Royal*", "*Telvani*"],
+    ),
+    ("poor", &["Beggar*", "*Prisoner*"], &[]),
+];
 
 /// Those with a faction first, since their race says less. The races go by the start of their
 /// EditorID, so a race of a mod that is made from one of these belongs to it too.
@@ -874,8 +913,9 @@ pub fn of(game: &Game, person: &Person, said: Option<&Said>) -> Tags {
                 let name = other(*id);
                 let why = format!("is in the faction \"{name}\"");
                 let sure = by(name, |work| work.jobs, Certain, why.clone());
-                let likely = by(name, |work| work.factions, Likely, why);
-                sure.into_iter().chain(likely)
+                let likely = by(name, |work| work.factions, Likely, why.clone());
+                let hint = by(name, |work| work.classes, Hint, why);
+                sure.into_iter().chain(likely).chain(hint)
             });
             all.collect()
         }),
@@ -900,7 +940,12 @@ pub fn of(game: &Game, person: &Person, said: Option<&Said>) -> Tags {
         common(&person.stats, |npc| {
             let name = npc.class.map_or("", other);
             let why = format!("has the class \"{name}\"");
-            by(name, |work| work.classes, Hint, why)
+            let mut all = by(name, |work| work.classes, Hint, why);
+            // Some farmers and miners fight with magic.
+            let is_plain =
+                outfit(game, person).is_some_and(|one| is(&one.editor_id, "FarmClothes*"));
+            all.retain(|(at, ..)| !is_plain || WORK[*at].id != "mage");
+            all
         }),
     ];
     let signs = common_of(all);
@@ -956,9 +1001,16 @@ fn common_of(all: impl IntoIterator<Item = Signs>) -> Signs {
 }
 
 /// The outfit that all of them have.
-fn outfit<'a>(game: &'a Game, person: &Person) -> Option<&'a atrium_plugins::Outfit> {
+fn outfit<'a>(game: &'a Game, person: &Person) -> Option<&'a Outfit> {
     let own = person.outfit()?;
     (person.wears(own) == Some(true)).then(|| game.outfit(own))?
+}
+
+/// What these clothes have for the body.
+fn on_body<'a>(game: &'a Game, outfit: &'a Outfit) -> impl Iterator<Item = &'a Armor> {
+    let things = outfit.items.iter().flat_map(|id| game.things(*id));
+    let armors = things.filter_map(|id| game.armor(id));
+    armors.filter(|armor| armor.slots & 4 != 0)
 }
 
 fn standing(game: &Game, person: &Person, work: &[Tag], said: Option<&Said>) -> Tag {
@@ -973,17 +1025,38 @@ fn standing(game: &Game, person: &Person, work: &[Tag], said: Option<&Said>) -> 
         let why = because_of(tag);
         Some(Tag { id, why })
     });
+    let by_rank = || {
+        let fights = |tag: &Tag| ["soldier", "guard"].contains(&tag.id);
+        let first = work.iter().any(fights).then(|| person.factions.first())??;
+        let all = first.factions.iter().chain(&first.later_factions);
+        let mut all = all.filter_map(|id| Some(&*game.other(*id)?.editor_id));
+        let why = match all.find(|name| is_any(name, &LEADERS)) {
+            Some(name) => format!("is in the faction \"{name}\""),
+            None => {
+                let name = person.name();
+                let has_rank = words(name).iter().any(|word| RANKS.contains(&&**word));
+                has_rank.then(|| format!("is called \"{name}\""))?
+            }
+        };
+        Some(Tag { id: "rich", why })
+    };
     let by_clothes = || {
-        let name = &*outfit(game, person)?.editor_id;
-        let all = [
-            ("rich", ["*FineClothes*", "MavenBlackBriar*"]),
-            ("poor", ["Beggar*", "*Prisoner*"]),
-        ];
-        let (id, _) = all.into_iter().find(|(_, all)| is_any(name, all))?;
+        let outfit = outfit(game, person)?;
+        let on_body: Vec<_> = on_body(game, outfit).collect();
+        let (id, name) = CLOTHES.iter().find_map(|(id, outfits, pieces)| {
+            let has =
+                |armor: &&&Armor| is_any(&armor.editor_id, pieces) || is_any(&armor.name, pieces);
+            let piece = on_body
+                .first()
+                .filter(|_| on_body.iter().all(|one| has(&one)));
+            let fits = is_any(&outfit.editor_id, outfits) || piece.is_some();
+            fits.then_some((*id, &outfit.editor_id))
+        })?;
         let why = format!("wears \"{name}\"");
         Some(Tag { id, why })
     };
-    by_work.or_else(by_clothes).unwrap_or_else(|| Tag {
+    let found = by_work.or_else(by_rank).or_else(by_clothes);
+    found.unwrap_or_else(|| Tag {
         id: "common",
         why: "has no sign of anything else".to_owned(),
     })
@@ -1015,10 +1088,7 @@ fn origin(game: &Game, person: &Person) -> Option<Tag> {
 
 fn fights(game: &Game, person: &Person, work: &[Tag]) -> Option<Tag> {
     let pieces = outfit(game, person).map(|outfit| {
-        let things = outfit.items.iter().flat_map(|id| game.things(*id));
-        let armors = things.filter_map(|id| game.armor(id));
-        // The slot of the body.
-        let armors = armors.filter(|armor| armor.slots & 4 != 0);
+        let armors = on_body(game, outfit);
         armors.map(|armor| armor.weight).collect::<Vec<_>>()
     });
     let pieces = pieces.unwrap_or_default();
@@ -1051,7 +1121,12 @@ fn fights(game: &Game, person: &Person, work: &[Tag]) -> Option<Tag> {
         let why = format!("has the class \"{}\"", first.editor_id);
         Some(Tag { id, why })
     });
-    by_class.or_else(armor)
+    let by_work = || {
+        let mage = work.first().filter(|tag| tag.id == "mage")?;
+        let why = because_of(mage);
+        Some(Tag { id: "magic", why })
+    };
+    by_class.or_else(armor).or_else(by_work)
 }
 
 fn old(game: &Game, person: &Person) -> Option<Tag> {

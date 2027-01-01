@@ -141,6 +141,110 @@ fn a_strong_sign_wins_over_weak_ones() {
     );
 }
 
+/// People with these clothes, this class and this faction, by their EditorIDs. In the game all of
+/// these misled once.
+#[test]
+fn a_sign_that_others_have_too_says_nothing_alone() {
+    const PIECES: u32 = 0xA00;
+    let all: &[(&str, &str, &str, &str, &str)] = &[
+        // Sells something, but makes staves, in the robes of a lord.
+        (
+            "Lord",
+            "",
+            "TrainerOfMine",
+            "MyOutfit",
+            "DLC2StaffMakerFaction",
+        ),
+        // The shaman of a village, and a soldier with the class of the Forsworn.
+        ("Healing", "", "EncClassForswornShaman", "", ""),
+        ("Old hero", "", "EncClassForsworn", "", ""),
+        // A traveller in the robes of a monk, a real one, and one who has the class.
+        ("Liar", "", "CombatWarrior1H", "MonkOutfit", ""),
+        ("Psijic", "", "CombatSorcerer", "PsijicMonkOutfit", ""),
+        ("Preacher", "", "Priest", "MonkOutfit", ""),
+        (
+            "Spy",
+            "",
+            "CombatMageElemental",
+            "ThalmorOutfit01",
+            "MGThalmorFaction",
+        ),
+        ("Daughter", "", "EncClassVampire", "RoyalOutfit", ""),
+        ("Waitress", "", "EncClassVampire", "", ""),
+        // Farmers who fight with magic.
+        (
+            "Farmhelp",
+            "",
+            "CombatMageElemental",
+            "FarmClothesOutfit04",
+            "ChillfurrowFarmFaction",
+        ),
+        ("Plain", "", "CombatSorcerer", "FarmClothesOutfit04", ""),
+        // Commanders by the name, the faction and the clothes, and a name alone.
+        ("Tull", "General Tull", "Soldier1", "", ""),
+        ("Rikk", "", "Soldier1", "", "CWFieldCOFaction"),
+        ("Galm", "", "Soldier1", "SonsOfSkyrimCommanderOutfit", ""),
+        ("Private", "", "Soldier1", "", ""),
+        ("Trader", "General Store Trader", "", "", ""),
+    ];
+    let mut world = clothes(
+        world(),
+        PIECES,
+        NORD,
+        &[
+            ("DLC2TelvaniRobes", 0x4, 2, 0),
+            ("ArmorRoyalRed", 0x4, 0, 2000),
+        ],
+    );
+    for (at, (name, called, class, outfit, faction)) in (0..).zip(all) {
+        let id = 0xB00 + at * 4;
+        let on_body = match *outfit {
+            "MyOutfit" => vec![link("INAM", PIECES)],
+            "RoyalOutfit" => vec![link("INAM", PIECES + 2)],
+            _ => Vec::new(),
+        };
+        let mut more = vec![
+            link("CNAM", id + 1),
+            link("DOFT", id + 2),
+            member(id + 3, 0),
+        ];
+        more.extend((!called.is_empty()).then(|| text("FULL", called)));
+        more.extend((*name == "Lord").then(|| member(SELLERS, 0)));
+        world = world
+            .record("CLAS", id + 1, class, &[])
+            .record("OTFT", id + 2, outfit, &on_body)
+            .record("FACT", id + 3, faction, &[])
+            .npc(id, name, NORD, &more);
+    }
+    let mut found = tags("misled", world);
+    let place = |one: &String| {
+        let name = one.split(':').next().unwrap();
+        all.iter().position(|(own, ..)| *own == name)
+    };
+    found.sort_by_key(place);
+    assert_eq!(
+        found,
+        [
+            "Lord: mage rich nord magic",
+            "Healing: mage common nord magic",
+            "Old hero: common nord",
+            "Liar: common nord",
+            "Psijic: priest common nord magic",
+            "Preacher: priest common nord",
+            "Spy: thalmor common nord magic",
+            "Daughter: vampire rich nord light",
+            "Waitress: servant common nord peaceful",
+            "Farmhelp: farmer common nord peaceful",
+            "Plain: common nord magic",
+            "Tull: soldier rich nord",
+            "Rikk: soldier rich nord",
+            "Galm: soldier rich nord",
+            "Private: soldier common nord",
+            "Trader: merchant common nord peaceful",
+        ]
+    );
+}
+
 #[test]
 fn only_whole_words_of_a_name_count() {
     let named = |name| [text("FULL", name)];

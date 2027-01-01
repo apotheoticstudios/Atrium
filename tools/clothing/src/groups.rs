@@ -44,7 +44,15 @@ pub const GROUPS: [(&str, &[&str]); 19] = [
         ],
     ),
     (ARMIES, &["CWImperialFaction", "CWSonsFaction"]),
-    ("Thalmor", &["ThalmorFaction"]),
+    (
+        "Thalmor",
+        // The last two are for those at the College and in Northwatch Keep.
+        &[
+            "ThalmorFaction",
+            "MGThalmorFaction",
+            "MS09NorthwatchFaction",
+        ],
+    ),
     ("Companions", &["CompanionsFaction"]),
     ("Thieves Guild", &["ThievesGuildFaction"]),
     ("Dark Brotherhood", &["DarkBrotherhoodFaction"]),
