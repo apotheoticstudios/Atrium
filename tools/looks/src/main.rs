@@ -168,9 +168,8 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             Ok(true)
         }
         ["played", log] if skins.is_empty() && mods.is_none() && over.is_none() => {
-            // Names in it are in the code page of Windows.
-            let text = fs::read(log).map_err(named(log))?;
-            let played = played::played(&String::from_utf8_lossy(&text));
+            let log = fs::read(log).map_err(named(log))?;
+            let played = played::played(&played::text(&log));
             println!(
                 "{}",
                 serde_json::to_string(&played).map_err(|e| e.to_string())?

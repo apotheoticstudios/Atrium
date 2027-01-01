@@ -38,6 +38,17 @@ struct Met {
     look: String,
 }
 
+/// Names of old plugins are in Windows-1252 in the game too, beside ours in UTF-8, often in one line.
+/// Both are read as `atrium_plugins` does, so that a page finds them by their name.
+pub fn text(log: &[u8]) -> String {
+    let mut text = String::new();
+    for part in log.utf8_chunks() {
+        text += part.valid();
+        text.extend(part.invalid().iter().map(|byte| char::from(*byte)));
+    }
+    text
+}
+
 pub fn played(log: &str) -> Played {
     let mut people = BTreeMap::new();
     let (mut problems, mut notes, mut new) = (Vec::new(), Vec::new(), Vec::new());
@@ -88,8 +99,7 @@ pub fn played(log: &str) -> Played {
     let mut last: Vec<_> = people.values().collect();
     last.sort_by(|a, b| b.cmp(a));
     let mut names = BTreeSet::new();
-    let is_plain = |name: &str| !name.is_empty() && !name.contains(char::REPLACEMENT_CHARACTER);
-    last.retain(|(_, name, _)| is_plain(name) && names.insert(name));
+    last.retain(|(_, name, _)| !name.is_empty() && names.insert(name));
     let met = last.into_iter().map(|(_, name, look)| Met {
         name: name.clone(),
         look: look.clone(),
@@ -167,7 +177,7 @@ mod tests {
             "Whiterun Guard FF000802: shape \"Slim\"",
             "0001A69A: Body [Ovl5] shows textures\\a.dds",
             "Mila 0001A6D8: nothing",
-            "J\u{FFFD}rl 0001A6D9: skin \"Fair\"",
+            " 0001A6D9: skin \"Fair\"",
             "Own 00000014: shape \"Slim\"",
             "Ysolda 0001A69A: shape \"Slim: more\" paint textures\\a.dds",
             "0001A69A keeps the skin of their own, textures\\b.dds",
@@ -192,6 +202,12 @@ mod tests {
         assert_eq!(nobody["notes"][0], "Nobody with a look came near");
         // The game may still be writing it.
         assert_eq!(of(&[])["notes"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn old_names_and_ours_are_read_from_one_line() {
+        let log = b"\xC9lise J\xE4rl 0001A6D9: shape \"Gr\xC3\xB6\xC3\x9Fer\"";
+        assert_eq!(text(log), "Élise Järl 0001A6D9: shape \"Größer\"");
     }
 
     #[test]
