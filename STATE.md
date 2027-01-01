@@ -99,7 +99,7 @@ States: `ready`, `doing`, `passed`, `failed`, `blocked` (say by what), `waiting`
 
 `341ba89`, `43ddacf` and `b0fdda8` each change the library, and older builds cannot open it afterwards. So go from top to bottom, or use the newest build for all rows.
 
-Builds: `fbcf414` of 2027-01-01 is in the folder `C:\AtriumTest\Atrium` in the VM, with the four tools and both parts for the game beside it. Keep its files together. The icon **Atrium** on the desktop starts it. Its whole run on GitHub passed (53161853964). Seen there with the library of real mods: it starts, shows the list of mods, and its log has no error. Nothing was saved, deployed or launched, the windows of the tools were not opened, and Resolution was not tried (H66). The library did not have to change for it. Builds before `acad8f5` cannot open that library any more; the backup `2027-01-01T13-01-43-v14` is from before. Newer ones come from a run on GitHub [with `game-folder`](DEVELOPMENT.md#tests-and-builds-on-github), as the download that ends in `-optimized`. Since `421bf10` it is a folder with the four tools and both parts for the game, whose code is in `tools`. That one is there before the tests of the same run are done, so wait until `verify` has passed.
+Builds: `cea40ac` of 2027-01-01 is in the folder `C:\AtriumTest\Atrium` in the VM, with the four tools and both parts for the game beside it. Keep its files together. The icon **Atrium** on the desktop starts it. Its whole run on GitHub passed (53166471274). Seen there with the library of real mods: it starts, makes the backup `2027-01-01T17-52-13-v15`, changes the library to version 16, and its log has no error. Nothing was saved, deployed or launched with it. It does not have `c46e996`, which keeps old output that has more files than the newest. Builds before `3341d4b` cannot open that library any more. Newer ones come from a run on GitHub [with `game-folder`](DEVELOPMENT.md#tests-and-builds-on-github), as the download that ends in `-optimized`. Since `421bf10` it is a folder with the four tools and both parts for the game, whose code is in `tools`. That one is there before the tests of the same run are done, so wait until `verify` has passed.
 
 Limits:
 
@@ -188,6 +188,7 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - `folder_arguments_and_environment_arrive_as_they_are` in `crates/run` failed once on a busy Mac and passed afterwards, also 120 times in a row on a busy one.
 - Nothing in the page uses the commands `compare_folder`, `inspect_package` and `related_mods` of `src-tauri` any more.
 - One message of `crates/storage` still uses another word than the pages: "then continue" beside a button called **Resume** (`collections/run.rs`).
+- After a build of outfits, the next start of the game writes “… files changed that Atrium did not change itself” into the history and counts the files that our own builder wrote into the folder for its output. It says something wrong, and nothing else happens (`folders` in `runs.rs`).
 
 ## Next
 
