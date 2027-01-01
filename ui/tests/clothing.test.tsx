@@ -1906,7 +1906,11 @@ test('the sliders say how many wear each type, and never more than all', async (
   })
   const sent = await made(({ general }) => {
     const men = { ...share({}), nothing: { Argonian: 1200, Khajiit: 3 }, lacks: { robes: 9 } }
-    const women = { ...share({ light: 31 }), lacks: { robes: 5, heavy: 1 } }
+    const women = {
+      ...share({ light: 31 }),
+      nothing: { Argonian: 4 },
+      lacks: { robes: 5, heavy: 1 },
+    }
     const plan = general && { women, men }
     return { ...RACK, plan: { ...RACK.plan!, general: plan } }
   })
@@ -1928,7 +1932,7 @@ test('the sliders say how many wear each type, and never more than all', async (
   expect(await general()).toEqual({ women: { light: 30 }, men: {}, others: false })
   expect(row('Women: Light armor')).toBe('30%31 people')
   expect(text('.at-pane')).toContain(
-    'They have no robes for 14 people and heavy armor for 1 person, and no clothes at all for Argonian men (1,200) and Khajiit men (3). These people keep their own.',
+    'They have no robes for 14 people and heavy armor for 1 person, and no clothes at all for 1,207 people: Argonian and Khajiit men. These people keep their own.',
   )
   // All others say what people really wear, and how to get back to that.
   expect(row('Men: Light armor')).toBe('50%Automatic')

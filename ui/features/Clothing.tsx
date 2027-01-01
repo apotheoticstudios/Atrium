@@ -1378,13 +1378,13 @@ export function Clothing({
       />
     )
     const problems = plan?.problems ?? []
-    const lacking = (['women', 'men'] as const)
-      .flatMap((sex) =>
-        Object.entries(plan?.general?.[sex].nothing ?? {}).map(
-          ([race, n]) => [n, `${race} ${sex} (${n.toLocaleString('en-US')})`] as const,
-        ),
-      )
-      .sort(([a], [b]) => b - a)
+    const races = new Map<string, { n: number; of: string[] }>()
+    for (const sex of ['women', 'men'] as const)
+      for (const [race, n] of Object.entries(plan?.general?.[sex].nothing ?? {})) {
+        const { n: before, of } = races.get(race) ?? { n: 0, of: [] }
+        races.set(race, { n: before + n, of: [...of, `${race} ${sex}`] })
+      }
+    const lacking = [...races].sort(([, a], [, b]) => b.n - a.n)
     const lacks = new Map<Kind, number>()
     for (const sex of ['women', 'men'] as const)
       for (const [kind, n] of Object.entries(plan?.general?.[sex].lacks ?? {}))
@@ -1393,7 +1393,11 @@ export function Clothing({
     const none = [
       short.length &&
         `no ${list(short.map(([kind, n]) => `${kindName(types, kind).toLowerCase()} for ${people(n)}`))}`,
-      lacking.length && `no clothes at all for ${list(lacking.map(([, text]) => text))}`,
+      lacking.length &&
+        `no clothes at all for ${people(lacking.reduce((all, [, { n }]) => all + n, 0))}: ${list(
+          lacking.map(([race, { of }]) => (of.length > 1 ? race : of[0]!)),
+          5,
+        )}`,
     ]
     return (
       <>
