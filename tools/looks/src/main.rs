@@ -365,7 +365,17 @@ fn write(
         Some((look.npc.id, one))
     });
     let chosen = has_obody.then(|| chosen.collect());
-    let files = write::make(&game, &rules, &all, &packs, &others, chosen.as_ref())?;
+    let of_others = list.looks.iter().filter(|look| look.skin.1 == From::Others);
+    let of_others = of_others.map(|look| look.npc.id).collect();
+    let files = write::make(
+        &game,
+        &rules,
+        &all,
+        &packs,
+        &others,
+        chosen.as_ref(),
+        &of_others,
+    )?;
     let groups = choices::who_is_in(&game, data).map_err(named(&place))?;
     let known = why::Known {
         groups: &groups,
@@ -446,7 +456,12 @@ fn write(
             "{who} their shape, unless you choose something else"
         ));
     }
-    let kept = list.looks.iter();
+    // For all others nothing is chosen, so there is nothing to say.
+    let is_meant = |look: &&Look| {
+        let mut all = rules.rules.iter();
+        rules.heights > 0 || all.any(|rule| rule.is_for(&game, look.npc))
+    };
+    let kept = list.looks.iter().filter(is_meant);
     let kept: Vec<_> = kept.filter_map(|l| rules.kept(&game, l.npc)).collect();
     let own = "a body of their own from a mod, and keep it unless you choose for them alone";
     for (what, [one, more], why) in [
@@ -532,6 +547,17 @@ fn write(
         plan.note(format!(
             "{other} is on and chooses each {what}, so the numbers for {what}s do not count. Without it they do"
         ));
+    }
+    let [shape, skin] = files.by_chance;
+    for (other, what, is_by_chance) in [
+        ("OBody NG", "shape", has_obody && shape),
+        ("OSkin NG", "skin", has("OSkin.dll") && skin),
+    ] {
+        if is_by_chance && !rules.rules.is_empty() {
+            plan.note(format!(
+                "{other} is on and gives a {what} by chance to everybody for whom nothing is chosen here"
+            ));
+        }
     }
     if !files.not_found.is_empty() {
         let names = why::some(&files.not_found);

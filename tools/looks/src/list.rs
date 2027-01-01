@@ -298,7 +298,12 @@ pub fn make<'a, 'n>(
         let several = |all: &[Share]| all.iter().map(|(_, all)| all.len()).sum::<usize>() > 1;
         let shape = split(from, 0, shape, &shape_name);
         let skin = split(skin_from, 1, skin, &|at| &skins[at].name);
-        let is_our_shape = shapes_by != By::Others;
+        // For what others say, OBody NG rolls itself.
+        let is_our_shape = match shapes_by {
+            By::Us => true,
+            By::UsForPeople => from != From::Others,
+            By::Others => false,
+        };
         let by_chance = [
             is_our_shape && several(&shape),
             is_our_skin && several(&skin),

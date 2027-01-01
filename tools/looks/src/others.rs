@@ -17,15 +17,18 @@ use std::{fs, io};
 pub const OBODY: &str = "SKSE/Plugins/OBody/obody_includes";
 pub const OSKIN: &str = "SKSE/Plugins/OSkin/oskin_includes";
 const PACKS: &str = "SKSE/Plugins/OSkin/oskin_packs";
-/// Our own file in both folders.
-pub const OWN: &str = "Atrium looks.json";
+/// Our own file in both folders. OSkin NG asks the files from the last name to the first, and what the
+/// user chose here counts before other mods. Only its own file from the game, `~ZZZ`, is later.
+pub const OWN: &str = "~Atrium looks.json";
+/// Its name until 2027-01-01, which is still there until the looks are made again.
+pub const OLD: &str = "Atrium looks.json";
 
 /// All files with settings in a folder, without ours, in the order of both mods.
 fn settings<T: DeserializeOwned>(data: &Data, folder: &str) -> io::Result<Vec<(String, T)>> {
     let mut all = Vec::new();
     for (name, file) in data.files(folder)? {
         let small = name.to_lowercase();
-        if small.ends_with(".json") && small != OWN.to_lowercase() {
+        if small.ends_with(".json") && ![OWN, OLD].iter().any(|own| small == own.to_lowercase()) {
             all.extend(json_of(&file)?.map(|json| (name, json)));
         }
     }

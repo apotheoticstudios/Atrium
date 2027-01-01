@@ -4,9 +4,9 @@
 //! find an NPC by the records that it was made from, and give random looks to everybody without a
 //! rule. So each file itself keeps out everybody who is not surely an adult. That has no setting.
 use crate::kinds;
-use crate::others::{OBODY, OSKIN, OWN, Others};
+use crate::others::{OBODY, OLD, OSKIN, OWN, Others};
 use crate::paints::{Paints, bodies_of};
-use crate::rules::{Rules, Sex, Source, is_old, is_person, lists, sex};
+use crate::rules::{Rules, Sex, Source, is_old, is_person, is_ube, lists, sex};
 use crate::skins::{self, Skin, people_of};
 use crate::why::some;
 use crate::{check, presets};
@@ -15,7 +15,7 @@ use serde::Serialize;
 use shared::bodies::{self, Body};
 use shared::bodies_of_preset;
 use shared::project::Preset;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::{fs, io};
 
@@ -80,6 +80,8 @@ pub struct Files {
     pub left_out: usize,
     /// Names in other files of OBody NG that no NPC was found for.
     pub not_found: Vec<String>,
+    /// If somebody has no shape, and no skin, by any file, so that OBody NG and OSkin NG choose one.
+    pub by_chance: [bool; 2],
 }
 
 /// An error if nobody knows for sure who is a child. Ask this before anything is chosen.
@@ -111,6 +113,7 @@ pub fn make(
     packs: &[Skin],
     others: &Others,
     chosen: Option<&HashMap<Id, Option<&str>>>,
+    with_their_skin: &HashSet<Id>,
 ) -> Result<Files, String> {
     let people: Vec<_> = game.adults().filter(|npc| is_person(game, npc)).collect();
     let left_out: Vec<_> = game.left_out().map(|npc| npc.id).collect();
@@ -150,22 +153,28 @@ pub fn make(
         let skin = fitting
             .iter()
             .find(|at| rules.rules[**at].skins.iter().any(has_skin));
-        // Both give something by chance to whoever has no rule, and a rule of ours for OSkin NG
-        // does not name the NPCs, so it would also reach those whom it is not meant for.
-        let mut not_meant = rules.rules.iter().enumerate().filter(|(at, rule)| {
-            !rule.skins.is_empty() && !fitting.contains(at) && rule.is_for(game, npc)
-        });
+        // Both give something by chance to whoever has no rule, so their files name whoever a rule is
+        // not meant for, such as followers. One of ours for OSkin NG would even reach them.
+        let is_left_out = |gives: &dyn Fn(usize) -> bool| {
+            let mut all = rules.rules.iter().enumerate();
+            all.any(|(at, rule)| gives(at) && !fitting.contains(&at) && rule.is_for(game, npc))
+        };
+        let sex = sex(game, npc);
+        let has_theirs = with_their_skin.contains(&npc.id);
+        let gives = |at: usize| {
+            let rule = &rules.rules[at];
+            !rule.skins.is_empty() && (rule.source == Source::User || !has_theirs)
+        };
         if let Some(at) = skin {
             skinned[*at].push(npc);
-        } else if ends || not_meant.next().is_some() {
+        } else if ends || is_left_out(&gives) {
             without_skin.push(npc.id);
+        } else if !has_theirs {
+            files.by_chance[1] |= sex.is_some_and(|sex| !others.skins.off[sex as usize]);
         }
-        let sex = sex(game, npc);
-        let names = |sex: Sex| {
-            let mut names = fitting.iter().map(|at| (&usable[*at][sex as usize], *at));
-            names.find(|(names, _)| !names.is_empty())
-        };
-        let names = sex.and_then(names);
+        let usable = |at: usize| sex.map_or(&[][..], |sex| &usable[at][sex as usize]);
+        let mut names = fitting.iter().map(|at| (usable(*at), *at));
+        let names = names.find(|(names, _)| !names.is_empty());
         if ends && names.is_none() {
             without_shape.push(npc.id);
             continue;
@@ -178,24 +187,31 @@ pub fn make(
             without_shape.push(npc.id);
             continue;
         }
-        let Some((names, at)) = names else { continue };
-        let is_left_out = match rules.rules[at].source {
-            Source::User => false,
-            Source::MadeFor => others.group(game, npc, sex).is_some(),
-            Source::General => {
-                others.group(game, npc, sex).is_some() || !rules.old && is_old(game, npc)
+        let has_theirs = others.group(game, npc, sex).is_some();
+        let Some((names, at)) = names else {
+            if !has_theirs && is_left_out(&|at| !usable(at).is_empty()) {
+                without_shape.push(npc.id);
+            } else {
+                files.by_chance[0] |= !has_theirs && !others.is_off(sex) && !is_ube(game, npc);
             }
-        };
-        let Some(chosen) = chosen.filter(|_| !is_left_out) else {
             continue;
         };
+        let source = rules.rules[at].source;
+        if source != Source::User && has_theirs {
+            continue;
+        }
+        if source == Source::General && !rules.old && is_old(game, npc) {
+            without_shape.push(npc.id);
+            continue;
+        }
+        let Some(chosen) = chosen else { continue };
         let names = match chosen.get(&npc.id) {
             Some(None) => {
                 without_shape.push(npc.id);
                 continue;
             }
             Some(Some(one)) if names.iter().any(|name| name == one) => vec![(*one).to_owned()],
-            _ => names.clone(),
+            _ => names.to_vec(),
         };
         let (plugin, id) = local(game, npc.id);
         shapes.entry(plugin).or_default().insert(id, names);
@@ -366,6 +382,7 @@ pub fn save(files: &Files, output: &Path) -> io::Result<()> {
         let half = folder.join("Atrium looks.new");
         fs::write(&half, text)?;
         fs::rename(half, folder.join(OWN))?;
+        let _ = fs::remove_file(folder.join(OLD));
     }
     Ok(())
 }

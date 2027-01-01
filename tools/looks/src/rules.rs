@@ -555,7 +555,7 @@ pub fn is_person(game: &Game, npc: &Npc) -> bool {
 
 /// UBE is a body of its own, with its own races. Presets, skins and paints for other bodies do not
 /// fit it. The names of the races are as in the scripts of several mods for UBE, read on 2026-12-30.
-fn is_ube(game: &Game, npc: &Npc) -> bool {
+pub fn is_ube(game: &Game, npc: &Npc) -> bool {
     is_of_race(game, npc, |race| race.starts_with("00ube_"))
 }
 

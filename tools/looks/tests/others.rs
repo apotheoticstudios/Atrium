@@ -12,6 +12,8 @@ const OBODY: &str = "SKSE/Plugins/OBody_presetDistributionConfig.json";
 const OBODY_MORE: &str = "SKSE/Plugins/OBody/obody_includes";
 const OSKIN: &str = "SKSE/Plugins/OSkin_skinDistributionConfig.json";
 const OSKIN_MORE: &str = "SKSE/Plugins/OSkin/oskin_includes";
+/// What the user changes in the menu of OSkin NG. The only file that counts before ours.
+const IN_GAME: &str = "SKSE/Plugins/OSkin/oskin_includes/~ZZZOSkin_Ingame.json";
 const BODYGEN: &str = "meshes/actors/character/BodyGenData";
 
 struct Looks {
@@ -503,8 +505,7 @@ fn it_says_why_somebody_gets_a_look() {
     let rules = json!({ "skinRules": {
         "Named": { "npcFormID": { "Skyrim.esm": ["A05"] }, "gameSkin": true }
     } });
-    // By its name it comes before our rules.
-    setup.json(&format!("{OSKIN_MORE}/Z.json"), rules);
+    setup.json(IN_GAME, rules);
     setup.write("Some_DISTR.ini", b"Keyword = RSVignore|Gerda\n");
     setup.write(
         &format!("{BODYGEN}/Skyrim.esm/templates.ini"),
@@ -748,7 +749,10 @@ fn a_page_can_show_who_gets_what() {
     assert_eq!(plan["rules"], expected);
     assert_eq!(plan["left_out"], 5);
     let why = "Choose the shape of your character in the menu of OBody NG or AutoBody AE";
-    assert_eq!(plan["notes"], json!([why]));
+    let by_chance = [("OBody NG", "shape"), ("OSkin NG", "skin")].map(|(other, what)| {
+        format!("{other} is on and gives a {what} by chance to everybody for whom nothing is chosen here")
+    });
+    assert_eq!(plan["notes"], json!([why, by_chance[0], by_chance[1]]));
     // OBody NG and OSkin NG are there, so only the paint needs more.
     assert_eq!(plan["needs"], json!(["Atrium looks, for tattoos"]));
     let lines = [
@@ -961,7 +965,7 @@ fn settings_for_children_are_never_followed() {
 fn skins_follow_the_rules_for_oskin() {
     let any = "Fair+Rough";
     for (at, (files, by_rule, for_the_rest)) in [
-        // The settings of the user come after ours, and only a file with a later name before.
+        // The settings of the user and of other mods come after ours, whatever their name is.
         (
             vec![(
                 OSKIN.to_owned(),
@@ -971,9 +975,17 @@ fn skins_follow_the_rules_for_oskin() {
             [any, "Rough", "Rough", any],
         ),
         (
+            vec![(
+                format!("{OSKIN_MORE}/Z.json"),
+                json!({ "Mages": { "class": ["mageclass"], "skins": ["Rough"] } }),
+            )],
+            ["Fair", "Fair", "Fair", "Fair"],
+            [any, "Rough", "Rough", any],
+        ),
+        (
             vec![
                 (
-                    format!("{OSKIN_MORE}/Gerda.json"),
+                    IN_GAME.to_owned(),
                     json!({
                         "Gerda": { "plugin": ["gerda.esp"], "skins": ["Rough"] },
                         "Same": { "faction": ["NoFaction"], "skins": ["Rough"] }
@@ -993,7 +1005,7 @@ fn skins_follow_the_rules_for_oskin() {
         // Whole skins of the game, all but one, and one that is off. The first that fits counts.
         (
             vec![(
-                format!("{OSKIN_MORE}/Z.json"),
+                IN_GAME.to_owned(),
                 json!({
                     "1 off": { "skins": ["Fair"], "off": true },
                     "2 elves": { "race": ["HighElfRace"], "gameSkin": true },
@@ -1010,7 +1022,7 @@ fn skins_follow_the_rules_for_oskin() {
         ),
         (
             vec![(
-                format!("{OSKIN_MORE}/Z.json"),
+                IN_GAME.to_owned(),
                 json!({
                     "By weight": { "weight": [0, 50], "skins": ["Rough"] },
                     "Some": { "chance": 50, "skins": ["Rough"] },
@@ -1040,7 +1052,7 @@ fn skins_follow_the_rules_for_oskin() {
         assert!(!setup.looks(None).text.contains(open));
         fs::remove_file(setup.0.data().join("SKSE/Plugins/OSkin.dll")).unwrap();
         let text = setup.looks(None).text;
-        assert_eq!(text.contains(open), at == 3, "{text}");
+        assert_eq!(text.contains(open), at == 4, "{text}");
     }
 }
 

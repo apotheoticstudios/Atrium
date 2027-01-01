@@ -100,7 +100,7 @@ impl Setup {
             .0
             .join("output")
             .join(folder)
-            .join("Atrium looks.json")
+            .join("~Atrium looks.json")
     }
 
     pub fn run(&self, rules: &Value) -> (i32, String) {

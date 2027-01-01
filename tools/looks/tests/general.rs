@@ -428,8 +428,13 @@ fn old_people_get_a_shape_if_the_user_wants_it() {
     for (old, shape) in [(false, Value::Null), (true, json!("one of Slim, Strong"))] {
         let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true, "old": old }));
         assert_eq!(gets(&plan, "Hilde").0, shape);
+        // OBody NG would give her one by chance, so its file names her in any case.
         let obody = fs::read_to_string(setup.output("OBody")).unwrap();
-        assert_eq!(obody.contains("000A11"), old, "{obody}");
+        let obody: Value = serde_json::from_str(&obody).unwrap();
+        let gets = &obody["npcFormID"]["Skyrim.esm"]["000A11"];
+        let keeps = &obody["blacklistedNpcsFormID"]["Skyrim.esm"];
+        let keeps = keeps.as_array().unwrap().contains(&json!("000A11"));
+        assert_eq!((gets.is_array(), keeps), (old, !old), "{obody}");
     }
 }
 

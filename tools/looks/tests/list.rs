@@ -2405,7 +2405,7 @@ fn old_people_get_no_shape_by_chance() {
     let obody = setup
         .0
         .0
-        .join("output/SKSE/Plugins/OBody/obody_includes/Atrium looks.json");
+        .join("output/SKSE/Plugins/OBody/obody_includes/~Atrium looks.json");
     let obody: Value = serde_json::from_slice(&fs::read(obody).unwrap()).unwrap();
     let named = &obody["npcFormID"]["Skyrim.esm"];
     assert_eq!(named["000A12"], json!(["Slim"]));
@@ -2483,6 +2483,9 @@ fn people_who_never_change_and_followers_are_left_out() {
     assert!(!gets(&list, "A11") && gets(&list, "A01"), "{list}");
     let line = "1 person stays as they are, since they can follow you and Followers is off";
     assert!(said.contains(line) && !said.contains("You chose"), "{said}");
+    // Nothing is said of her if no rule is about her.
+    let men = json!({ "name": "Men", "who": { "sex": "male" }, "presets": ["Slim"] });
+    assert!(!setup.list(json!([men])).1.contains("follow you"));
     // What is chosen for one of them alone counts all the same, and nothing else does.
     let who = json!({ "npcs": ["0xA11~Skyrim.esm"] });
     let alone = json!({ "name": "Hulda", "who": who, "presets": ["Slim"] });

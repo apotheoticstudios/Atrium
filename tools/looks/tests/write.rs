@@ -553,11 +553,22 @@ fn people_who_stay_as_they_are_are_named() {
     let written = setup.whole(&file);
     let shapes = json!({ "Skyrim.esm": { "000A01": ["Slim"] } });
     assert_eq!(written.obody["npcFormID"], shapes);
-    // OBody NG only does what its own settings say with somebody who can follow.
+    // No rule is about the man, so nothing is said of him.
+    let stay = json!({ "Skyrim.esm": ["000A03", "000A11"] });
+    assert_eq!(written.obody["blacklistedNpcsFormID"], stay);
+    let first = &written.oskin["skinRules"]["Atrium: stay as they are"];
+    assert_eq!(first["npcFormID"], stay, "{}", written.oskin_text);
+    // With somebody who can follow, both still do what the settings of other mods say.
+    let race = br#"{ "raceFemale": { "NordRace": ["Slim"] } }"#;
+    setup.write("SKSE/Plugins/OBody/obody_includes/Other.json", race);
+    let nords = br#"{ "skinRules": { "Nords": { "race": ["NordRace"], "skins": ["Fair"] } } }"#;
+    setup.write("SKSE/Plugins/OSkin/oskin_includes/Other.json", nords);
+    let without_skins = json!([{
+        "name": "Women", "who": { "sex": "female" }, "presets": ["Slim"]
+    }]);
+    let written = setup.whole(&json!({ "rules": without_skins, "people": people }));
     let never = json!({ "Skyrim.esm": ["000A03"] });
     assert_eq!(written.obody["blacklistedNpcsFormID"], never);
     let first = &written.oskin["skinRules"]["Atrium: stay as they are"];
-    // No rule is about the man, so nothing is said of him.
-    let stay = json!({ "Skyrim.esm": ["000A03", "000A11"] });
-    assert_eq!(first["npcFormID"], stay, "{}", written.oskin_text);
+    assert_eq!(first["npcFormID"], never, "{}", written.oskin_text);
 }
