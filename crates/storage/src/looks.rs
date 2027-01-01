@@ -261,7 +261,14 @@ impl Store {
         });
         let (plan, files) = written.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
         let (needed, saved) = self.compare_made(target, SUBJECT, files, LIST)?;
-        let saved = saved.map(|rules: Rules| Rules {
+        // On another computer it came with a collection, and is no mod that Atrium made there.
+        let brought = || {
+            let (_, key) = data_path(LIST)?;
+            let file = ready.analysis.files.iter().find(|file| file.key == key)?;
+            let text = fs::read(self.1.join("blobs").join(&winner(file).digest)).ok()?;
+            serde_json::from_slice(&text).ok()
+        };
+        let saved = saved.or_else(brought).map(|rules: Rules| Rules {
             people: None,
             ..rules
         });
@@ -843,6 +850,34 @@ mod tests {
         assert_eq!(
             (&now["needed"], &now["saved"]),
             (&json!(false), &json!(nobody))
+        );
+    }
+
+    #[test]
+    fn a_list_that_came_with_a_collection_goes_on() {
+        let mut world = world();
+        let people = json!({ "never": ["0x1~Skyrim.esm"], "followers": true });
+        let list = json!({ "rules": guards().rules, "people": people });
+        let list = list.to_string();
+        world.add("Looks of a friend", &[(LIST, list.as_bytes())]);
+        deploy(&mut world);
+        // Who never changes is a choice of the friend.
+        let now = ask(&mut world, &Rules::default()).unwrap();
+        assert_eq!(
+            (&now["saved"], &now["needed"]),
+            (&json!(guards()), &json!(false))
+        );
+        assert_eq!(now["people"]["never"], json!([]));
+
+        // From the first save on, the own one counts.
+        assert_eq!(ask(&mut world, &guards()).unwrap()["needed"], true);
+        let mut own = guards();
+        own.rules[0]["presets"] = json!(["Old"]);
+        keep(&mut world, &own).unwrap();
+        let now = ask(&mut world, &own).unwrap();
+        assert_eq!(
+            (&now["saved"], &now["needed"]),
+            (&json!(own), &json!(false))
         );
     }
 
