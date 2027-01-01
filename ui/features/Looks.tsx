@@ -1303,6 +1303,11 @@ export function Looks({
         ) : group ? (
           <>
             {warnings(at)}
+            {!group.npcs && (
+              <p className="t-small muted">
+                Nobody in this profile belongs to them, so a choice here does nothing.
+              </p>
+            )}
             {group.is_race && firstJob && (
               <p className="t-small muted">
                 Whoever is in a group with a choice of its own, such as {firstJob.name}, gets that

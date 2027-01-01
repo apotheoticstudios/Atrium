@@ -770,6 +770,22 @@ test('a race can have a look, and what somebody does comes first', async () => {
   expect(text('.at-pane')).toContain(note)
 })
 
+test('a saved group that nobody belongs to now says so', async () => {
+  const old = {
+    name: 'Jarls',
+    who: { groups: ['Jarls'] },
+    presets: ['Both'],
+    skins: [],
+    paints: [],
+  }
+  const rules = [{ ...old, chance: 25 }]
+  await made(() => ({ ...IS, saved: { everybody: true, rules, player: null } }))
+  await go('Jarls')
+  expect(text('.at-pane')).toContain('Nobody in this profile belongs to them')
+  await go('Guards')
+  expect(text('.at-pane')).not.toContain('Nobody in this profile')
+})
+
 test('before a save it says who changes, and what they had', async () => {
   const [hilde, olaf] = TWO.plan!.npcs
   const answer = (shape: string, by: string, needed: boolean) => ({
