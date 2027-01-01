@@ -373,7 +373,7 @@ fn is_switch(id: &str, help: &str) -> bool {
             .first()
             .is_some_and(|word| ["enable", "disable"].contains(&&**word))
         || own.len() > 1 && own.last().is_some_and(|word| word == "toggle")
-        || own.first().is_some_and(|word| VERBS.contains(&&**word))
+        || (own.first().is_some_and(|word| VERBS.contains(&&**word)) || does_at_times(own))
             && own.len() > 1
             && !is_counted(own)
             && !has_digit(&said)
@@ -514,6 +514,25 @@ const VERBS: [&str; 15] = [
     "show", "hide", "use", "allow", "disallow", "skip", "is", "has", "should", "can", "only",
     "ignore", "keep", "prevent", "do",
 ];
+/// As in `SaveInCombat`, `CloseOnSelection` and `PauseGameWhileOpen`.
+fn does_at_times(name: &[String]) -> bool {
+    let is_one = |word: &String, of: &[&str]| of.contains(&&**word);
+    let [first, between @ .., _] = name else {
+        return false;
+    };
+    is_one(
+        first,
+        &[
+            "save", "close", "stop", "pause", "create", "reset", "start", "clear",
+        ],
+    ) && between.iter().any(|word| {
+        is_one(
+            word,
+            &["in", "on", "while", "when", "before", "after", "during"],
+        )
+    })
+}
+
 /// Names of numbers that can be more than 1.
 #[rustfmt::skip]
 const COUNTED: [&str; 46] = [
@@ -1143,6 +1162,11 @@ mod tests {
             ("UseOil:Main", "Litres, up to 5", false),
             ("ShowDelay:Main", "", false),
             ("ShowMaxLamps", "", false),
+            ("SaveInCombat:Main", "", true),
+            ("Save after combat", "", true),
+            ("SaveAfterSeconds", "", false),
+            ("SaveOn", "", false),
+            ("toggleLampIfInHouse:Keys", "", false),
             ("Shower:Main", "", false),
             ("Show", "", false),
             ("Lamp:Main", "1 = Enabled\n0 = Disabled", true),
