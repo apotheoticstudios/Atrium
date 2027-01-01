@@ -153,7 +153,8 @@ pub struct Who {
     pub keywords: Vec<String>,
     /// Groups of factions with a name, such as "Bandits". See `groups.rs`.
     pub groups: Vec<String>,
-    /// What people are, such as `cook`. See `tags.rs`.
+    /// What people are, such as `cook`. One of each kind, such as work and origin, must fit. See
+    /// `tags.rs`.
     pub tags: Vec<String>,
     /// The type of clothes that they have now.
     pub wears: Vec<Kind>,
@@ -181,6 +182,12 @@ impl Who {
             && self.wears.is_empty()
             && self.sex.is_none()
             && !self.own_look
+    }
+
+    /// If the user says that this is for ghosts and so on, or for just these people.
+    fn names_beings(&self) -> bool {
+        let is_being = |tag: &String| tags::kind_of(tag) == Some("being");
+        !self.npcs.is_empty() || !self.races.is_empty() || self.tags.iter().any(is_being)
     }
 }
 
@@ -414,11 +421,12 @@ impl Group<'_> {
         let [races, classes, factions, groups] = &self.forms;
         let forms = [races, classes, factions].map(|ids| one(ids, has));
         let is_member = |id: &Option<Id>| id.map_or(Some(false), |id| person.belongs_to(id));
-        let tags = (!self.who.tags.is_empty()).then(|| self.kinds.about(game, person).0);
+        let tags = (!self.who.tags.is_empty())
+            .then(|| Some(self.kinds.about(game, person).0.fit(&self.who.tags)));
         let others = [
             one(groups, is_member),
             one(&self.keywords, |name| person.is_called(name)),
-            one(&self.who.tags, |tag| Some(tags.as_ref()?.has(tag))),
+            tags,
             one(&self.who.plugins, is_from),
             one(&self.npcs, is),
             one(&self.who.wears, wears),
@@ -527,7 +535,13 @@ impl Found<'_> {
             && all(self.who.lists(game, person)) == Some(true)
             && any(self.except.lists(game, person)) == Some(false)
             && by_chance(&game.text_id(id), &self.rule.name) % 100 < u64::from(self.rule.chance)
-            && !(by_itself && is_creature(game, person))
+            && !(by_itself && self.is_left_alone(game, person))
+    }
+
+    /// If this one is no human, or a ghost and so on that the rule does not name.
+    fn is_left_alone(&self, game: &Game, person: &Person) -> bool {
+        let is_being = || self.kinds.about(game, person).0.being.is_some();
+        is_creature(game, person) || !self.rule.who.names_beings() && is_being()
     }
 
     /// If only `own_look` in `except` keeps this one out.
@@ -782,6 +796,7 @@ pub fn is_somebody(game: &Game, person: &Person) -> bool {
             .any(|one| name.contains(one))
     };
     !person.npc.preset
+        && !tags::is_nobody(game, person)
         && person.is_called("actortypenpc") == Some(true)
         && !is_doll(&person.npc.editor_id)
         && !person
@@ -2019,7 +2034,7 @@ impl<'a> Planner<'a> {
         if what == What::Outfit && warm.is_for(game, (number, rule), person) {
             able = warm.choose(game, rule, able);
         }
-        if what == What::Outfit && leaders::is_one(rule, person) {
+        if what == What::Outfit && leaders::is_one(game, rule, person) {
             able = leaders::best_of(game, able);
         }
         if what == What::Piece {

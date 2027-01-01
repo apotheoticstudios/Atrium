@@ -26,11 +26,11 @@ pub use children::{LeftOut, Users, Why, childish, words};
 pub use data::Data;
 pub use made::ROOM;
 pub use meshes::below_meshes;
-pub use record::{Armor, Npc, Other, Outfit, Race};
+pub use record::{Armor, Npc, Other, Outfit, Place, Race};
 pub use shops::Shop;
 
 pub use file::Kind;
-use record::{Addon, Record};
+use record::{Addon, Record, Relation};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -103,6 +103,10 @@ pub struct Game {
     adults: OnceLock<Vec<Id>>,
     /// The places in the list of all plugins that have a record of an NPC.
     changed: HashMap<Id, Vec<usize>>,
+    /// The place of each NPC that stands somewhere at the start of the game.
+    homes_of: HashMap<Id, Id>,
+    /// For each NPC the others that it has to do with, and what they are to each other.
+    relations: HashMap<Id, Vec<(Id, Id)>>,
     /// Armour and weapons that nobody can have.
     hidden: HashSet<Id>,
     /// Meshes that plugins name and that are not there, after `look_for_meshes`.
@@ -213,6 +217,9 @@ impl Game {
                             plugins.push(index);
                         }
                     }
+                    if let Some(Record::Place(place)) = &read {
+                        game.homes_of.extend(place.people.iter().copied());
+                    }
                     if raw.hidden {
                         game.hidden.insert(id);
                     } else {
@@ -228,12 +235,29 @@ impl Game {
         let npcs = game.changed.keys().copied();
         game.npcs = npcs.filter(|id| *id != PLAYER).collect();
         game.npcs.sort();
+        for record in game.records.values() {
+            if let Some(Record::Relation(Relation {
+                both: [one, other],
+                kind: Some(kind),
+            })) = record
+            {
+                for (one, other) in [(one, other), (other, one)] {
+                    let all = game.relations.entry(*one).or_default();
+                    all.push((*other, *kind));
+                }
+            }
+        }
+        // The order in a map is another one each time.
+        for all in game.relations.values_mut() {
+            all.sort();
+        }
         let name = |(id, record): (&Id, &Option<Record>)| match record {
             Some(Record::Npc(npc)) => Some((*id, npc.editor_id.clone())),
             Some(Record::Race(race)) => Some((*id, race.editor_id.clone())),
             Some(Record::Outfit(outfit)) => Some((*id, outfit.editor_id.clone())),
             Some(Record::Armor(armor)) => Some((*id, armor.editor_id.clone())),
             Some(Record::Other(other)) => Some((*id, other.editor_id.clone())),
+            Some(Record::Place(place)) => Some((*id, place.editor_id.clone())),
             Some(Record::NpcList(list) | Record::ItemList(list)) => {
                 Some((*id, list.editor_id.clone()))
             }
@@ -345,6 +369,30 @@ impl Game {
             Record::Other(other) => Some(other),
             _ => None,
         }
+    }
+
+    /// Where this NPC is at the start of the game, from the smallest place to the largest. Nothing
+    /// for most who are not unique.
+    pub fn places(&self, npc: Id) -> Vec<&Place> {
+        let (mut found, mut next) = (Vec::<&Place>::new(), self.homes_of.get(&npc));
+        while let Some(Record::Place(place)) = next.and_then(|id| self.record(*id)) {
+            if found.iter().any(|known| known.id == place.id) {
+                break;
+            }
+            found.push(place);
+            next = place.parent.as_ref();
+        }
+        found
+    }
+
+    /// The adults that this NPC has to do with, and what they are to each other, such as `Spouse` or
+    /// `JarlHousecarl`. It does not say which of both is the jarl.
+    pub fn relations(&self, npc: Id) -> impl Iterator<Item = (&Npc, &str)> {
+        let all = self.relations.get(&npc).into_iter().flatten();
+        all.filter_map(|(other, kind)| {
+            let other = self.adult(*other)?;
+            Some((other, &*self.other(*kind)?.editor_id))
+        })
     }
 
     pub fn outfits(&self) -> impl Iterator<Item = &Outfit> {

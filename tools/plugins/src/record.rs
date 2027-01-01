@@ -3,9 +3,9 @@ use crate::file::{Kind, f32_at, fields, text, u16_at, u32_at};
 use crate::strings::Strings;
 use crate::{Id, Part};
 
-pub const KINDS: [Kind; 13] = [
+pub const KINDS: [Kind; 17] = [
     *b"NPC_", *b"RACE", *b"LVLN", *b"OTFT", *b"ARMO", *b"ARMA", *b"FACT", *b"KYWD", *b"VTYP",
-    *b"CLAS", *b"WEAP", *b"LVLI", *b"TXST",
+    *b"CLAS", *b"WEAP", *b"LVLI", *b"TXST", *b"PACK", *b"LCTN", *b"RELA", *b"ASTP",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,6 +33,8 @@ pub struct Npc {
     /// Those that it only has a rank below zero in. A script can make it a member.
     pub later_factions: Vec<Id>,
     pub keywords: Vec<Id>,
+    /// What it does all day.
+    pub packages: Vec<Id>,
     /// An NPC or a list of NPCs that parts of this one come from. See `Game::sources`.
     pub template: Option<Id>,
     pub(crate) from_template: u16,
@@ -88,7 +90,25 @@ pub struct Armor {
     pub addons: Vec<Id>,
 }
 
-/// A faction, keyword, voice, class or weapon.
+/// A town, a house, a cave and so on. Each is in a larger one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Place {
+    pub id: Id,
+    pub editor_id: String,
+    pub keywords: Vec<Id>,
+    pub parent: Option<Id>,
+    /// The NPCs that stand in it at the start, with the smallest place in it where each of them is.
+    pub(crate) people: Vec<(Id, Id)>,
+}
+
+/// What two NPCs are to each other, such as a parent and a child.
+#[derive(Debug)]
+pub struct Relation {
+    pub both: [Id; 2],
+    pub kind: Option<Id>,
+}
+
+/// A faction, keyword, voice, class, package, kind of relation or weapon.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Other {
     pub kind: Kind,
@@ -136,6 +156,8 @@ pub enum Record {
     Addon(Addon),
     /// The first file of a set of textures, which has the colours.
     Texture(String),
+    Place(Place),
+    Relation(Relation),
     Other(Other),
 }
 
@@ -195,6 +217,7 @@ pub fn record(
                 factions,
                 later_factions,
                 keywords: links(*b"KWDA"),
+                packages: links(*b"PKID"),
                 template: link(*b"TPLT"),
                 from_template: u16_at(base, 18)?,
             })
@@ -280,6 +303,26 @@ pub fn record(
                 races,
                 meshes,
                 recoloured: [recoloured(*b"MO2S"), recoloured(*b"MO3S")],
+            })
+        }
+        b"LCTN" => {
+            // A plugin that changes a place of another one only says whom it adds.
+            let people = all(*b"LCUN").chain(all(*b"ACUN"));
+            let people = people.flat_map(|data| data.chunks(12));
+            let people = people.filter_map(|one| Some((id_at(one, 0)?, id_at(one, 8)?)));
+            Record::Place(Place {
+                id,
+                editor_id,
+                keywords: links(*b"KWDA"),
+                parent: link(*b"PNAM"),
+                people: people.collect(),
+            })
+        }
+        b"RELA" => {
+            let data = one(*b"DATA")?;
+            Record::Relation(Relation {
+                both: [id_at(data, 0)?, id_at(data, 4)?],
+                kind: id_at(data, 12),
             })
         }
         b"TXST" => Record::Texture(one(*b"TX00").map(text).unwrap_or_default()),

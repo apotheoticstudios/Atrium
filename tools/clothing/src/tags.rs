@@ -1,14 +1,15 @@
-//! What somebody does, how well off they are, where they are from and how they fight, each with
-//! the reason. NPC looks uses this file too, so it only needs the reader and `person`.
+//! What somebody is and does, how well off they are, where they are from and how they fight, each
+//! with the reason. NPC looks uses this file too, so it only needs the reader and `person`.
 use super::person::{Person, later_factions};
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit, words};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 /// One thing that is known about somebody.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Tag {
-    /// Like `cook`. See `WORK`, `STANDING`, `ORIGIN` and `FIGHTS`.
+    /// Like `cook`. See `WORK`, `BEINGS`, `ROLES`, `STANDING`, `ORIGIN` and `FIGHTS`.
     pub id: &'static str,
     /// Like `wears "ChefOutfit"`, to go on after the name of the person.
     pub why: String,
@@ -19,6 +20,12 @@ pub struct Tag {
 pub struct Tags {
     /// The main one first. Empty if nothing says it, as for many in a town.
     pub work: Vec<Tag>,
+    /// Only for those who are not like other people, such as ghosts. Nobody of them gets anything by
+    /// chance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub being: Option<Tag>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub role: Vec<Tag>,
     pub standing: Tag,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<Tag>,
@@ -61,28 +68,47 @@ pub fn said(
 #[derive(Serialize)]
 pub struct Names {
     pub work: Vec<[&'static str; 2]>,
+    being: Vec<[&'static str; 2]>,
+    role: Vec<[&'static str; 2]>,
     pub standing: Vec<[&'static str; 2]>,
     origin: Vec<[&'static str; 2]>,
     fights: Vec<[&'static str; 2]>,
     age: Vec<[&'static str; 2]>,
 }
 
+/// The kind that a tag with this ID is of, as in `Names`. `None` if there is no such tag. A group of
+/// tags counts as work.
+pub fn kind_of(id: &str) -> Option<&'static str> {
+    let is_in = |all: &[(&str, &str)]| all.iter().any(|one| one.0 == id);
+    Some(match () {
+        () if WORK.iter().any(|work| work.id == id) => "work",
+        () if SETS.iter().any(|set| set.0 == id) => "work",
+        () if BEINGS.iter().any(|being| being.id == id) => "being",
+        () if is_in(&ROLES) => "role",
+        () if is_in(&STANDING) => "standing",
+        () if ORIGIN.iter().any(|one| one.0 == id) => "origin",
+        () if FIGHTS.iter().any(|one| one.0 == id) => "fights",
+        () if id == "old" => "age",
+        () => return None,
+    })
+}
+
 /// If there is a tag with this ID.
 pub fn is_one(id: &str) -> bool {
-    let names = names();
-    let all = [
-        names.work,
-        names.standing,
-        names.origin,
-        names.fights,
-        names.age,
-    ];
-    all.iter().flatten().any(|one| one[0] == id)
+    kind_of(id).is_some()
+}
+
+/// If this is the tag, or a group with it.
+pub fn means(name: &str, tag: &str) -> bool {
+    let mut sets = SETS.iter().filter(|set| set.0 == name);
+    name == tag || sets.any(|set| set.2.contains(&tag))
 }
 
 pub fn names() -> Names {
     Names {
         work: WORK.iter().map(|work| [work.id, work.name]).collect(),
+        being: BEINGS.iter().map(|one| [one.id, one.name]).collect(),
+        role: ROLES.map(|(id, name)| [id, name]).to_vec(),
         standing: STANDING.map(|(id, name)| [id, name]).to_vec(),
         origin: ORIGIN.iter().map(|one| [one.0, one.1]).collect(),
         fights: FIGHTS.iter().map(|one| [one.0, one.1]).collect(),
@@ -95,11 +121,22 @@ impl Tags {
     pub fn all(&self) -> impl Iterator<Item = &Tag> {
         let others = [&self.origin, &self.fights, &self.old];
         let others = others.into_iter().flatten();
-        self.work.iter().chain([&self.standing]).chain(others)
+        let first = self.being.iter().chain(&self.work).chain(&self.role);
+        first.chain([&self.standing]).chain(others)
     }
 
+    /// If they have this tag, or one of a group such as `fighters`.
     pub fn has(&self, id: &str) -> bool {
-        self.all().any(|tag| tag.id == id)
+        self.all().any(|tag| means(id, tag.id))
+    }
+
+    /// If a choice with these tags is for them. Of several of one kind, one is enough, and there
+    /// must be one of each kind: "guard, soldier, nord" is for guards and soldiers who are Nords.
+    pub fn fit(&self, asked: &[String]) -> bool {
+        asked.iter().all(|one| {
+            let same = asked.iter().filter(|other| kind_of(other) == kind_of(one));
+            { same }.any(|tag| self.has(tag))
+        })
     }
 }
 
@@ -501,7 +538,13 @@ pub const WORK: [Work; 38] = [
             "PenitusOculatusFaction",
             "DBPenitusOculatusFaction",
         ],
-        words: &["soldier", "legate", "legionnaire", "quartermaster"],
+        words: &[
+            "soldier",
+            "general",
+            "legate",
+            "legionnaire",
+            "quartermaster",
+        ],
         outfits: &["CWSoldier*", "SonsOfSkyrim*", "PenitusOculatus*"],
         classes: &["CWSoldierClass", "Soldier*"],
         ..NONE
@@ -689,8 +732,255 @@ pub const WORK: [Work; 38] = [
     },
 ];
 
+/// Groups of tags, for programs that mean all who live alike. `Tags::has` knows them, and no window
+/// lets anybody choose them. Each work is in one at least.
+pub const SETS: [(&str, &str, &[&str]); 9] = [
+    (
+        "fighters",
+        "Fighters",
+        &[
+            "housecarl",
+            "guard",
+            "soldier",
+            "companion",
+            "mercenary",
+            "vampire-hunter",
+            "forsworn",
+            "bandit",
+            "hunter",
+        ],
+    ),
+    (
+        "hard-workers",
+        "People with hard work",
+        &[
+            "smith",
+            "miner",
+            "lumberjack",
+            "farmer",
+            "fisher",
+            "sailor",
+            "hostler",
+        ],
+    ),
+    (
+        "outdoors",
+        "People who are outdoors a lot",
+        &[
+            "farmer",
+            "fisher",
+            "sailor",
+            "hostler",
+            "lumberjack",
+            "hunter",
+            "traveller",
+            "courier",
+            "forsworn",
+            "bandit",
+        ],
+    ),
+    // They work in a house, for guests or for a family.
+    (
+        "indoors",
+        "People who work in houses",
+        &[
+            "cook",
+            "innkeeper",
+            "servant",
+            "merchant",
+            "healer",
+            "bard",
+            "jester",
+        ],
+    ),
+    (
+        "well-off",
+        "People who are well off",
+        &["jarl", "steward", "noble", "ruler", "rich"],
+    ),
+    (
+        "learned",
+        "Learned people",
+        &["mage", "scholar", "priest", "healer", "thalmor", "warlock"],
+    ),
+    (
+        "sneaky",
+        "People who sneak",
+        &["thief", "assassin", "stealth"],
+    ),
+    (
+        "outlaws",
+        "Outlaws",
+        &[
+            "bandit", "thief", "assassin", "forsworn", "warlock", "vampire",
+        ],
+    ),
+    (
+        "needy",
+        "People who have little",
+        &["beggar", "prisoner", "poor"],
+    ),
+];
+
+/// Somebody who is not like other people, and how to see it.
+pub struct Being {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// The whole name of somebody.
+    names: &'static [&'static str],
+    words: &'static [&'static str],
+    factions: &'static [&'static str],
+    races: &'static [&'static str],
+    classes: &'static [&'static str],
+    /// In lower case. Those of their race count too.
+    keyword: &'static str,
+}
+
+const NOT_LIKE_OTHERS: Being = Being {
+    id: "",
+    name: "",
+    names: &[],
+    words: &[],
+    factions: &[],
+    races: &[],
+    classes: &[],
+    keyword: "",
+};
+
+/// The first that fits counts. Vampires are not here, because they live and dress like people.
+pub const BEINGS: [Being; 7] = [
+    Being {
+        id: "god",
+        name: "Gods and their voices",
+        names: &[
+            "azura",
+            "boethiah",
+            "clavicus vile",
+            "hermaeus mora",
+            "hircine",
+            "malacath",
+            "mehrunes dagon",
+            "mephala",
+            "meridia",
+            "molag bal",
+            "namira",
+            "nocturnal",
+            "peryite",
+            "sanguine",
+            "sheogorath",
+            "vaermina",
+            "night mother",
+            "tsun",
+        ],
+        ..NOT_LIKE_OTHERS
+    },
+    Being {
+        id: "ghost",
+        name: "Ghosts and souls",
+        words: &["ghost", "spirit", "lost soul", "nightingale sentinel"],
+        factions: &[
+            "*Ghost*Faction",
+            "MQ304LostSoulFaction",
+            "MQ304SovngardeHeroFaction",
+            "MQAncientHeroFaction",
+            "SoulCairn*Faction",
+        ],
+        keyword: "actortypeghost",
+        ..NOT_LIKE_OTHERS
+    },
+    Being {
+        id: "afflicted",
+        name: "Afflicted",
+        words: &["afflicted"],
+        factions: &["DA13AfflictedFaction"],
+        races: &["*AfflictedRace*"],
+        ..NOT_LIKE_OTHERS
+    },
+    Being {
+        id: "dremora",
+        name: "Dremora",
+        words: &["dremora"],
+        races: &["*DremoraRace*"],
+        ..NOT_LIKE_OTHERS
+    },
+    Being {
+        id: "hagraven",
+        name: "Hagravens",
+        words: &["hagraven"],
+        races: &["*HagravenRace*"],
+        classes: &["EncClassHagraven"],
+        ..NOT_LIKE_OTHERS
+    },
+    Being {
+        id: "werewolf",
+        name: "Werewolves and werebears",
+        words: &["werewolf", "werebear"],
+        // Not the Companions: nobody sees it of them.
+        factions: &["*WerewolvesFaction", "*WerebearFaction"],
+        races: &["*WerewolfBeastRace*", "*WerebearBeastRace*"],
+        classes: &["EncClassWerewolf", "EncClassWerebear"],
+        ..NOT_LIKE_OTHERS
+    },
+    Being {
+        id: "undead",
+        name: "Undead",
+        words: &["draugr", "zombie", "skeleton"],
+        races: &["*Draugr*", "*Skeleton*"],
+        ..NOT_LIKE_OTHERS
+    },
+];
+
+pub const ROLES: [(&str, &str); 3] = [
+    ("follower", "Followers"),
+    ("leader", "Leaders"),
+    ("family", "Families of rulers"),
+];
+/// Words in the name or the EditorID of those who lead others.
+const LEADING: [&str; 10] = [
+    "boss",
+    "captain",
+    "chief",
+    "chieftain",
+    "commander",
+    "harbinger",
+    "leader",
+    "legate",
+    "officer",
+    "warlord",
+];
+/// Heads of a guild or a place of whom no faction says it, by their EditorIDs.
+const HEADS: [&str; 11] = [
+    "Arngeir",
+    "Astrid",
+    "Delphine",
+    "DLC1Harkon",
+    "DLC1Isran",
+    "DLC2Bujold",
+    "DLC2RRLlerilMorvayn",
+    "DLC2SVFanariStrongVoice",
+    "Elenwen",
+    "MercerFrey",
+    "SavosAren",
+];
+/// What two people can be to each other in a family.
+const FAMILY: [&str; 6] = [
+    "Spouse",
+    "Siblings",
+    "Cousins",
+    "*ParentChild",
+    "*AuntUncle",
+    "*Grand*",
+];
+
 /// Names with a word of some work in them that say nothing about it.
-const NO_WORK: [&str; 3] = ["vampire s thrall", "dragon priest", "guard dog"];
+const NO_WORK: [&str; 6] = [
+    "vampire s thrall",
+    "dragon priest",
+    "guard dog",
+    "general store",
+    "general goods",
+    "general merchandise",
+];
 
 pub const STANDING: [(&str, &str); 4] = [
     ("ruler", "Rulers"),
@@ -703,7 +993,8 @@ const RICH: [&str; 2] = ["steward", "noble"];
 const POOR: [&str; 2] = ["beggar", "prisoner"];
 /// A soldier or a guard with one of these in the name, or in one of these factions, leads others.
 const RANKS: [&str; 5] = ["general", "legate", "commander", "captain", "officer"];
-const LEADERS: [&str; 3] = [
+const LEADERS: [&str; 4] = [
+    "CompanionsHarbingerFaction",
     "CWFieldCOFaction",
     "CWJobFortCommanderFaction",
     "JobGuardCaptainFaction",
@@ -789,26 +1080,12 @@ pub const FIGHTS: [(&str, &str, &[&str]); 6] = [
 ];
 
 /// The game gives many of these the class of a fighter.
-const PEACEFUL: [&str; 20] = [
-    "jarl",
-    "steward",
-    "jester",
-    "cook",
-    "smith",
-    "healer",
-    "bard",
-    "innkeeper",
-    "servant",
+const PEACEFUL: [&str; 6] = [
+    "hard-workers",
+    "indoors",
+    "well-off",
     "scholar",
-    "hostler",
-    "sailor",
-    "fisher",
-    "miner",
-    "lumberjack",
-    "farmer",
-    "merchant",
     "courier",
-    "noble",
     "traveller",
 ];
 
@@ -822,32 +1099,35 @@ const OLD_VOICES: [&str; 4] = [
 
 /// If an EditorID is this one. A star stands for anything.
 fn is(name: &str, one: &str) -> bool {
-    let (name, one) = (name.to_lowercase(), one.to_lowercase());
-    let mut parts = one.split('*');
-    let first = parts.next().unwrap_or_default();
-    let Some(mut rest) = name.strip_prefix(first) else {
-        return false;
+    let starts = |name: &[u8], part: &[u8]| {
+        let start = name.get(..part.len());
+        start.is_some_and(|start| start.eq_ignore_ascii_case(part))
     };
-    let mut parts: Vec<_> = parts.collect();
-    let Some(last) = parts.pop() else {
+    let (mut rest, mut parts) = (name.as_bytes(), one.split('*').map(str::as_bytes));
+    let first = parts.next().unwrap_or_default();
+    if !starts(rest, first) {
+        return false;
+    }
+    rest = &rest[first.len()..];
+    let Some(last) = parts.next_back() else {
         return rest.is_empty();
     };
     for part in parts {
-        let Some((_, after)) = rest.split_once(part) else {
+        let Some(at) = (0..=rest.len()).find(|at| starts(&rest[*at..], part)) else {
             return false;
         };
-        rest = after;
+        rest = &rest[at + part.len()..];
     }
-    rest.ends_with(last)
+    let end = rest.len().checked_sub(last.len());
+    end.is_some_and(|at| starts(&rest[at..], last))
 }
 
 fn is_any(name: &str, all: &[&str]) -> bool {
     all.iter().any(|one| is(name, one))
 }
 
-/// The kinds of work that the words of a name say. In "Treasure Hunter" that is not the hunter.
-fn work_in(name: &str) -> Vec<usize> {
-    let mut all = words(name);
+/// The words of all work, the longest ones first, with its place in `WORK`.
+static PHRASES: LazyLock<Vec<(Vec<&str>, usize)>> = LazyLock::new(|| {
     let phrases = WORK.iter().enumerate();
     let phrases = phrases.flat_map(|(at, work)| work.words.iter().map(move |one| (*one, at)));
     let phrases = phrases.chain(NO_WORK.map(|one| (one, usize::MAX)));
@@ -855,11 +1135,17 @@ fn work_in(name: &str) -> Vec<usize> {
         .map(|(one, at)| (one.split(' ').collect(), at))
         .collect();
     phrases.sort_by_key(|(one, _)| std::cmp::Reverse(one.len()));
+    phrases
+});
+
+/// The kinds of work that the words of a name say. In "Treasure Hunter" that is not the hunter.
+fn work_in(name: &str) -> Vec<usize> {
+    let mut all = words(name);
     let mut found = Vec::new();
-    for (one, at) in phrases {
+    for (one, at) in &*PHRASES {
         while let Some(start) = all.windows(one.len()).position(|some| some == one) {
             all.splice(start..start + one.len(), [String::new()]);
-            found.push(at);
+            found.push(*at);
         }
     }
     found.retain(|at| *at != usize::MAX);
@@ -964,8 +1250,11 @@ pub fn of(game: &Game, person: &Person, said: Option<&Said>) -> Tags {
         work = known.map(|work| by_you(work.id)).collect();
     }
 
-    let standing = standing(game, person, &work, said);
+    let role = role(game, person, &work);
+    let standing = standing(game, person, (&work, &role), said);
     Tags {
+        being: being(game, person),
+        role,
         origin: origin(game, person),
         fights: fights(game, person, &work),
         old: old(game, person),
@@ -978,6 +1267,151 @@ const BY_YOU: &str = "is what you chose";
 fn by_you(id: &'static str) -> Tag {
     let why = BY_YOU.to_owned();
     Tag { id, why }
+}
+
+/// If this record is nobody at all, but something that the game or its makers needed: for a test, for
+/// a voice, or for a thing that has to look at somebody.
+pub fn is_nobody(game: &Game, person: &Person) -> bool {
+    let npc = person.npc;
+    let is_test = |name: &str| {
+        let mut words = words(name).into_iter();
+        words.any(|word| ["test", "dummy"].contains(&&*word))
+    };
+    let has_nothing = || {
+        let all = [&npc.factions, &npc.later_factions, &npc.packages];
+        let all = all.into_iter().chain([&npc.carries]);
+        { all }.all(Vec::is_empty)
+            && npc.class.is_some()
+            && npc.outfit.or(npc.template).or(npc.voice).is_none()
+            && game.places(npc.id).is_empty()
+            && work_in(&npc.name).is_empty()
+            && being(game, person).is_none()
+    };
+    is_test(&npc.editor_id)
+        || is_test(&npc.name)
+        || person
+            .races(game)
+            .iter()
+            .any(|race| race.editor_id == "InvisibleRace")
+        || has_nothing()
+}
+
+fn being(game: &Game, person: &Person) -> Option<Tag> {
+    let signs = |npcs: &[&Npc], test: &dyn Fn(&Npc, &Being) -> Option<String>| {
+        common(npcs, |npc| {
+            let all = BEINGS.iter().enumerate();
+            let all = all.filter_map(|(at, being)| Some((at, Certain, test(npc, being)?)));
+            all.collect()
+        })
+    };
+    let named = |id: Option<Id>| id.and_then(|id| game.other(id)).map(|one| &*one.editor_id);
+    let all = [
+        signs(&person.base, &|npc, being| {
+            let name = words(&npc.name).join(" ");
+            let name = name.strip_prefix("voice of ").unwrap_or(&name);
+            let has = |one: &&str| format!(" {name} ").contains(&format!(" {one} "));
+            let fits = being.names.contains(&name) || being.words.iter().any(has);
+            fits.then(|| format!("is called \"{}\"", npc.name))
+        }),
+        signs(&person.factions, &|npc, being| {
+            let mut all = npc.factions.iter().filter_map(|id| named(Some(*id)));
+            let name = all.find(|name| is_any(name, being.factions))?;
+            Some(format!("is in the faction \"{name}\""))
+        }),
+        signs(&person.traits, &|npc, being| {
+            let race = &game.race(npc.race?)?.editor_id;
+            is_any(race, being.races).then(|| format!("has the race \"{race}\""))
+        }),
+        signs(&person.stats, &|npc, being| {
+            let class = named(npc.class).filter(|name| is_any(name, being.classes))?;
+            Some(format!("has the class \"{class}\""))
+        }),
+        signs(&[person.npc], &|_, being| {
+            let has = |keyword: &str| person.is_called(keyword) == Some(true);
+            let fits = !being.keyword.is_empty() && has(being.keyword);
+            fits.then(|| format!("has the keyword of {}", being.name.to_lowercase()))
+        }),
+    ];
+    let (at, (_, why)) = common_of(all).into_iter().min_by_key(|(at, _)| *at)?;
+    let id = BEINGS[at].id;
+    Some(Tag { id, why })
+}
+
+/// If this one has this job now.
+fn has_job(game: &Game, npc: &Npc, jobs: &[&str]) -> bool {
+    let later = later_factions(game, npc);
+    let mut all = npc.factions.iter().chain(&later);
+    all.any(|id| {
+        let name = game.other(*id).map(|faction| &*faction.editor_id);
+        name.is_some_and(|name| is_any(name, jobs))
+    })
+}
+
+fn role(game: &Game, person: &Person, work: &[Tag]) -> Vec<Tag> {
+    let follower = || {
+        let can = person.can_follow() == Some(true);
+        can.then(|| "is in the faction of those who can follow you".to_owned())
+    };
+    let leader = || {
+        let jarl = work.iter().find(|tag| RULERS.contains(&tag.id));
+        let npc = person.npc;
+        let is_head = || HEADS.contains(&&*npc.editor_id);
+        let by_name = |name: &str| {
+            let words = words(name);
+            let is_master = words.len() > 1 && words[0] == "master";
+            is_master || words.iter().any(|word| LEADING.contains(&&**word))
+        };
+        let name = person.name();
+        jarl.map(because_of)
+            .or_else(|| is_head().then(|| "is the head of their people".to_owned()))
+            .or_else(|| leads_by_faction(game, person))
+            .or_else(|| has_rank(person, work))
+            .or_else(|| by_name(name).then(|| format!("is called \"{name}\"")))
+            .or_else(|| {
+                let id = &npc.editor_id;
+                by_name(id).then(|| format!("has the EditorID \"{id}\""))
+            })
+    };
+    let family = || {
+        let is_ruler = work.iter().any(|tag| RULERS.contains(&tag.id));
+        let ruler = family_with(game, person, WORK[0].jobs).filter(|_| !is_ruler)?;
+        Some(format!("is of the family of \"{}\"", ruler.name))
+    };
+    let all = [
+        ("follower", follower()),
+        ("leader", leader()),
+        ("family", family()),
+    ];
+    let all = all.into_iter();
+    all.filter_map(|(id, why)| Some(Tag { id, why: why? }))
+        .collect()
+}
+
+/// Somebody with one of these jobs in the family of this person.
+fn family_with<'a>(game: &'a Game, person: &Person, jobs: &[&str]) -> Option<&'a Npc> {
+    let mut all = game.relations(person.npc.id);
+    let found = all.find(|(npc, kind)| is_any(kind, &FAMILY) && has_job(game, npc, jobs));
+    Some(found?.0)
+}
+
+/// If they are a soldier or a guard.
+fn is_armed(work: &[Tag]) -> bool {
+    let mut work = work.iter();
+    work.any(|tag| ["soldier", "guard"].contains(&tag.id))
+}
+
+fn has_rank(person: &Person, work: &[Tag]) -> Option<String> {
+    let name = person.name();
+    let has_rank = words(name).iter().any(|word| RANKS.contains(&&**word));
+    (has_rank && is_armed(work)).then(|| format!("is called \"{name}\""))
+}
+
+fn leads_by_faction(game: &Game, person: &Person) -> Option<String> {
+    let first = person.factions.first()?;
+    let all = first.factions.iter().chain(&first.later_factions);
+    let mut all = all.filter_map(|id| Some(&*game.other(*id)?.editor_id));
+    let name = all.find(|name| is_any(name, &LEADERS))?;
+    Some(format!("is in the faction \"{name}\""))
 }
 
 /// The reason for something that follows from this work.
@@ -1013,7 +1447,12 @@ fn on_body<'a>(game: &'a Game, outfit: &'a Outfit) -> impl Iterator<Item = &'a A
     armors.filter(|armor| armor.slots & 4 != 0)
 }
 
-fn standing(game: &Game, person: &Person, work: &[Tag], said: Option<&Said>) -> Tag {
+fn standing(
+    game: &Game,
+    person: &Person,
+    (work, role): (&[Tag], &[Tag]),
+    said: Option<&Said>,
+) -> Tag {
     let chosen = said.and_then(|said| said.standing.as_deref());
     let chosen = STANDING.iter().find(|(id, _)| Some(*id) == chosen);
     if let Some((id, _)) = chosen {
@@ -1026,18 +1465,15 @@ fn standing(game: &Game, person: &Person, work: &[Tag], said: Option<&Said>) -> 
         Some(Tag { id, why })
     });
     let by_rank = || {
-        let fights = |tag: &Tag| ["soldier", "guard"].contains(&tag.id);
-        let first = work.iter().any(fights).then(|| person.factions.first())??;
-        let all = first.factions.iter().chain(&first.later_factions);
-        let mut all = all.filter_map(|id| Some(&*game.other(*id)?.editor_id));
-        let why = match all.find(|name| is_any(name, &LEADERS)) {
-            Some(name) => format!("is in the faction \"{name}\""),
-            None => {
-                let name = person.name();
-                let has_rank = words(name).iter().any(|word| RANKS.contains(&&**word));
-                has_rank.then(|| format!("is called \"{name}\""))?
-            }
-        };
+        let by_faction = || leads_by_faction(game, person).filter(|_| is_armed(work));
+        let why = by_faction().or_else(|| has_rank(person, work))?;
+        Some(Tag { id: "rich", why })
+    };
+    let by_family = || {
+        let family = role.iter().find(|tag| tag.id == "family")?;
+        // The families of orc chiefs work like all others.
+        family_with(game, person, &["JobJarlFaction"])?;
+        let why = family.why.clone();
         Some(Tag { id: "rich", why })
     };
     let by_clothes = || {
@@ -1055,7 +1491,8 @@ fn standing(game: &Game, person: &Person, work: &[Tag], said: Option<&Said>) -> 
         let why = format!("wears \"{name}\"");
         Some(Tag { id, why })
     };
-    let found = by_work.or_else(by_rank).or_else(by_clothes);
+    let found = by_work.or_else(by_rank).or_else(by_family);
+    let found = found.or_else(by_clothes);
     found.unwrap_or_else(|| Tag {
         id: "common",
         why: "has no sign of anything else".to_owned(),
@@ -1102,7 +1539,8 @@ fn fights(game: &Game, person: &Person, work: &[Tag]) -> Option<Tag> {
         let why = format!("wears \"{}\"", outfit(game, person)?.editor_id);
         Some(Tag { id, why })
     };
-    let peaceful = work.first().filter(|tag| PEACEFUL.contains(&tag.id));
+    let is_peaceful = |tag: &&Tag| PEACEFUL.iter().any(|one| means(one, tag.id));
+    let peaceful = work.first().filter(is_peaceful);
     if let Some(tag) = peaceful {
         let none = || Tag {
             id: "peaceful",
@@ -1144,4 +1582,49 @@ fn old(game: &Game, person: &Person) -> Option<Tag> {
         id: "old",
         why: "has the face or the voice of somebody old".to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_work_is_in_a_group_and_all_names_are_known() {
+        for work in &WORK {
+            let is_in = SETS.iter().any(|set| set.2.contains(&work.id));
+            assert!(is_in, "{} is in no group of `SETS`", work.id);
+        }
+        for tag in SETS.iter().flat_map(|set| set.2).chain(&PEACEFUL) {
+            assert!(is_one(tag), "{tag}");
+        }
+        // One ID can only be of one kind.
+        let all = serde_json::to_value(names()).unwrap();
+        let kinds = all.as_object().unwrap().iter();
+        for (kind, names) in kinds {
+            for name in names.as_array().unwrap() {
+                assert_eq!(kind_of(name[0].as_str().unwrap()), Some(&**kind), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_star_stands_for_anything() {
+        for (name, one) in [
+            ("JobJarlFaction", "jobjarlfaction"),
+            ("ShipsCrewFaction", "Ships*Faction"),
+            ("MyRoyalRobes", "*Royal*"),
+            ("Ships", "Ships*"),
+            ("Miner", "*Miner"),
+        ] {
+            assert!(is(name, one), "{name} {one}");
+        }
+        for (name, one) in [
+            ("JobJarl", "JobJarlFaction"),
+            ("JobJarlFactions", "JobJarlFaction"),
+            ("ShipFaction", "Ships*Faction"),
+            ("aba", "ab*ba"),
+        ] {
+            assert!(!is(name, one), "{name} {one}");
+        }
+    }
 }

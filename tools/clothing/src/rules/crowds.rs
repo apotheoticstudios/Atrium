@@ -204,7 +204,10 @@ impl Planner<'_> {
         // Another one for a leader is as good as the first.
         let mut leaders: HashSet<Id> = HashSet::new();
         let mut best: HashSet<Id> = HashSet::new();
-        for (person, own) in crowd.iter().filter(|(one, _)| leaders::is_one(rule, one)) {
+        for (person, own) in crowd
+            .iter()
+            .filter(|(one, _)| leaders::is_one(game, rule, one))
+        {
             leaders.insert(person.npc.id);
             best.insert(own.thing);
         }

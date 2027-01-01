@@ -78,7 +78,12 @@ fn each_strong_sign_says_the_work() {
         .npc(0x901, "ByLaterFaction", NORD, &[member(INNKEEPERS, -1)])
         .npc(0x902, "ByName", NORD, &[text("FULL", "Griefstricken Chef")])
         .npc(0x903, "ByOutfit", NORD, &[link("DOFT", CHEF_OUTFIT)])
-        .npc(0x904, "ByClass", NORD, &[link("CNAM", FARMER)])
+        .npc(
+            0x904,
+            "ByClass",
+            NORD,
+            &[link("CNAM", FARMER), link("DOFT", RAGS)],
+        )
         .npc(0x905, "MyModCourier01", NORD, &[])
         .npc(0x906, "Nothing", 0x850, &[link("DOFT", RAGS)]);
     assert_eq!(
@@ -136,7 +141,7 @@ fn a_strong_sign_wins_over_weak_ones() {
             "Anton: cook common nord peaceful",
             "Both: cook innkeeper common nord peaceful",
             "Later: innkeeper common nord peaceful",
-            "Now: jarl ruler nord peaceful old",
+            "Now: jarl leader ruler nord peaceful old",
         ]
     );
 }
@@ -236,8 +241,8 @@ fn a_sign_that_others_have_too_says_nothing_alone() {
             "Waitress: servant common nord peaceful",
             "Farmhelp: farmer common nord peaceful",
             "Plain: common nord magic",
-            "Tull: soldier rich nord",
-            "Rikk: soldier rich nord",
+            "Tull: soldier leader rich nord",
+            "Rikk: soldier leader rich nord",
             "Galm: soldier rich nord",
             "Private: soldier common nord",
             "Trader: merchant common nord peaceful",
@@ -257,7 +262,7 @@ fn only_whole_words_of_a_name_count() {
             0x904,
             "E",
             NORD,
-            &[text("FULL", "Zed"), link("CNAM", SNEAK)],
+            &[text("FULL", "Zed"), link("CNAM", SNEAK), link("DOFT", RAGS)],
         );
     assert_eq!(
         tags("words", world),
@@ -289,6 +294,121 @@ fn says_why_and_nothing_about_children() {
         assert!(run("why-not", world(), "why", Some(name)).is_err());
     }
     assert_eq!(tags("adults", world()), ["Ann: cook common nord peaceful"]);
+}
+
+/// A relation between two people, with the number of its kind.
+fn relation(one: u32, other: u32, kind: u32) -> Vec<u8> {
+    let ids = [one, other, 0, kind].map(u32::to_le_bytes);
+    field("DATA", &ids.concat())
+}
+
+#[test]
+fn knows_who_is_not_like_other_people_and_who_leads() {
+    let named = |name| [text("FULL", name), link("DOFT", RAGS)];
+    let world = world()
+        .record(
+            "RACE",
+            0x851,
+            "DremoraRace",
+            &[race_data(false, 1.0), link("KWDA", PEOPLE)],
+        )
+        .record(
+            "RACE",
+            0x852,
+            "InvisibleRace",
+            &[race_data(false, 1.0), link("KWDA", PEOPLE)],
+        )
+        .record("KYWD", 0x853, "ActorTypeGhost", &[])
+        .record("FACT", 0x854, "FolkWerewolvesFaction", &[])
+        .record("FACT", 0x5C84D, "PotentialFollowerFaction", &[])
+        .record("FACT", 0x856, "CompanionsHarbingerFaction", &[])
+        .record("ASTP", 0x857, "ParentChild", &[])
+        .record("ASTP", 0x858, "BossEmployee", &[])
+        .npc(0x900, "Heard", NORD, &named("Voice of Azura"))
+        .npc(0x901, "Pious", NORD, &named("Azura Hill"))
+        .npc(
+            0x902,
+            "Shade",
+            NORD,
+            &[link("KWDA", 0x853), member(COOK, 0)],
+        )
+        .npc(0x903, "Demon", 0x851, &named("Kyn"))
+        .npc(0x904, "Howler", NORD, &[member(0x854, 0)])
+        .npc(0x905, "Friend", NORD, &[member(0x5C84D, -1)])
+        .npc(0x906, "Kod", NORD, &[member(0x856, 0)])
+        .npc(0x907, "Ruler", NORD, &[member(JARLS, 0)])
+        .npc(0x908, "Heir", NORD, &[link("DOFT", RAGS)])
+        .npc(0x909, "Clerk", NORD, &[link("DOFT", RAGS)])
+        .npc(0x90A, "Trader", NORD, &named("General Store Trader"))
+        // These are nobody.
+        .npc(0x90B, "Ghost Axe", 0x852, &named("Axe"))
+        .npc(0x90C, "TestReadingDude", NORD, &named("Bob"))
+        .npc(
+            0x90D,
+            "MyPlanter",
+            NORD,
+            &[text("FULL", "Planter"), link("CNAM", FARMER)],
+        )
+        // The relations, also with a child, whom nobody hears of.
+        .npc(0x90E, "Tim", CHILD, &named("Tim"))
+        .record("RELA", 0x910, "", &[relation(0x907, 0x908, 0x857)])
+        .record("RELA", 0x911, "", &[relation(0x907, 0x909, 0x858)])
+        .record("RELA", 0x912, "", &[relation(0x907, 0x90E, 0x857)]);
+    let mut found = tags("beings", world);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "Clerk: common nord",
+            "Demon: dremora common",
+            "Friend: follower common nord",
+            "Heard: god common nord",
+            "Heir: family rich nord",
+            "Howler: werewolf common nord",
+            "Kod: leader common nord",
+            "Pious: common nord",
+            "Ruler: jarl leader ruler nord peaceful",
+            "Shade: ghost cook common nord peaceful",
+            "Trader: merchant common nord peaceful",
+        ]
+    );
+}
+
+#[test]
+fn several_tags_together_mean_one_of_each_kind() {
+    let world = || {
+        let cook = [member(COOK, 0), link("DOFT", RAGS)];
+        let keeper = [member(INNKEEPERS, 0), link("DOFT", RAGS)];
+        let ghost = [text("FULL", "Ghost"), member(COOK, 0), link("DOFT", RAGS)];
+        let coat = [link("BOD2", 0x4), link("MODL", 0x860)];
+        let for_both = [link("RNAM", NORD), link("MODL", 0x850)];
+        world()
+            .record("ARMA", 0x860, "ForBoth", &for_both)
+            .record("ARMO", 0x861, "Coat", &coat)
+            .record("OTFT", 0x862, "New", &[link("INAM", 0x861)])
+            .npc(0x900, "NordCook", NORD, &cook)
+            .npc(0x901, "OrcCook", 0x850, &cook)
+            .npc(0x902, "NordKeeper", NORD, &keeper)
+            .npc(0x903, "NordNobody", NORD, &[link("DOFT", RAGS)])
+            .npc(0x904, "GhostCook", NORD, &ghost)
+    };
+    let fits = |test: &str, tags: Value| {
+        let rule = json!({"name": "A", "who": {"tags": tags}, "outfits": ["New"]});
+        dressed(test, world(), &json!({"rules": [rule]}))
+    };
+    let (who, _) = fits("one", json!(["cook"]));
+    assert_eq!(who, ["NordCook", "OrcCook", "GhostCook"]);
+    let (who, _) = fits("two", json!(["cook", "nord"]));
+    assert_eq!(who, ["NordCook", "GhostCook"]);
+    let (who, _) = fits("same-kind", json!(["cook", "innkeeper", "nord"]));
+    assert_eq!(who, ["NordCook", "NordKeeper", "GhostCook"]);
+    // One that is not there fits nobody, whatever else there is.
+    let (who, problems) = fits("unknown", json!(["cook", "wizrd"]));
+    assert_eq!(who, [""; 0]);
+    assert!(
+        problems[0].contains("There is no tag with the name wizrd"),
+        "{problems:?}"
+    );
 }
 
 /// The plan for these rules.

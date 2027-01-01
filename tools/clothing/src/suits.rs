@@ -24,8 +24,6 @@ struct Made {
 
 /// Those without a tag for their work.
 const NO_WORK: &str = "no work";
-/// Those who lead others, by their name.
-const LEADER: &str = "leader";
 
 const fn work(style: &'static str, first: &'static [&'static str]) -> Made {
     Made {
@@ -63,7 +61,7 @@ const STRONG: usize = 0;
 /// All others are for everybody. What has the name of a town, an army or a guild belongs to those,
 /// see `OWNERS`.
 const MADE: &[Made] = &[
-    only("", &["jarl", "housecarl", LEADER], &[]),
+    only("", &["jarl", "housecarl", "leader"], &[]),
     // Clothes of a work.
     work("cook", &["cook"]),
     work("smith", &["smith"]),
@@ -82,20 +80,12 @@ const MADE: &[Made] = &[
     work("priest", &["priest"]),
     work("mage", &["mage", "warlock"]),
     work("necromancer", &["warlock"]),
-    only(
-        "worker",
-        &["lumberjack", "hostler"],
-        &["miner", "smith", "farmer", "fisher"],
-    ),
-    only(
-        "farmer",
-        &["farmer"],
-        &["hostler", "lumberjack", "fisher", "miner", "poor", NO_WORK],
-    ),
+    only("worker", &["lumberjack", "hostler"], &["hard-workers"]),
+    only("farmer", &["farmer"], &["hard-workers", "poor", NO_WORK]),
     only("sailor", &["sailor", "fisher"], &[]),
     only("party", &["bard"], &[]),
     only("merchant", &["merchant"], &["rich", "innkeeper", "steward"]),
-    only("noble", &["noble", "rich", "ruler", "steward"], &[]),
+    only("noble", &["well-off"], &[]),
     only("royal", &["jarl", "ruler"], &["noble", "rich"]),
     best("traveler", &["traveller", "courier", "hunter"]),
     best("dunmer", &["dark-elf"]),
@@ -186,10 +176,11 @@ pub fn is_only_for_some(place: usize) -> bool {
     MADE[place].others.is_some()
 }
 
-/// People with this work or this standing, in the middle of a sentence, like "cooks".
+/// People with this work or this standing, or of this group of tags, in the middle of a sentence, like "cooks".
 pub fn several(tag: &str) -> Option<String> {
     let names = tags::names();
-    let mut all = names.work.iter().chain(&names.standing);
+    let sets = tags::SETS.map(|(id, name, _)| [id, name]);
+    let mut all = names.work.iter().chain(&names.standing).chain(&sets);
     let name = all.find(|[id, _]| *id == tag)?[1];
     // These are names and no usual words.
     let is_name = ["jarl", "forsworn", "companion", "thalmor"].contains(&tag);
@@ -227,10 +218,9 @@ pub struct Suits {
 }
 
 impl Suits {
-    pub fn new(tags: &Tags, leads: bool) -> Self {
+    pub fn new(tags: &Tags) -> Self {
         let has = |tag: &&str| match *tag {
             NO_WORK => tags.work.is_empty(),
-            LEADER => leads,
             tag => tags.has(tag),
         };
         let bits = |test: &dyn Fn(&Made) -> bool| {
@@ -346,8 +336,7 @@ mod tests {
             assert!(is_there, "{}", made.style);
             let all = made.first.iter().chain(made.others.unwrap_or_default());
             for tag in all {
-                let is_ours = [NO_WORK, LEADER].contains(tag);
-                assert!(is_ours || tags::is_one(tag), "{tag}");
+                assert!(*tag == NO_WORK || tags::is_one(tag), "{tag}");
             }
         }
     }

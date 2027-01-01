@@ -1277,3 +1277,62 @@ fn shops_have_the_kind_of_chest_that_stands_there() {
         shops(&[("Skyrim.esm", game[..at].to_vec())]);
     }
 }
+
+/// A later plugin can add somebody to a place, or put them into another one.
+#[test]
+fn knows_where_people_are_and_whom_they_have_to_do_with() {
+    let people = |all: &[(u32, u32)]| {
+        let all = all.iter().flat_map(|(npc, place)| [*npc, 0x999, *place]);
+        all.flat_map(u32::to_le_bytes).collect::<Vec<_>>()
+    };
+    let master = Made::new(MASTER, &[])
+        .race(NORD, "NordRace", false)
+        .race(CHILD, "NordRaceChild", true)
+        .record("KYWD", 0x700, "LocTypeInn", &[])
+        .record("ASTP", 0x701, "Spouse", &[])
+        .record("PACK", 0x702, "WorkAtInn", &[])
+        .record("LCTN", 0x710, "Town", &[])
+        .record(
+            "LCTN",
+            0x711,
+            "Inn",
+            &[
+                link("PNAM", 0x710),
+                link("KWDA", 0x700),
+                field("LCUN", &people(&[(0x900, 0x711), (0x901, 0x711)])),
+            ],
+        )
+        .npc(0x900, "Ann", NORD, &[link("PKID", 0x702)])
+        .npc(0x901, "Bob", NORD, &[])
+        .npc(0x902, "Tim", CHILD, &[])
+        .record("RELA", 0x920, "", &[field("DATA", &relation(0x900, 0x901))])
+        .record("RELA", 0x921, "", &[field("DATA", &relation(0x900, 0x902))]);
+    let later = Made::new(0, &["Skyrim.esm"]).record(
+        "LCTN",
+        0x710,
+        "Town",
+        &[field("ACUN", &people(&[(0x901, 0x710)]))],
+    );
+    let folder = Folder::new("places");
+    folder.plugins(&[("Skyrim.esm", master.bytes()), ("B.esp", later.bytes())]);
+    let game = folder.game().unwrap();
+    let places = |npc| {
+        let all = game.places(Id(npc)).into_iter();
+        all.map(|place| &*place.editor_id).collect::<Vec<_>>()
+    };
+    assert_eq!(places(0x900), ["Inn", "Town"]);
+    assert_eq!(places(0x901), ["Town"]);
+    assert_eq!(places(0x902), [""; 0]);
+    let ann = game.adults().find(|npc| npc.editor_id == "Ann").unwrap();
+    let does = game.other(ann.packages[0]).unwrap();
+    assert_eq!(does.editor_id, "WorkAtInn");
+    // Nothing is said about a child.
+    let all: Vec<_> = game.relations(ann.id).collect();
+    assert_eq!(all.len(), 1);
+    assert_eq!((&*all[0].0.editor_id, all[0].1), ("Bob", "Spouse"));
+    assert_eq!(game.relations(Id(0x902)).count(), 1);
+}
+
+fn relation(one: u32, other: u32) -> Vec<u8> {
+    [one, other, 0, 0x701].map(u32::to_le_bytes).concat()
+}

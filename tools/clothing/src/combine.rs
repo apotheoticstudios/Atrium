@@ -106,7 +106,7 @@ fn keys(
     let choices = if rule.rule.uniform { CHOICES } else { 1 };
     let wish = (
         warm.is_for(game, (number, rule), person),
-        leaders::is_one(rule, person),
+        leaders::is_one(game, rule, person),
     );
     let suited = rule.suits(game, person);
     let under = rule.under(game);

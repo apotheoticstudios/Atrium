@@ -12,11 +12,20 @@ export type Person = {
 
 /** One thing that is known about somebody, and why, to go on after their name. */
 export type Tag = { id: string; why: string }
-/** The main work comes first. There is none if nothing says it. */
-export type Tags = { work: Tag[]; standing: Tag; origin?: Tag; fights?: Tag; old?: Tag }
+/** The main work comes first. There is none if nothing says it. `being` is for those who are not like
+ * other people, such as ghosts. */
+export type Tags = {
+  work: Tag[]
+  being?: Tag
+  role?: Tag[]
+  standing: Tag
+  origin?: Tag
+  fights?: Tag
+  old?: Tag
+}
 /** All tags that there are, with what people who have them are called, such as "Cooks". */
 export type TagNames = Record<
-  'work' | 'standing' | 'origin' | 'fights' | 'age',
+  'work' | 'being' | 'role' | 'standing' | 'origin' | 'fights' | 'age',
   [id: string, name: string][]
 >
 /** What the user knows better about somebody. Without a word it is as the program finds. */

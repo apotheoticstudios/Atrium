@@ -193,6 +193,12 @@ impl Everybody<'_> {
                 }
                 continue;
             }
+            if self.kinds.about(game, person).0.being.is_some() {
+                if !has_rule() {
+                    kept.insert(id, "is not like other people, and keeps their clothes");
+                }
+                continue;
+            }
             let whose = first_record(&records, id);
             shares.of(female).all += usize::from(met.insert(whose));
             let outfit = person.outfit();

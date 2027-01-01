@@ -627,7 +627,8 @@ export function byTags(everybody: Person[]) {
   return new Map([...all].map(([tag, all]) => [tag, sizeOf(all)]))
 }
 const TAGS = {
-  ...{ work: 'Work', standing: 'Standing', origin: 'Where they are from' },
+  ...{ work: 'Work', role: 'Role', being: 'What they are' },
+  ...{ standing: 'Standing', origin: 'Where they are from' },
   ...{ fights: 'How they fight', age: 'Age' },
 }
 /** Everybody, or only those with one tag, such as all cooks. */
@@ -719,6 +720,8 @@ function Known({
     )
   }
   const more: [string, Tag?][] = [
+    ['They are', own?.being],
+    ...(own?.role ?? []).map((tag): [string, Tag] => ['Role', tag]),
     ['From', own?.origin],
     ['Fights', own?.fights],
     ['Age', own?.old],
@@ -730,7 +733,7 @@ function Known({
       {more.map(
         ([title, tag]) =>
           tag && (
-            <div key={title}>
+            <div key={tag.id}>
               <dt className="muted">{title}</dt>
               <dd>{why(tag)}</dd>
             </div>

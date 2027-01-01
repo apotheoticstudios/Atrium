@@ -4,7 +4,6 @@
 use crate::combine::{BODY, FEET, HANDS_AND_FEET, HEAD, JEWELLERY, is_ours, slots, to_combine};
 use crate::covers::Covering;
 use crate::fit::Meshes;
-use crate::leaders;
 use crate::person::{Person, all, any, same};
 use crate::rules::{armors, can_give};
 use crate::spid::can_name;
@@ -163,7 +162,7 @@ impl Kinds {
             return about;
         }
         let tags = tags::of(game, person, self.said.get(&person.npc.id));
-        let suits = Suits::new(&tags, leaders::leads(person));
+        let suits = Suits::new(&tags);
         let about = (Arc::new(tags), suits);
         let mut all = self.people.write().unwrap();
         all.insert(person.ids.clone(), about.clone());

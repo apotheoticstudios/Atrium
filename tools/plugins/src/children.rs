@@ -95,6 +95,11 @@ impl Game {
         ids.filter_map(|id| self.npc(*id))
     }
 
+    /// The NPC with this ID, if it is surely an adult.
+    pub(crate) fn adult(&self, id: Id) -> Option<&Npc> {
+        self.npc(id).filter(|_| self.why_not(id).is_none())
+    }
+
     /// All other NPCs.
     pub fn left_out(&self) -> impl Iterator<Item = LeftOut> {
         self.npcs.iter().filter_map(|id| {

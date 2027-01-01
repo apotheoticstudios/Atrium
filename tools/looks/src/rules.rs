@@ -339,7 +339,8 @@ pub struct Who {
     pub keywords: Vec<String>,
     /// People with a name that everybody knows, such as "Guards", as in the clothing tool, and "Orcs".
     pub groups: Vec<String>,
-    /// What people are, such as `cook`, as in the clothing tool. See `tags.rs` there.
+    /// What people are, such as `cook`, as in the clothing tool. One of each kind, such as work and
+    /// origin, must fit. See `tags.rs` there.
     pub tags: Vec<String>,
     /// The NPCs that these plugins bring.
     pub plugins: Vec<String>,
@@ -396,7 +397,7 @@ pub fn look_up<'a>(
     let mut all: Vec<_> = all.collect();
     for who in &mut all {
         if !who.tags.is_empty() {
-            let is_one = |(_, tags): &(&Id, &Tags)| who.tags.iter().any(|tag| tags.has(tag));
+            let is_one = |(_, tags): &(&Id, &Tags)| tags.fit(&who.tags);
             let only = tags.iter().filter(is_one).map(|(id, _)| *id).collect();
             who.only = Some(only);
         }

@@ -1,32 +1,13 @@
 //! Chiefs and other leaders, who wear the best of what the tool can choose from.
-use crate::kinds::{on_body, words};
+use crate::kinds::on_body;
 use crate::person::Person;
 use crate::rules::Found;
-use crate::types::has;
 use atrium_plugins::{Game, Id};
 use std::cmp::Reverse;
 
-/// Nothing but the name says it of all of them.
-const WORDS: [&str; 7] = [
-    "boss",
-    "captain",
-    "chief",
-    "chieftain",
-    "leader",
-    "master",
-    "warlord",
-];
-
-/// If this person leads others.
-pub fn leads(person: &Person) -> bool {
-    let names = [person.name(), &person.npc.editor_id];
-    let mut names = names.iter().map(|name| words(name));
-    names.any(|words| has(&words, &WORDS))
-}
-
-/// The same, where the rule leaves the choice to the tool.
-pub fn is_one(rule: &Found, person: &Person) -> bool {
-    rule.rule.by_kind && !rule.rule.uniform && leads(person)
+/// If this person leads others, and the rule leaves the choice to the tool.
+pub fn is_one(game: &Game, rule: &Found, person: &Person) -> bool {
+    rule.rule.by_kind && !rule.rule.uniform && rule.kinds.about(game, person).0.has("leader")
 }
 
 /// The third of these outfits and pieces that protects best, or that costs most among clothes. At
