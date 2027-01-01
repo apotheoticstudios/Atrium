@@ -17,7 +17,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nobody.
+- Session Pictures in Browse, 2027-01-01, the arrows of the pictures and two ticks for adult content in Filters: `ui/features/Gallery.tsx`, `ui/features/BrowseFilters.tsx`, `SetFilters` in `ui/features/BrowseCollections.tsx`, `ui/icons.tsx`, the lines of the gallery in `ui/design.css`, `ui/tests/nexus.test.tsx` and `ui/tests/collections.test.tsx`.
 
 ## Hands-on queue for Codex
 
