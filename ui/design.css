@@ -6555,6 +6555,7 @@ body {
 }
 .at-bench .at-logbar > h2:has(+ .every) {
   grid-column: 1;
+  align-self: center;
 }
 .at-bench .at-logbar > .every {
   grid-column: 2;
