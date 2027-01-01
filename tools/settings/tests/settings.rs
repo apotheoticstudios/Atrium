@@ -956,7 +956,10 @@ fn what_a_file_says_of_a_section_is_with_its_first_setting() {
     let data = Data::new("sections");
     let ini = "; This file is about lamps.\n[Main]\nLamp=1\n\n; 1. OIL\n; ------\n; How it burns.\n[Oil]\n\
                Long=5\nBright=6\n\n; The colours\n; 0=red\n; 1=blue\n; 2=green\n[Glow]\nWick=2\nOwn=7\n\n\
-               ; Smells of roses.\n; OldSmell = 1\n[Smoke]\nGrey=3\n\n; Nobody needs these.\n\n[Rest]\nDust=4\n";
+               ; Smells of roses.\n; OldSmell = 1\n[Smoke]\nGrey=3\n\n; Nobody needs these.\n\n[Rest]\nDust=4\n\n\
+               ; Above.\n[Ash]\n\n; Below.\n; More.\n\n; How grey.\nCoal=1\n\n; Alone.\n\nTar=2\n\n\
+               [Wax]\n; OldWax = 1\n; Smells of bees.\n\nDrops=5\n\n\
+               [Tin]\n; 0=red, 1=blue, 2=green\n\nLid=1\nCan=2\n";
     data.write("SKSE/Plugins/Lamp.ini", ini);
     let list = data.list();
     let mods = list["mods"].as_array().unwrap();
@@ -974,6 +977,12 @@ fn what_a_file_says_of_a_section_is_with_its_first_setting() {
         ["Own", null, null],
         ["Grey", null, null],
         ["Dust", null, null],
+        ["Coal", "Above.\nBelow.\nMore.", null],
+        ["Tar", null, null],
+        ["Drops", null, null],
+        // Each list has it.
+        ["Lid", null, "Blue"],
+        ["Can", null, "Blue"],
     ]);
     assert_eq!(json!(all), expected);
 }

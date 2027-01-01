@@ -32,7 +32,8 @@ pub struct Entry<'a> {
     pub value: &'a str,
     /// The lines right above it, or below it if the file has them there.
     pub comment: Vec<&'a str>,
-    /// The lines right above its section. Those at the top of a file are about the file.
+    /// The lines right above its section, and those below its headline with an empty line after
+    /// them. Those at the top of a file are about the file.
     pub about: Vec<&'a str>,
 }
 
@@ -43,7 +44,12 @@ pub fn entries(text: &str) -> Vec<Entry<'_>> {
     let mut alone = Vec::new();
     // Remarks right below a setting, with nothing right below them, and how many are the other way.
     let (mut below, mut above, mut is_near) = (Vec::new(), 0, false);
-    let (mut about, mut is_top) = (Vec::new(), true);
+    let (mut about, mut is_top, mut is_first) = (Vec::new(), true, false);
+    // `OldKey = 1` is a setting that is switched off.
+    let is_off = |line: &&str| {
+        let key = line.split_once('=').map(|(key, _)| key);
+        key.is_some_and(|key| key.starts_with(char::is_alphabetic) && !key.trim().contains(' '))
+    };
     for text in text.trim_start_matches(BOM).lines().chain([""]) {
         match line(text) {
             Line::Value(key, value) => {
@@ -56,7 +62,7 @@ pub fn entries(text: &str) -> Vec<Entry<'_>> {
                     comment: std::mem::take(&mut comment),
                     about: about.clone(),
                 });
-                is_top = false;
+                (is_top, is_first) = (false, false);
             }
             Line::Other if !text.trim().is_empty() => {
                 comment.push(text.trim().trim_start_matches([';', '#']).trim());
@@ -64,18 +70,17 @@ pub fn entries(text: &str) -> Vec<Entry<'_>> {
             other => {
                 let said = std::mem::take(&mut comment);
                 if matches!(other, Line::Section(_)) {
-                    // `OldKey = 1` above it is a setting that is switched off.
-                    let is_off = said
-                        .last()
-                        .and_then(|line| line.split_once('='))
-                        .is_some_and(|(key, _)| {
-                            key.starts_with(char::is_alphabetic) && !key.trim().contains(' ')
-                        });
-                    about = if is_top || is_off {
+                    about = if is_top || said.last().is_some_and(is_off) {
                         Vec::new()
                     } else {
                         said.clone()
                     };
+                    is_first = true;
+                } else if is_first && !said.is_empty() {
+                    if !said.iter().any(is_off) {
+                        about.extend(&said);
+                    }
+                    is_first = false;
                 }
                 is_top = false;
                 if is_near && !said.is_empty() {
@@ -171,6 +176,7 @@ fn explain_several<'a>(all: &mut [Entry<'a>], alone: &[(usize, Vec<&'a str>)]) {
         };
         if names.len() > 2 && below.len() > 1 && below.iter().all(is_one) {
             for one in below {
+                one.about.retain(|line| !said.contains(line));
                 one.comment.extend(said);
             }
         }
