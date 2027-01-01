@@ -448,8 +448,8 @@ fn write(ready: &Ready, rules: &Rules) -> Result<(Option<Plan>, Files)> {
     Ok((Some(plan), files))
 }
 
-/// Which program it is, and which part for the game is beside it. A newer Atrium brings others, and the
-/// looks have to be made again for both.
+/// Which program it is, and which part for the game is beside it. A newer Atrium brings others, and
+/// looks and clothes have to be made again with them.
 pub(crate) fn edition(program: Option<PathBuf>) -> String {
     let all = program.map(|program| [program.with_file_name("AtriumLooks.dll"), program]);
     let about = |file: PathBuf| {

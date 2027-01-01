@@ -191,9 +191,7 @@ impl Store {
         }
         // These leave out whom the user names.
         let mut all = serde_json::to_string(&self.people(profile)?).unwrap_or_default();
-        if own.kind == "looks" {
-            all += &looks::edition(own.program.find());
-        }
+        all += &looks::edition(own.program.find());
         Ok(reads.map(|reads| hex(Sha256::new().chain_update(reads).chain_update(all))))
     }
     /// What a tool is about to work with. `saw` keeps it, once that went well.
