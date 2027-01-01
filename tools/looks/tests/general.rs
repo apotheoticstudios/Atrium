@@ -305,6 +305,18 @@ fn obody_gives_a_person_the_shape_that_the_page_shows() {
     setup.write("SKSE/Plugins/autoBodyAE.dll", b"");
     let (_, plan) = setup.plan(&rules);
     assert_eq!(gets(&plan, &name(0)).0, "one of Strong, Slim");
+    let is_said = |rule: Value| {
+        let (_, plan) = setup.plan(&json!({ "rules": [rule] }));
+        plan["notes"]
+            .to_string()
+            .contains("your choices for shapes do not count")
+    };
+    assert!(is_said(
+        json!({ "name": "Own", "who": {}, "presets": ["Slim"] })
+    ));
+    assert!(!is_said(
+        json!({ "name": "Own", "who": {}, "skins": ["*"] })
+    ));
 }
 
 #[test]

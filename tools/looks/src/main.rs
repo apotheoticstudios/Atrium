@@ -536,17 +536,18 @@ fn write(
                 .into(),
         );
     }
-    let numbers = [
-        ("shape", shares && !has_obody, "AutoBody AE"),
-        ("skin", has("OSkin.dll") && of_skins, "OSkin NG"),
-    ];
-    for (what, _, other) in numbers
-        .iter()
-        .filter(|(_, is_theirs, _)| everybody && *is_theirs)
-    {
-        plan.note(format!(
-            "{other} is on and chooses each {what}, so the numbers for {what}s do not count. Without it they do"
-        ));
+    let has_shapes = everybody || rules.rules.iter().any(|rule| !rule.presets.is_empty());
+    if shapes_by == By::Others && has_shapes {
+        plan.note(
+            "AutoBody AE is on and chooses each shape, so your choices for shapes do not count. Without it they do"
+                .into(),
+        );
+    }
+    if everybody && has("OSkin.dll") && of_skins {
+        plan.note(
+            "OSkin NG is on and chooses each skin, so the numbers for skins do not count. Without it they do"
+                .into(),
+        );
     }
     let [shape, skin] = files.by_chance;
     for (other, what, is_by_chance) in [
