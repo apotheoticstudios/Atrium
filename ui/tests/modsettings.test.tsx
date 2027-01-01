@@ -1262,6 +1262,29 @@ test('nobody changed a number that Atrium knows as a switch now', async () => {
   expect(row('Glow').textContent).toContain('Was On')
 })
 
+test('nobody changed a text that Atrium knows as a colour or a number now', async () => {
+  const one = { id: 'a', title: 'Glow', group: 'Lamp', place: 'plugin' as const, default: null }
+  const two = { ...one, id: 'b', title: 'Size' }
+  const text = { kind: 'text', value: '0xFF8000' } as const
+  const mods = only([own({ ...one, ...text }), own({ ...two, ...text, value: '0x1F' })])
+  await open({ mods })
+  for (const [value, expected] of [
+    ['#ff8000', undefined],
+    ['#ff0000', 'Earlier changes1'],
+  ]) {
+    await press('Close')
+    mods.mods[0].pages[0].settings = [
+      own({ ...one, kind: 'color', value: value! }),
+      own({ ...two, kind: 'number', whole: true, value: 31 }),
+    ]
+    await openMenus()
+    await wait(100)
+    expect(lineOf('Earlier changes')?.textContent).toBe(expected)
+  }
+  await act(async () => lineOf('Earlier changes')!.click())
+  expect(row('Glow').textContent).toContain('Lamp\nWas #ff8000')
+})
+
 test('settings of another profile can be taken over', async () => {
   const there: Theirs[] = [
     { name: 'lamp', id: 'bOn', value: false },

@@ -101,9 +101,15 @@ const SEEN = 'seen-settings'
 type Seen = Record<string, [defaults: number, values: Record<string, Value>]>
 /** Everything that Atrium keeps in the window has to fit into about five times as much. */
 const MOST_SEEN = 1_000_000
-/** Atrium can know a switch now that was only a number to it when it kept this value. */
-const asNow = ({ kind }: ModSetting, value: Value) =>
-  kind === 'toggle' && typeof value === 'number' ? value !== 0 : value
+/** Atrium can know a switch or a colour now that was only a number or a text to it when it kept this
+ * value. Null if nobody can compare it with what is there now. */
+const asNow = (setting: ModSetting, value: Value) => {
+  if (setting.kind === 'toggle' && typeof value === 'number') return value !== 0
+  if (setting.kind === 'color') return String(value).startsWith('#') ? value : null
+  // A key can become a combination, which is a text.
+  const isSame = typeof value === typeof setting.value
+  return isSame || setting.kind === 'key' || setting.value === null ? value : null
+}
 /** Keeps what is in the files now. What was another value the last time goes into the log, unless
  * Atrium just saved it itself. */
 function look(profile: string, { mods }: Found, isOwn: boolean) {
@@ -1015,9 +1021,10 @@ export function ModSettings({
       .reverse()
       .flatMap((before) => {
         const line = byId.get(before.id)
-        // Nobody knew what it was before.
-        if (!line || line.setting.place === 'game' || before.value === null) return []
+        if (!line || line.setting.place === 'game') return []
         const value = asNow(line.setting, before.value)
+        // Nobody knew what it was before.
+        if (value === null) return []
         const differs = valueOf(line.menu, line.setting) !== value
         const isShown = differs || touched.has(before.id)
         return isShown ? [{ ...line, before: { ...before, value }, differs }] : []
@@ -1702,7 +1709,7 @@ export function ModSettings({
                     {lines.map(({ menu, setting, before }) => {
                       const note = (
                         <>
-                          {plain(menu.title) + '\n'}
+                          {[plain(menu.title), groupOf(setting)].filter(Boolean).join(' · ') + '\n'}
                           Was <Shown {...{ setting }} value={before.value} />
                           {!outside && ` until ${moment(before.at)}`}
                         </>
