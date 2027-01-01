@@ -45,7 +45,7 @@ LIGHT, HEAVY, CLOTH = 0, 1, 2
 RICH, POOR = 0x7F0, 0x7F1
 # What shops for armor and for clothes deal in.
 SMITH, TAILOR = 0x7F2, 0x7F3
-mesh = lambda name: name.title().replace(' ', '')
+mesh = lambda name: name.title().replace(' ', '').replace('-', '')
 
 
 def wear(own, items):
@@ -272,8 +272,11 @@ mods = [
     clothes('Guards of the Holds', [('Steel Guard Set', BODY, HEAVY, 2800, 300, 0, 0), ('Knight Set', BODY, HEAVY, 3100, 500, 0, 0)]),
     clothes('Noble Wardrobe', [('Velvet Coat', BODY, CLOTH, 0, 220, RICH, 0), ('Silk Dress', BODY, CLOTH, 0, 180, RICH, 1), ('Winter Cloak', CLOAK, CLOTH, 0, 40, 0, 0)]),
     clothes('Northern Workwear', [('Work Shirt', BODY, CLOTH, 0, 4, POOR, 0), ('Patched Tunic', BODY, CLOTH, 0, 3, POOR, 0)]),
-    # Its clothes are in a mod that is not here.
-    ('Coats for Farmers', {'Coats for Farmers_DISTR.ini': b'Outfit = 0x800~Warm Coats.esp|NONE|0x2005~Skyrim.esm\n'}),
+    # Nobody wears these unless somebody chooses them.
+    clothes('Streetwear', [(name, BODY, CLOTH, 0, 5, POOR, 0) for name in ('Blue Jeans', 'White T-Shirt', 'Hoodie')]),
+    # Its clothes are in a mod that is off.
+    clothes('Warm Coats', [('Warm Coat', BODY, CLOTH, 0, 5, POOR, 0)]),
+    ('Coats for Farmers', {'Coats for Farmers_DISTR.ini': b'Outfit = 0xE00~Warm Coats.esp|NONE|0x2005~Skyrim.esm\n'}),
     # Two mods with the same names, one for women and one for men. The second needs BodySlide itself.
     ('Workwear for 3BA', {TOOL + 'SliderSets/Workwear 3BA.osp': slider_sets('', [(name, mesh(name) + 'f', mesh(name)) for name in WORK]), **shapes(WORK)}),
     ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(name, mesh(name), mesh(name)) for name in WORK], more='<RemovedSlider name="x"/>')}),
@@ -351,7 +354,7 @@ def profile():
 
 
 rows = [{'variantId': ask({'fixture': n + 1, 'details': {'name': name, 'version': '1.0', 'category': 'Made up', 'author': ''},
-                           'files': [[path, list(content)] for path, content in files.items()]})['variantId'], 'enabled': True} for n, (name, files) in enumerate(mods)]
+                           'files': [[path, list(content)] for path, content in files.items()]})['variantId'], 'enabled': name != 'Warm Coats'} for n, (name, files) in enumerate(mods)]
 ask({'type': 'save', 'target': profile(), 'rows': rows})
 ask({'deployment': {'type': 'choose'}})
 plan = ask({'deployment': {'type': 'preview', 'target': profile()}})

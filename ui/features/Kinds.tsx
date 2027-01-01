@@ -5,6 +5,7 @@ import { Find, Part, settled, Tiles, type Tile } from './Bench'
 import { isFound } from './words'
 
 const SKIMPY = 'skimpy'
+const MODERN = 'modern'
 /** A type in the tree: a category, its subtypes, and the subtypes of its skimpy clothes. */
 export type Branch = {
   kind: Kind
@@ -24,12 +25,12 @@ export function split({ mains }: ClothingTypes, kind: Kind) {
   const skimpy = parts.includes(SKIMPY)
   return { main, skimpy, style: parts.find((one) => one !== SKIMPY && one !== main?.id) }
 }
-/** Whether a type has this one in it. Skimpy clothes and masks have to be asked for. */
+/** Whether a type has this one in it. Skimpy and modern clothes and masks have to be asked for. */
 export function takes(types: ClothingTypes, kind: Kind, one: Kind) {
   const [all, own] = [split(types, kind), split(types, one)]
   return (
     all.skimpy === own.skimpy &&
-    (own.style !== 'mask' || !!all.style) &&
+    (!['mask', MODERN].includes(own.style!) || !!all.style) &&
     (!all.main || all.main === own.main) &&
     (!all.style || all.style === own.style)
   )
@@ -223,11 +224,15 @@ export function KindTiles({
   const body = all.filter(({ top }) => !top)
   const skimpy = (one: Branch) => one.kids.find(({ kind }) => kind === `${one.kind}/${SKIMPY}`)
   const tile = (one: Branch, name = one.name): Tile => {
-    const only = !one.n && skimpy(one)
+    const only = !one.n && one.kids.find(({ n }) => n)
     return {
       value: only ? only.kind : one.kind,
       name,
-      about: only ? `Only skimpy ones, ${words(only.n)}` : one.n ? words(one.n) : undefined,
+      about: only
+        ? `Only ${only.name.toLowerCase()} ones, ${words(only.n)}`
+        : one.n
+          ? words(one.n)
+          : undefined,
       picture: picture(only ? only.kind : one.kind),
       off: one.n || only ? undefined : `These mods have no ${name.toLowerCase()}`,
     }

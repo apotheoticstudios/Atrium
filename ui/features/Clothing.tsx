@@ -191,6 +191,8 @@ export function Clothing({
   const [kind, setKind] = useState('')
   /** The group whose clothes are chosen one by one, as long as none is. */
   const [picking, setPicking] = useState('')
+  /** The group whose type was pressed. It can be the same as Automatic, and has subtypes to show. */
+  const [typed, setTyped] = useState('')
   /** The towns are open. */
   const [isFar, setFar] = useState(false)
   const pictures = usePictures(maker.pictures, saving || busy, maker.model)
@@ -993,7 +995,7 @@ export function Clothing({
       else if (outfits.length && !old.plain[name] && (all.general || isTown(group))) decide(group)
       else decide(group, plain())
     }
-    const auto = !!usual?.kinds.length && same(now.kinds, usual.kinds)
+    const auto = typed !== name && !!usual?.kinds.length && same(now.kinds, usual.kinds)
     const from = outfits.length || now.mods.includes(NEW) ? [...fresh] : []
     from.push(...mods.filter((mod) => now.mods.includes(mod.name) && !from.includes(mod)))
     const tree = branches(types, countsIn(from))
@@ -1109,6 +1111,7 @@ export function Clothing({
               return before && !picks ? pick(before) : setPicking(name)
             }
             setPicking('')
+            setTyped(value === AUTOMATIC ? '' : name)
             if (outfits.length) old.outfits[name] = outfits
             if (value === GENERAL) return decide(group)
             const kinds =
@@ -1378,6 +1381,16 @@ export function Clothing({
         ),
       )
       .sort(([a], [b]) => b - a)
+    const lacks = new Map<Kind, number>()
+    for (const sex of ['women', 'men'] as const)
+      for (const [kind, n] of Object.entries(plan?.general?.[sex].lacks ?? {}))
+        lacks.set(kind, (lacks.get(kind) ?? 0) + n)
+    const short = [...lacks].sort(([, a], [, b]) => b - a)
+    const none = [
+      short.length &&
+        `no ${list(short.map(([kind, n]) => `${kindName(types, kind).toLowerCase()} for ${people(n)}`))}`,
+      lacking.length && `no clothes at all for ${list(lacking.map(([, text]) => text))}`,
+    ]
     return (
       <>
         {problems.length > 0 && (
@@ -1434,10 +1447,10 @@ export function Clothing({
           about="How many of 100 people wear one. It only goes where they wear nothing yet."
           all={tree.filter(({ kind }) => split(types, kind).main?.top)}
         />
-        {lacking.length > 0 && !looking && (
+        {none.some(Boolean) && !looking && (
           <Part
-            title="Nothing for their race"
-            about={`None of your mods has clothes for ${list(lacking.map(([, text]) => text))}. They keep their own.`}
+            title="What your mods do not have"
+            about={`They have ${none.filter(Boolean).join(', and ')}. These people keep their own.`}
             aside={
               <button className="at-btn t-small" onClick={browse}>
                 Browse mods
@@ -1787,13 +1800,11 @@ export function Clothing({
                 about="They have a list of who wears what, but none of the clothes in it are here."
               >
                 <ul className="at-facts">
-                  {lost.map(({ name, title = name, needs }) => (
+                  {lost.map(({ name, title = name, needs, found = [] }) => (
                     <li key={name}>
                       <span className="t-body">{title}</span>
                       <span className="t-small muted">
-                        {needs.length
-                          ? `Its clothes are in ${list(needs)}, which ${needs.length === 1 ? 'is' : 'are'} not on`
-                          : 'No mod that is on has them'}
+                        {needs.length ? whereIs(needs, found) : 'No mod that is on has them'}
                       </span>
                     </li>
                   ))}
@@ -1846,8 +1857,12 @@ export function Clothing({
     const owners = [...new Set(outfits.map((one) => one.for))]
     const odd = things.filter(({ kind, creature }) => !kind && !creature).length
     const skimpy = things.filter(({ kind }) => kind && isBelow('skimpy', kind)).length
+    const modern = things.filter(({ kind }) => kind?.endsWith('/modern')).length
+    /** Nobody gets skimpy and modern clothes without a word from the user. */
+    const isAsked = ({ kind }: Shown) => !takes(types, kind!.split('/')[0]!, kind!)
     const more = [
       skimpy && `${skimpy.toLocaleString('en-US')} skimpy`,
+      modern && `${modern.toLocaleString('en-US')} modern`,
       odd && `${odd.toLocaleString('en-US')} without a type`,
       mod.worn && `${people(mod.worn)} may wear it already`,
     ]
@@ -1860,7 +1875,9 @@ export function Clothing({
               ? `For ${people(worn)}`
               : owners.length && !owners.includes(undefined)
                 ? `Made for ${list(owners.map(String))}, who wear something else`
-                : 'Nobody gets it'}
+                : outfits.length && outfits.every(isAsked)
+                  ? 'Nobody gets it until you choose it'
+                  : 'Nobody gets it'}
           </span>
         )}
         {amounts(mod).map(([kind, name, n]) => (
@@ -1878,7 +1895,8 @@ export function Clothing({
   /** One picture of what a mod has, or of what was searched for. */
   function cover(mod: ClothingMod) {
     const { all } = closets.get(mod.name)!
-    const one = all.find((one) => !search || isNamed(one))
+    const own = all.filter((one) => !search || isNamed(one))
+    const one = own.find((one) => one.kind && !isOver(one)) ?? own[0]
     return <Picture of={one?.id} icon={iconOf(one?.kind, one?.place)} pictures={pictures} />
   }
   function turnMod(mod: ClothingMod) {
@@ -1989,13 +2007,31 @@ function inOrder({ plan, everyone, people, npcs }: Answer) {
   const [stay, others] = [true, false].map((is) => not.filter(({ id }) => never.has(id) === is))
   const at = (one: ClothingPerson) => place.get(one.rule) ?? place.get(one.group ?? '') ?? -1
   const first = [...gets, ...stay!].sort(
-    (a, b) => at(a) - at(b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+    (a, b) => at(a) - at(b) || byName(a, b) || a.id.localeCompare(b.id),
   )
   const known = new Set([...first, ...others!].map(({ id }) => id))
   const more = npcs.flatMap(({ placeholder, ...one }) =>
     placeholder || known.has(one.id) ? [] : [{ ...one, rule: '' }],
   )
-  return [...first, ...others!, ...more]
+  return [...first, ...[...others!, ...more].sort(byName)]
+}
+/** "Farmer 9" comes before "Farmer 10". */
+const names = new Intl.Collator('en', { numeric: true })
+const byName = (a: { name: string }, b: { name: string }) => names.compare(a.name, b.name)
+
+/** What to do about plugins that are missing, by the mods in the library that have them. */
+function whereIs(needs: string[], found: ({ name: string; on: boolean | null } | null)[]) {
+  const steps = found.flatMap((mod, n) =>
+    !mod
+      ? []
+      : mod.on === null
+        ? [`add ${mod.name} to this profile`]
+        : [`turn on ${mod.on ? `${needs[n]} in Plugins` : `${mod.name} in Mods`}`],
+  )
+  const start = `Its clothes are in ${list(needs)}`
+  if (!steps.length)
+    return `${start}, which ${needs.length === 1 ? 'is' : 'are'} in none of your mods`
+  return `${start}. To get them, ${list([...new Set(steps)])}`
 }
 
 type Shown = Own & { all: Own[] }

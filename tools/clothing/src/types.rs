@@ -46,6 +46,8 @@ pub const CLOTHES: [Main; 6] = [
 /// What goes on top of the clothes, if its place is free.
 pub const ON_TOP: [Main; 4] = [Main::Hats, Main::Cloaks, Main::Jewelry, Main::Extras];
 const SKIMPY: &str = "skimpy";
+/// What nobody in Skyrim would have.
+pub const MODERN: &str = "modern";
 
 /// A type, or many: without a style all plain ones of the category, and without a category all
 /// that are skimpy.
@@ -65,10 +67,11 @@ impl Kind {
         }
     }
 
-    /// If somebody who asks for this type gets the other one. Skimpy clothes and masks have to be
-    /// asked for.
+    /// If somebody who asks for this type gets the other one. Skimpy and modern clothes and masks
+    /// have to be asked for.
     pub fn takes(self, one: Self) -> bool {
-        let is_asked_for = one.style != Some("mask") || self.style.is_some();
+        let is_asked_for =
+            ![Some("mask"), Some(MODERN)].contains(&one.style) || self.style.is_some();
         self.skimpy == one.skimpy
             && is_asked_for
             && (self.main.is_none() || self.main == one.main)
@@ -178,6 +181,40 @@ const fn style(
 
 /// The first one that fits counts, so who wears it stands before what it is made of.
 pub const STYLES: &[Style] = &[
+    style(
+        MODERN,
+        "Modern",
+        &[Main::Simple, Main::Fine, Main::Light, Main::Heavy],
+        &[
+            "modern",
+            "jeans",
+            "denim",
+            "tshirt",
+            "t shirt",
+            "tank top",
+            "tanktop",
+            "crop top",
+            "croptop",
+            "hoodie",
+            "sweatshirt",
+            "sweatpants",
+            "tracksuit",
+            "hotpants",
+            "sneakers",
+            "blazer",
+            "tuxedo",
+            "necktie",
+            "business suit",
+            "cargo pants",
+            "yoga pants",
+            "schoolgirl",
+            "school uniform",
+            "police",
+            "cheerleader",
+            "latex",
+            "cyberpunk",
+        ],
+    ),
     // What makes armor strong.
     style(
         "daedric",
@@ -898,6 +935,19 @@ pub fn has(words: &[String], list: &[&str]) -> bool {
 pub fn style_of(main: Main, names: &[Vec<String>]) -> Option<&'static str> {
     let find = |words: &Vec<String>| STYLES.iter().find(|style| style.fits(main, words));
     names.iter().find_map(find).map(|style| style.id)
+}
+
+/// The same for something in a mod that has modern clothes for the most part.
+pub fn style_in(main: Main, names: &[Vec<String>], is_modern: bool) -> Option<&'static str> {
+    let modern = STYLES.iter().find(|style| style.id == MODERN);
+    let modern = modern.filter(|style| is_modern && style.of.contains(&main));
+    modern
+        .map(|style| style.id)
+        .or_else(|| style_of(main, names))
+}
+
+pub fn is_modern(words: &[String]) -> bool {
+    style_of(Main::Simple, &[words.to_vec()]) == Some(MODERN)
 }
 
 const ROBES: &[&str] = &["robe", "robes", "habit", "vestment", "vestments", "cassock"];

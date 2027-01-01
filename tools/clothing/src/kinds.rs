@@ -8,8 +8,8 @@ use crate::person::{Person, all, any, same};
 use crate::rules::{armors, can_give};
 pub use crate::types::{For, Kind, Main, is_private, words};
 use crate::types::{
-    ON_TOP, OWNERS, cloth_of, has, is_for_creatures, is_garment, is_no_clothes, is_robe, is_skimpy,
-    is_underwear, owner_of, style_of,
+    MODERN, ON_TOP, OWNERS, cloth_of, has, is_for_creatures, is_garment, is_modern, is_no_clothes,
+    is_robe, is_skimpy, is_underwear, owner_of, style_in, style_of,
 };
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit};
 use std::cmp::Reverse;
@@ -202,8 +202,11 @@ impl Kinds {
             let bodies: Vec<_> = bodies.collect();
             let bare = bodies.iter().filter(|a| is_skimpy_one(a)).count();
             let is_bare = is_skimpy(home) || bare > 2 && bare * 5 >= bodies.len() * 2;
+            let modern = all.iter().filter(|a| names(a).iter().any(|w| is_modern(w)));
+            let modern = modern.count();
+            let is_new = modern > 2 && modern * 5 >= all.len() * 2;
             for armor in &all {
-                let mut tag = self.tag_of(game, armor, is_bare);
+                let mut tag = self.tag_of(game, armor, is_bare, is_new);
                 let words = |list: &[Vec<String>]| list.iter().any(|w| is_for_creatures(w));
                 let is_worn = || wearers.iter().any(|race| game.can_wear(race, armor));
                 if words(&names(armor)) || !wearers.is_empty() && !is_worn() {
@@ -253,7 +256,7 @@ impl Kinds {
                     let main = like.or(only).unwrap_or(Main::Simple);
                     let names = [tag.words.clone()];
                     tag.kind = Ok(Kind {
-                        style: style_of(main, &names),
+                        style: style_in(main, &names, is_new),
                         skimpy: tag.private,
                         main: Some(main),
                     });
@@ -348,6 +351,10 @@ impl Kinds {
         if tag.private && !ours.skimpy || is_other {
             return None;
         }
+        let is_new = |kind: Kind| kind.style == Some(MODERN);
+        if is_foreign && is_new(its) && !is_new(ours) {
+            return None;
+        }
         // Leggings are no shoes.
         if is_foreign && part.slots & slots(&[37]) == 0 {
             return None;
@@ -415,8 +422,8 @@ impl Kinds {
         self.things.contains_key(&id)
     }
 
-    /// `is_bare` is if its mod has skimpy clothes.
-    fn tag_of(&self, game: &Game, armor: &Armor, is_bare: bool) -> Tag {
+    /// `is_bare` is if its mod has skimpy clothes, and `is_new` if it has modern ones.
+    fn tag_of(&self, game: &Game, armor: &Armor, is_bare: bool, is_new: bool) -> Tag {
         let names = names(armor);
         let class = self.class(armor);
         let private = is_bare || is_skimpy_one(armor);
@@ -430,7 +437,7 @@ impl Kinds {
         let with_style = |kind: Kind| Kind {
             style: kind.style.or_else(|| {
                 let main = kind.main?;
-                style_of(main, &names).or(plain(main))
+                style_in(main, &names, is_new).or(plain(main))
             }),
             ..kind
         };

@@ -2535,7 +2535,7 @@ fn a_man_gets_nothing_that_is_only_for_women() {
     assert_eq!(looks(&plan).len(), 63);
     let plan = run(&folder, "plan", Some(combined(&["Top", "Skirt"]))).unwrap();
     assert_eq!(told(&plan).0, ["Ann: Top, Skirt"]);
-    let why = "none of these pieces fits their race, sex and clothes";
+    let why = "has a race or sex that none of these is made for";
     assert!(told(&plan).1.contains(&format!("Bob: {why}")));
 
     // The same for a piece, or an outfit of another mod.
@@ -6281,6 +6281,50 @@ fn a_town_has_a_rule_of_its_own() {
         both
     );
     assert!(some.contains("Watchman") || !all.contains("Watchman"));
+}
+
+#[test]
+fn modern_clothes_are_only_for_those_that_they_are_chosen_for() {
+    let own = 0x0100_0000;
+    let street: [Wear; 5] = [
+        ("Blue Jeans", 0x4, NO_ARMOUR, 0, 5, 0),
+        ("White T-Shirt", 0x4, NO_ARMOUR, 0, 5, 0),
+        ("Hoodie", 0x4, NO_ARMOUR, 0, 5, 0),
+        // Only its mod says what these are.
+        ("Red Shirt", 0x4, NO_ARMOUR, 0, 5, 0),
+        ("Pumps", 0x80, NO_ARMOUR, 0, 5, 0),
+    ];
+    let folder = Folder::new("clothing-modern");
+    folder.plugins(&[
+        ("Skyrim.esm", city().bytes()),
+        ("Street.esp", clothes(of_mod(), own, &street).bytes()),
+    ]);
+    let choices = run(&folder, "choices", None).unwrap();
+    let mods = choices["mods"].as_array().unwrap();
+    let street = mods.iter().find(|one| one["name"] == "Street.esp").unwrap();
+    let kinds = street["clothes"].as_object().unwrap();
+    assert_eq!(kinds.keys().collect::<Vec<_>>(), ["simple/modern"]);
+    let given = |rules: Value| {
+        let plan = run(&folder, "plan", Some(rules)).unwrap();
+        let lacks = plan["general"]["men"]["lacks"].clone();
+        (looks(&plan).len(), lacks)
+    };
+    let (dressed, lacks) = given(general(json!({"others": true})));
+    assert_eq!(dressed, 0);
+    // The farmer and the porter, whose old clothes are simple.
+    assert!(lacks["simple"].as_u64().unwrap() >= 2, "{lacks}");
+    assert!(lacks["heavy"].as_u64().unwrap() >= 1, "{lacks}");
+    let (dressed, _) = given(general(json!({"men": {"simple/modern": 50}})));
+    assert!(dressed > 2);
+    let farmers = rule("Farmers", json!({"groups": ["Farmers and workers"]}), &[]);
+    let chosen = |kind: &str| {
+        let mut farmers = farmers.clone();
+        farmers["mods"] = json!(["*"]);
+        farmers["kinds"] = json!([kind]);
+        given(json!({ "rules": [farmers] })).0
+    };
+    assert_eq!(chosen("simple"), 0);
+    assert!(chosen("simple/modern") > 0);
 }
 
 #[test]

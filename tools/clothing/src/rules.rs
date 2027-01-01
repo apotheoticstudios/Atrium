@@ -1817,10 +1817,11 @@ impl<'a> Planner<'a> {
                     return "all that would fit leaves more of the body bare than it covers";
                 }
                 let suits = |id: &Id| suits_person(game, rule, person, *id);
-                match rule.combine.is_empty() || what != What::Outfit {
-                    true => "has a race or sex that none of these is made for",
-                    false if rule.rule.by_kind && rule.combine.iter().any(suits) => FEW,
-                    false => "none of these pieces fits their race, sex and clothes",
+                let is_made = || what == What::Outfit && rule.combine.iter().any(suits);
+                match is_made() {
+                    false => "has a race or sex that none of these is made for",
+                    true if rule.rule.by_kind => FEW,
+                    true => "none of these pieces fits their race, sex and clothes",
                 }
             });
             return Err((*why).into());

@@ -155,8 +155,8 @@ test('one press dresses everyone, and nothing changes before the second one', as
   expect(lines()).toEqual([
     ['First of the Guards (Guards)', 'One of these, by your list: Silk.esp and Wool.esp, Robe'],
     ['First of the Farmers (Farmers)', 'One of these, by your list: Silk.esp and Wool.esp, Robe'],
-    ['Second of the Guards (Guards)', 'Keeps their clothes: They can follow you.'],
     ['Second of the Farmers (Farmers)', 'Keeps their clothes: They can follow you.'],
+    ['Second of the Guards (Guards)', 'Keeps their clothes: They can follow you.'],
   ])
   expect(existsSync(data(INI))).toBe(false)
 
@@ -776,12 +776,26 @@ test('a mod whose list has none of its clothes says what is missing', async () =
   const idle = [
     { name: 'Coats_DISTR.ini', title: 'Coats for Farmers', needs: ['Warm Coats.esp'] },
     { name: 'Old_DISTR.ini', needs: [] },
+    {
+      name: 'Hats_DISTR.ini',
+      needs: ['Caps.esp', 'Hats.esp', 'Hoods.esp'],
+      found: [
+        { name: 'Warm Hats', on: true },
+        { name: 'Hats', on: false },
+        { name: 'Hoods', on: null },
+      ],
+    },
   ]
   await made(() => ({ ...SHOP, idle }))
   await open('Your mods')
   const part = [...document.querySelectorAll('.at-pane .part')].at(-1)!.textContent
   expect(part).toContain('Mods that dress nobody')
-  expect(part).toContain('Coats for FarmersIts clothes are in Warm Coats.esp, which is not on')
+  expect(part).toContain(
+    'Coats for FarmersIts clothes are in Warm Coats.esp, which is in none of your mods',
+  )
+  expect(part).toContain(
+    'Its clothes are in Caps.esp, Hats.esp and Hoods.esp. To get them, turn on Caps.esp in Plugins, turn on Hats in Mods and add Hoods to this profile',
+  )
   expect(part).toContain('Old_DISTR.iniNo mod that is on has them')
 })
 
@@ -804,7 +818,9 @@ test('a few people show what they wear, and a press opens the page of one', asyn
   expect(names()).not.toEqual(some)
   await open('Guards')
   expect(names()).toEqual(some)
-  await press(some[0]!)
+  // The list below has the same name.
+  await act(async () => query<HTMLButtonElement>('.crowd button').click())
+  await wait()
   expect(text('.at-logbar h2')).toBe(some[0])
 })
 
@@ -1481,6 +1497,59 @@ test('merchants sell what people wear, if SkyPatcher is there', async () => {
   expect(button(label)).toBeUndefined()
 })
 
+test('modern clothes are only for those that they are chosen for', async () => {
+  const styles = [...SHOP.types.styles, { id: 'modern', name: 'Modern', of: ['simple', 'fine'] }]
+  // An outfit and its only piece are one thing.
+  const shirt = [
+    { id: '0x91~Street.esp', name: 'WhiteTShirtOutfit' },
+    { id: '0x92~Street.esp', name: 'White T-Shirt', place: 'body' },
+  ]
+  const clothes = { 'simple/modern': [...some(3, 'Street.esp', 'Jeans'), ...shirt] }
+  const mod = {
+    ...{ name: 'Street.esp', game: false, worn: 0, left_out: 0, unsorted: {} },
+    clothes,
+  }
+  const types = { ...SHOP.types, styles }
+  await made(() => ({ ...SHOP, types, mods: [mod, ...SHOP.mods] }))
+  await press('Dress everyone')
+  await looked()
+  await open('Your mods')
+  expect(text('.at-pane')).toContain('Nobody gets it until you choose itSimple clothes: 44 modern')
+  await open('Guards')
+  const label = 'Clothes for Guards'
+  expect(tile(label, 'Simple clothes').textContent).toContain('Only modern ones, 4 outfits')
+  await choose(label, 'Simple clothes')
+  await looked()
+  expect(chosen('Simple clothes: ' + label)).toEqual(['Modern'])
+})
+
+test('a type that is the same as Automatic still shows its subtypes', async () => {
+  const styles = [...SHOP.types.styles, { id: 'modern', name: 'Modern', of: ['simple'] }]
+  const clothes = {
+    simple: some(2, 'Street.esp', 'Smock'),
+    'simple/modern': some(3, 'Street.esp', 'Jeans'),
+  }
+  const mod = {
+    ...{ name: 'Street.esp', game: false, worn: 0, left_out: 0, unsorted: {} },
+    clothes,
+  }
+  const everyone = SHOP.everyone.map((rule) =>
+    rule.name === 'Guards' ? { ...rule, kinds: ['simple'] } : rule,
+  )
+  const types = { ...SHOP.types, styles }
+  await made(() => ({ ...SHOP, types, everyone, mods: [mod, ...SHOP.mods] }))
+  await press('Dress everyone')
+  await looked()
+  await open('Guards')
+  const label = 'Clothes for Guards'
+  await choose(label, 'Simple clothes')
+  await looked()
+  expect(chosen(label)).toEqual(['Simple clothes'])
+  await choose('Simple clothes: ' + label, 'Modern')
+  await looked()
+  expect(chosen('Simple clothes: ' + label)).toEqual(['Modern'])
+})
+
 test('what comes back stays what the user said of its mod, and each mod has its own', async () => {
   const [shop] = SHOP.mods
   const other = { id: '0x1~Other.esp', name: 'SilkDress' }
@@ -1828,8 +1897,9 @@ test('the sliders say how many wear each type, and never more than all', async (
     ...{ people: 200, all: 210, types, others: 3, wear },
   })
   const sent = await made(({ general }) => {
-    const men = { ...share({}), nothing: { Argonian: 1200, Khajiit: 3 } }
-    const plan = general && { women: share({ light: 31 }), men }
+    const men = { ...share({}), nothing: { Argonian: 1200, Khajiit: 3 }, lacks: { robes: 9 } }
+    const women = { ...share({ light: 31 }), lacks: { robes: 5, heavy: 1 } }
+    const plan = general && { women, men }
     return { ...RACK, plan: { ...RACK.plan!, general: plan } }
   })
   const general = async () => {
@@ -1850,7 +1920,7 @@ test('the sliders say how many wear each type, and never more than all', async (
   expect(await general()).toEqual({ women: { light: 30 }, men: {}, others: false })
   expect(row('Women: Light armor')).toBe('30%31 people')
   expect(text('.at-pane')).toContain(
-    'None of your mods has clothes for Argonian men (1,200) and Khajiit men (3). They keep their own.',
+    'They have no robes for 14 people and heavy armor for 1 person, and no clothes at all for Argonian men (1,200) and Khajiit men (3). These people keep their own.',
   )
   // All others say what people really wear, and how to get back to that.
   expect(row('Men: Light armor')).toBe('50%Automatic')

@@ -37,13 +37,17 @@ export function alike<One extends Garment>(all: One[]) {
   for (const one of all) {
     const name = nameOf(one.name)
     // Gloves can have the name of the outfit that they are made for.
-    const key = name.replace(/ (outfit|set)$/i, '').toLowerCase() + (isOver(one) ? one.place : '')
+    const short = name.replace(/ (outfit|set)$/i, '').toLowerCase()
+    // A "T-Shirt" is a `TShirt` too.
+    const key = (short.replace(/[\s'-]/g, '') || short) + (isOver(one) ? one.place : '')
     const own = named.get(key) ?? []
     named.set(key, own)
     // Two that are written the same are two things, such as a "Fur Armor" with and without sleeves.
     const same = own.find(({ all }) => !all.some((other) => other.name === one.name))
     if (same) {
       same.all.push(one)
+      // A piece has the name that the game shows.
+      if (one.place) same.name = name
       continue
     }
     const first = { name, all: [one] }

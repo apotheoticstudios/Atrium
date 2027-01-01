@@ -16,7 +16,7 @@ use crate::{
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt::Write,
@@ -320,6 +320,7 @@ impl Store {
         });
         let mut choices: Choices = PROGRAM.parse(&choices?)?;
         choices.name_mods(&ready.analysis, &self.mod_names()?);
+        self.find_idle(&target.id, &mut choices.idle)?;
         Ok(Clothing {
             needed,
             distributor: ready.data.join(DISTRIBUTOR).is_file(),
@@ -331,6 +332,41 @@ impl Store {
             people,
             earlier: self.earlier_lists(SUBJECT, LIST, |rules: &mut Rules| rules.people = None)?,
         })
+    }
+
+    /// Which mod in the library has each of the missing plugins, and if it is on. `null` for one that
+    /// is not in this profile.
+    fn find_idle(&self, profile: &str, idle: &mut [Value]) -> Result<()> {
+        let needs = |one: &Value| -> Vec<String> {
+            let needs = one["needs"].as_array().into_iter().flatten();
+            needs
+                .filter_map(|name| Some(name.as_str()?.to_lowercase()))
+                .collect()
+        };
+        let all: Vec<_> = idle.iter().flat_map(needs).collect();
+        if all.is_empty() {
+            return Ok(());
+        }
+        // The one that is on comes last, so it stays.
+        let sql = "SELECT f.path_key,v.name,p.enabled FROM variant_files f
+                   JOIN variants v ON v.id=f.variant_id
+                   LEFT JOIN profile_mods p ON p.variant_id=v.id AND p.profile_id=?1
+                   WHERE f.path_key IN (SELECT value FROM json_each(?2)
+                                        UNION SELECT 'data/'||value FROM json_each(?2))
+                   ORDER BY p.enabled IS NOT NULL,p.enabled,v.name DESC";
+        let mut find = self.0.prepare(sql)?;
+        let all = json!(all).to_string();
+        let all = find.query_map([profile, &all], |r| {
+            let (key, name, on): (String, String, Option<bool>) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            let key = key.strip_prefix("data/").unwrap_or(&key).to_owned();
+            Ok((key, json!({ "name": name, "on": on })))
+        })?;
+        let all = all.collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        for one in idle {
+            let found = needs(one).into_iter().map(|name| all.get(&name).cloned());
+            one["found"] = json!(found.collect::<Vec<_>>());
+        }
+        Ok(())
     }
 
     /// Pictures of outfits, of pieces, or of pieces that somebody has on together, which have a `|`
@@ -738,7 +774,6 @@ mod tests {
         runs::Made,
         Action,
     };
-    use serde_json::json;
 
     const ESP: &str = "Atrium clothing.esp";
     const INI: &str = "~Atrium clothing_DISTR.ini";
@@ -813,6 +848,29 @@ mod tests {
         assert_eq!(named["RobesNorth.esp"], Some("Robes of the North"));
         assert_eq!(named["One.esp"], Some("Wardrobe (One)"));
         assert_eq!(named["Two.esp"], Some("Wardrobe (Two)"));
+    }
+
+    #[test]
+    fn it_finds_the_mod_whose_clothes_another_one_gives_out() {
+        let mut world = world();
+        world.add("Coats", &[("data/Warm Coats.esp", &plugin(0, &[]))]);
+        let find = |world: &World, needs: Value| {
+            let mut idle = [json!({ "name": "a_DISTR.ini", "needs": needs })];
+            let profile = world.target().id;
+            world.store.find_idle(&profile, &mut idle).unwrap();
+            idle[0]["found"].clone()
+        };
+        let needs = json!(["warm coats.ESP", "Gone.esp"]);
+        let coats = |on: Value| json!([{ "name": "Coats", "on": on }, null]);
+        assert_eq!(find(&world, needs.clone()), coats(json!(true)));
+        world.rows.last_mut().unwrap().enabled = false;
+        world.save();
+        assert_eq!(find(&world, needs.clone()), coats(json!(false)));
+        // It stays in the library.
+        world.rows.pop();
+        world.save();
+        assert_eq!(find(&world, needs), coats(Value::Null));
+        assert_eq!(find(&world, json!([])), Value::Null);
     }
 
     #[test]

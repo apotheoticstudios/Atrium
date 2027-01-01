@@ -58,6 +58,8 @@ export type Share = {
   wear: Record<Kind, number>
   /** How many people of a race can wear nothing that the mods have for the body. */
   nothing?: Record<string, number>
+  /** How many keep a type of clothes because the mods have none of it for them. */
+  lacks?: Record<Kind, number>
 }
 export type ClothingMod = {
   /** Its plugin. */
@@ -153,7 +155,14 @@ export type Clothing = {
   mods: ClothingMod[]
   /** Files of mods that dress nobody, because the clothes in them are not there. `needs` are the
    * plugins with these, if the file says it. `title` is the mod that the file is from. */
-  idle?: { name: string; title?: string; needs: string[] }[]
+  idle?: {
+    name: string
+    title?: string
+    needs: string[]
+    /** The mod in the library that has each of `needs`. It is null if none has it, and `on` is null
+     * if the mod is not in this profile. */
+    found?: ({ name: string; on: boolean | null } | null)[]
+  }[]
   /** All adults, also those whom no rule is about. */
   npcs: ClothingAdult[]
   /** Null without rules. */

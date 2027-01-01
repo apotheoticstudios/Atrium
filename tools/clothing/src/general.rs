@@ -55,6 +55,9 @@ pub struct Share {
     /// How many people of a race can wear nothing that the mods have for the body.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub nothing: BTreeMap<String, usize>,
+    /// How many keep a type of clothes because the mods have none of it for them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub lacks: BTreeMap<Kind, usize>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -270,7 +273,7 @@ impl Everybody<'_> {
                 shares.of(female).types.insert(**kind, count);
             }
             open.retain(|one| general.others && !one.is_special);
-            let mut bare = HashSet::new();
+            let (mut bare, mut short) = (HashSet::new(), HashSet::new());
             for one in open {
                 let what = self.what(Kind::of(one.now), one, &mut able);
                 // They have clothes of the game on.
@@ -294,6 +297,9 @@ impl Everybody<'_> {
                         let nothing = &mut shares.of(female).nothing;
                         *nothing.entry(race.into()).or_default() += 1;
                     }
+                } else if short.insert(one.whose) {
+                    let lacks = &mut shares.of(female).lacks;
+                    *lacks.entry(Kind::of(one.now)).or_default() += 1;
                 }
             }
         }
