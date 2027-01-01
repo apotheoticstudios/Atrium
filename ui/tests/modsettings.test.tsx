@@ -1756,7 +1756,7 @@ test('names from files become words, and all others stay as they are', () => {
     ...{ GamepadModifier1: 'Gamepad modifier 1', Slot12: 'Slot 12', iCost1H: 'Cost 1H' },
     ...{ LODObjectGamma: 'LOD object gamma', NPCsMakeMeals: 'NPCs make meals' },
     ...{ UILimitVSyncOff: 'UI limit VSync off', SUMMON_ANY_2: 'Summon any 2' },
-    ...{ npc: 'NPC', fSkillXPMult: 'Skill XP multiplier', xp: 'XP', oil: 'Oil' },
+    ...{ npc: 'NPC', fSkillXPMult: 'Skill XP multiplier', dbMax: 'Max', xp: 'XP', oil: 'Oil' },
     ...{ HdrUIBrightness: 'HDR UI brightness', bUseIDs: 'Use IDs' },
   }
   for (const [name, shown] of Object.entries(words))
@@ -1778,6 +1778,9 @@ test('names from files become words, and all others stay as they are', () => {
   for (const [group, words] of Object.entries({
     'SkillMults\\BaseLevel\\HeavyArmor': 'Skill multipliers · Base level · Heavy armor',
     'MainMenu.UI': 'Main menu · UI',
+    AUTOCLOSE: 'Autoclose',
+    'MODULE HUD': 'Module HUD',
+    BLUR: 'BLUR',
     'For v1.5 and later': 'For v1.5 and later',
     'Lamp. Oil': 'Lamp. Oil',
     '': '',
@@ -1905,7 +1908,12 @@ test('a list of values and a switch do not say numbers', () => {
   // One of them says more than the list.
   expect(said('0 = none\n1 = oil, or fat')).toBe('none\noil, or fat')
   const toggle = (help: string) =>
-    helpOf(own({ id: 't', kind: 'toggle', title: 't', value: true, help }))
+    helpOf(own({ id: 't', kind: 'toggle', title: 't', value: true, place: 'plugin', help }))
+  expect(toggle('Syncs the tint\nDefault[1]')).toBe('Syncs the tint\nDefault: On')
+  expect(toggle('Burns (default: false), and default is 10')).toBe(
+    'Burns (default: Off), and default is 10',
+  )
+  expect(said('How many lamps. Default[6]')).toBe('How many lamps. Default: 6')
   expect(toggle('Smoke.\n1 = show a message')).toBe('Smoke.\nOn: show a message')
   expect(toggle('Smoke.\n0 = Disabled, 1 = Enabled.')).toBe('Smoke.')
   expect(toggle('0 = far (as before)\n1 = near')).toBe('Off: far (as before)\nOn: near')

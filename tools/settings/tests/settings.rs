@@ -876,6 +876,59 @@ fn a_setting_that_is_only_a_number_has_the_name_of_its_section() {
 }
 
 #[test]
+fn files_of_common_plugins_read_as_they_are_meant() {
+    let data = Data::new("common");
+    let ini = "[Lamp]\nLog = 1\t\t#Writes a log, 1 = on, 0 = off.\nFps = 59 # As much as it can\nName = Oil #2\n\
+               ; A big number like 1000000 is no key. Else a scan code.\nLampKey = 1000000\n\n\
+               ; Gamepad button for the next lamp.\nNext = 275\n\n\
+               ; Set WickMode and OilMode. 0 - slow, 1 - fast, 2 - both\nWickMode = 0\nOilMode = 2\nGlassMode = 2\n\n\
+               ; X is right and left, Y is up and down.\nPlaceX = 3\nPlaceY = 4\nPlaceZ = 5\n\n\
+               ; Where it stands:\n; \"all\"  = everywhere\n; \"home\" = at home\nWhere = all\n\n\
+               ; - Oil - burns long,\n;   and smells\n; - Wax - does not\nBurns = Oil\nToggleKeys = 0x23\nMaxKeys = 3\n\
+               [Colors]\nFlame = 0xFF8C00\nGlass = 3\n";
+    data.write("SKSE/Plugins/Lamp.ini", ini);
+    let list = data.list();
+    let mut mods = list["mods"].as_array().unwrap().iter();
+    let lamp = mods.find(|m| m["name"] == "Lamp.ini").unwrap();
+    let settings = lamp["pages"][0]["settings"].as_array().unwrap();
+    let of = |title: &str| settings.iter().find(|s| s["title"] == title).unwrap();
+    let short = |title: &str| {
+        let one = of(title);
+        json!([one["kind"], one["value"], one["help"] != ""])
+    };
+    assert_eq!(short("Log"), json!(["toggle", true, true]));
+    assert_eq!(short("Fps"), json!(["number", 59, true]));
+    assert_eq!(short("Name"), json!(["text", "Oil #2", false]));
+    assert_eq!(short("LampKey"), json!(["key", -1, true]));
+    assert_eq!(of("Next")["names"][10], json!([275, "RB"]));
+    assert_eq!(of("WickMode")["names"], of("OilMode")["names"]);
+    assert_eq!(of("OilMode")["names"][1], json!([1, "Fast"]));
+    assert_eq!(short("GlassMode"), json!(["number", 2, false]));
+    assert_eq!(short("PlaceY"), json!(["number", 4, true]));
+    assert_eq!(short("PlaceZ"), json!(["number", 5, false]));
+    assert_eq!(of("Where")["words"], json!(["all", "home"]));
+    assert_eq!(of("Burns")["words"], json!(["Oil", "Wax"]));
+    assert_eq!(short("ToggleKeys"), json!(["key", 35, false]));
+    assert_eq!(short("MaxKeys"), json!(["number", 3, false]));
+    assert_eq!(short("Flame"), json!(["color", "#ff8c00", false]));
+    assert_eq!(short("Glass"), json!(["number", 3, false]));
+    for (id, input) in [
+        ("Log:Lamp", "false"),
+        ("LampKey:Lamp", "42"),
+        ("ToggleKeys:Lamp", "47"),
+        ("Flame:Colors", "#00ff00"),
+    ] {
+        data.run("set", &["Lamp.ini", id, input]).unwrap();
+    }
+    let new = ini
+        .replace("Log = 1", "Log = 0")
+        .replace("LampKey = 1000000", "LampKey = 42")
+        .replace("0x23", "0x2F")
+        .replace("0xFF8C00", "0x00FF00");
+    assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), new);
+}
+
+#[test]
 fn a_wrong_change_leaves_a_plugin_file_as_it_is() {
     let data = with_plugins("wrong plugins");
     for (file, id, input, message) in [
@@ -1629,14 +1682,6 @@ fn known_json_files_are_shown_and_only_one_value_changes() {
             [clouds, "", "Cloud Shadows/On", "toggle", false, false],
             [clouds, "", "Cloud Shadows/CloudKey", "number", 35, 35],
             ["Menu", "", "Menu/Note", "text", note, note],
-            [
-                "Menu",
-                "HDR look · Font roles",
-                "Menu/HDRLook/fontRoles/Round",
-                "toggle",
-                true,
-                true
-            ],
             // The End key, which Windows and SKSE count in other ways.
             ["Menu", "", "Menu/ToggleKey", "key", 207, 207],
             [
@@ -1646,6 +1691,15 @@ fn known_json_files_are_shown_and_only_one_value_changes() {
                 "number",
                 83886336,
                 83886336
+            ],
+            // Below all that have no headline.
+            [
+                "Menu",
+                "HDR look · Font roles",
+                "Menu/HDRLook/fontRoles/Round",
+                "toggle",
+                true,
+                true
             ],
         ])
     );
@@ -1690,7 +1744,7 @@ fn known_json_files_are_shown_and_only_one_value_changes() {
         assert_eq!(data.text(SHADERS), now, "{id}");
     }
     assert_eq!(
-        short(0)[8],
+        short(0)[7],
         json!(["Menu", "", "Menu/ToggleKey", "key", 0, 207])
     );
     for (id, input, reason) in [

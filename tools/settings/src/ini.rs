@@ -1,5 +1,7 @@
 //! INI files, read in the way of SimpleIni, which MCM Helper and most SKSE plugins use.
 
+use std::collections::HashSet;
+
 use crate::comments;
 
 enum Line<'a> {
@@ -77,7 +79,39 @@ pub fn entries(text: &str) -> Vec<Entry<'_>> {
         }
     }
     explain_several(&mut all, &alone);
+    explain_next(&mut all);
     all
+}
+
+/// An explanation can be for the next settings too, as in `Set LampX and LampY to 0 to 100`, or if it
+/// has their letters, as in `X is right and left, Y is up and down`.
+fn explain_next(all: &mut [Entry]) {
+    let axis = |key: &str| key.ends_with(['X', 'Y', 'Z']).then(|| key.len() - 1);
+    let keys: HashSet<_> = all.iter().map(|one| one.key.to_lowercase()).collect();
+    for at in 1..all.len() {
+        let (above, below) = all.split_at_mut(at);
+        let (above, one) = (&above[at - 1], &mut below[0]);
+        if !one.comment.is_empty() || above.section != one.section {
+            continue;
+        }
+        let said = above.comment.join("\n").to_lowercase();
+        let words = said.split(|c: char| !c.is_alphanumeric() && !"_-".contains(c));
+        let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+        let place = |key: &str| words.iter().position(|word| *word == key.to_lowercase());
+        // Between both there is only the name of a third one.
+        let is_list = place(above.key).zip(place(one.key)).is_some_and(|(a, b)| {
+            let mut between = words[a.min(b)..a.max(b)].iter();
+            between.all(|word| ["and", "or"].contains(word) || keys.contains(*word))
+        });
+        let is_beside = axis(one.key).is_some_and(|end| {
+            above.key.get(..end) == one.key.get(..end)
+                && axis(above.key) == Some(end)
+                && place(&one.key[end..]).is_some()
+        });
+        if is_list || is_beside {
+            one.comment.clone_from(&above.comment);
+        }
+    }
 }
 
 /// A list such as `0 - none, 1 - winter` can stand once above all settings that it is for.

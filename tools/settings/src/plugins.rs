@@ -600,16 +600,23 @@ fn line<'a>(entry: &ini::Entry<'a>, toml: bool) -> Option<Line<'a>> {
     } else if value.starts_with(';') {
         0
     } else {
-        let comment = value.match_indices(';').map(|(at, _)| at);
-        let mut comment = comment.filter(|&at| value[..at].ends_with([' ', '\t']));
-        comment.next().unwrap_or(value.len())
+        let is_plain = |text: &str| {
+            let is_switch = ["true", "false"].contains(&&*text.to_lowercase());
+            is_switch || text.parse::<f64>().is_ok()
+        };
+        let comment = value.match_indices([';', '#']).filter(|(at, sign)| {
+            let before = &value[..*at];
+            // A text can have `#` in it.
+            before.ends_with([' ', '\t']) && (*sign == ";" || is_plain(before.trim_end()))
+        });
+        comment.map(|(at, _)| at).next().unwrap_or(value.len())
     };
     let raw = value[..end].trim_end();
     let rest = &value[raw.len()..];
     let mut help = entry.comment.clone();
     help.push(rest.trim().trim_start_matches([';', '#']).trim());
     help.retain(|line| line.contains(char::is_alphanumeric));
-    let (kind, value) = kind(key, raw, toml, &help.join("\n"))?;
+    let (kind, value) = kind((section, key), raw, toml, &help.join("\n"))?;
     Some(Line {
         section,
         key,
@@ -659,7 +666,7 @@ fn toml_end(value: &str) -> Option<usize> {
     (rest.is_empty() || rest.starts_with('#')).then_some(end)
 }
 
-fn kind(key: &str, raw: &str, toml: bool, help: &str) -> Option<(Kind, Value)> {
+fn kind((section, key): (&str, &str), raw: &str, toml: bool, help: &str) -> Option<(Kind, Value)> {
     // As in `bOn` and `iSize`.
     let starts = |with: &[char]| {
         key.strip_prefix(with)
@@ -671,7 +678,7 @@ fn kind(key: &str, raw: &str, toml: bool, help: &str) -> Option<(Kind, Value)> {
     }
     // `iColor=100000` is a number, and `0x100000` is not.
     let is_number = starts(&['i', 'u', 'f']) && !raw.starts_with("0x");
-    if let Some(color) = color(key, raw, toml, help).filter(|_| !is_number) {
+    if let Some(color) = color((section, key), raw, toml, help).filter(|_| !is_number) {
         return Some((Kind::Color, format!("#{}", color.to_lowercase()).into()));
     }
     // An ID, which would be rounded as a number.
@@ -700,13 +707,13 @@ fn kind(key: &str, raw: &str, toml: bool, help: &str) -> Option<(Kind, Value)> {
 
 /// The digits of `#ff8000`, or of `FF8000`, `0xFF8000` and `255 128 0` if something says that it is
 /// a colour.
-fn color(key: &str, raw: &str, toml: bool, help: &str) -> Option<String> {
+fn color((section, key): (&str, &str), raw: &str, toml: bool, help: &str) -> Option<String> {
     let text = raw.trim_matches(['"', '\'']);
     let is_in = |text: &str| text.contains("color") || text.contains("colour");
-    let help = help.to_lowercase();
+    let (section, help) = (section.to_lowercase(), help.to_lowercase());
     // Else, `0x012EB7` can be the ID of something that has a colour.
-    let is_named = is_in(&key.to_lowercase())
-        || text.starts_with("0x") && is_in(&help) && help.contains("rgb");
+    let is_said = is_in(&section) || is_in(&help) && help.contains("rgb");
+    let is_named = is_in(&key.to_lowercase()) || text.starts_with("0x") && is_said;
     if let Some(parts) = channels(text).filter(|_| is_named) {
         return Some(parts.iter().map(|part| format!("{part:02x}")).collect());
     }

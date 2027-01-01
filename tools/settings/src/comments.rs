@@ -120,13 +120,19 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
         (*kind, *value) = (Kind::key(of_windows, form), keys);
         return;
     }
+    // As in `Use a big number like 1000000 if you don't want a key`.
+    let is_none = |code: &i64| *code >= 1000 && help.to_lowercase().contains("big number");
+    if whole(value).filter(is_none).is_some() && has_name_of_key(id, help, false) {
+        (*kind, *value) = (Kind::key(of_windows, Form::One), (-1).into());
+        return;
+    }
     if let Some(code) = whole(value) {
         if of_windows {
             if let Some(key) = from_windows(code).filter(|_| has_name_of_key(id, help, false)) {
                 (*kind, *value) = (Kind::key(true, Form::One), key.into());
                 return;
             }
-        } else if is_key(id, help, code) || seems_key(id, help, code) {
+        } else if is_key(id, help, code) || seems_key(id, help, code, self::code(&text).is_some()) {
             let is_sure = is_key(id, help, code) || windows == Some(false);
             (*kind, *value) = (Kind::KEY, code.into());
             if !is_sure {
@@ -136,7 +142,9 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
         }
     }
     // Nobody can press those here, but they have names.
-    let is_button = |code: &i64| (266..=281).contains(code) && is_of_controller(id);
+    let is_button = |code: &i64| {
+        (266..=281).contains(code) && (is_of_controller(id) || help.contains("Gamepad button"))
+    };
     if whole(value).as_ref().is_some_and(is_button) && value.is_i64() {
         let buttons = (266..).zip(BUTTONS.map(str::to_owned));
         let names = [(-1, "None".to_owned())]
@@ -215,6 +223,16 @@ fn choices(help: &str, now: &str) -> Vec<String> {
         let has = |sign| rest.trim_start().starts_with(sign);
         rest.starts_with("  ") || has("- ") || has("= ")
     };
+    // As in `- All - takes everything,` with more about it in the next lines.
+    let points = help.lines().filter_map(|line| {
+        let line = line.trim().strip_prefix("- ")?;
+        let first = line.split(' ').next()?;
+        word(first).filter(|_| is_said(&line[first.len()..]))
+    });
+    let points: Vec<_> = points.collect();
+    if is_it(&points) {
+        return points;
+    }
     let mut below = Vec::new();
     // A list can go on in the next line.
     let help = help.replace(",\n", ", ");
@@ -241,8 +259,9 @@ fn choices(help: &str, now: &str) -> Vec<String> {
             return all;
         }
         // As in `auto - takes the best one`.
-        match line.split([' ', '\t']).next().and_then(word) {
-            Some(first) if line == first || is_said(&line[first.len()..]) => below.push(first),
+        let first = line.split([' ', '\t']).next().unwrap_or_default();
+        match word(first) {
+            Some(one) if line == first || is_said(&line[first.len()..]) => below.push(one),
             _ if is_it(&below) => return below,
             _ => below.clear(),
         }
@@ -466,11 +485,15 @@ const OF_SKSE: [&str; 5] = [
 ];
 /// Only if it is clear that the code is that of SKSE. Windows has other ones.
 fn is_key(id: &str, help: &str, code: i64) -> bool {
+    // As in `HotkeyTapMs`.
+    let last = words(own_name(id)).pop().unwrap_or_default();
+    let is_amount = last != "key" && COUNTED.contains(&&*last);
     let (id, help) = (id.to_lowercase(), help.to_lowercase());
     let has = |text: &str, words: &[&str]| words.iter().any(|word| text.contains(word));
     // 1 is Escape, which nobody has as a hotkey. It is "on" for a second key, such as Shift.
     let is_code = (-1..=281).contains(&code) && code != 1;
     is_code
+        && !is_amount
         && has(&id, &["key", "scancode"])
         && !has(&id, &["gamepad", "controller"])
         && (has(&id, &OF_SKSE) || has(&help, &OF_SKSE))
@@ -478,9 +501,10 @@ fn is_key(id: &str, help: &str, code: i64) -> bool {
 }
 
 /// Whether the name says that it is a key, and the code is one of SKSE. Nearly all plugins use those.
-fn seems_key(id: &str, help: &str, code: i64) -> bool {
+fn seems_key(id: &str, help: &str, code: i64, is_hex: bool) -> bool {
     let is_other = |word: &String| ["virtual", "vk"].contains(&&**word);
-    has_name_of_key(id, help, false)
+    // `ToggleKeys = 0x23` can have several, and `ToggleKeys = 2` can say how many there are.
+    has_name_of_key(id, help, is_hex)
         && (code == -1 || code > 1 && windows_of(code).is_some() || (256..=281).contains(&code))
         && ![words(id), words(help)].concat().iter().any(is_other)
 }
@@ -1045,7 +1069,11 @@ mod tests {
             ("Keywords", "", 34, false),
             ("Monkey:Main", "", 34, false),
         ] {
-            assert_eq!(seems_key(id, help, code), expected, "{id} {help} {code}");
+            assert_eq!(
+                seems_key(id, help, code, false),
+                expected,
+                "{id} {help} {code}"
+            );
         }
     }
 
@@ -1091,6 +1119,7 @@ mod tests {
             ("ToggleKey:UI", "A scan code", 282, false),
             ("GamepadKey", "Scancode or button", 12, false),
             ("Threads", "For the scan code reader", 4, false),
+            ("HotkeyTapMs", "Below the scan code", 200, false),
         ] {
             assert_eq!(is_key(id, help, code), expected, "{id} {help}");
         }

@@ -114,8 +114,19 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&[&str]>, menus: &mu
                 }),
             }
         }
-        // Those that are in no object come first.
+        // Those that are in no object come first, also in a page, where they would be below the
+        // headline of others.
         pages.sort_by_key(|page| !page.title.is_empty());
+        for page in &mut pages {
+            let mut groups = vec![String::new()];
+            for one in &page.settings {
+                if !groups.contains(&one.group) {
+                    groups.push(one.group.clone());
+                }
+            }
+            page.settings
+                .sort_by_cached_key(|one| groups.iter().position(|group| *group == one.group));
+        }
         if !pages.is_empty() {
             let presets = presets::read(&plugins::path(data, name), &shared, &pages, |file| {
                 let text = fs::read(file).ok().and_then(|bytes| letters::read(&bytes));

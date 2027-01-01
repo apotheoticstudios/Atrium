@@ -286,7 +286,13 @@ const letters = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '').toLowerCa
 const OFF_ON = /^((off|on|no|yes|false|true|disabled?|enabled?)\W*)+$/i
 /** What a setting is for. Nobody needs the numbers behind a switch or a list, or its names twice. */
 export const helpOf = (setting: ModSetting) => {
+  const isSwitch = setting.kind === 'toggle' && setting.place === 'plugin'
+  // As in `Default[1]` of RaceMenu.
   const help = joined(plain(setting.help))
+    .replace(/\bDefault\[(.+?)\]/g, 'Default: $1')
+    .replace(/\b(default)(?: is|\s*[:=])\s*(?:(1|true)|0|false)\b/gi, (all, word, on) =>
+      isSwitch ? `${word}: ${on ? 'On' : 'Off'}` : all,
+    )
   if (setting.kind === 'key') return withoutCodes(help)
   const lines = help.split('\n')
   const bare = (line: string) => line.replace(NUMBER, '$1')
@@ -381,7 +387,7 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   if (!isFromFile && !isLoud && !startsShort) return name
   const words = inCapitals(
     (isLoud ? name.toLowerCase() : name)
-      .replace(/^([bfirsu]|str)(?=[A-Z])/, '')
+      .replace(/^([bfirsu]|str|db)(?=[A-Z])/, '')
       .replace(/_+/g, ' ')
       .replace(/([a-z]|\d(?=[A-Z][a-z]))(?=[A-Z])/g, '$1 ')
       .replace(/([A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])(?!Sync)/g, '$1 ')
@@ -398,7 +404,10 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
 export const groupOf = ({ group, place }: Pick<ModSetting, 'group' | 'place'>) => {
   if (place !== 'plugin') return plain(group)
   const parts = / /.test(group) ? [group] : group.split(/[\\/.](?=[a-z])/i)
-  return parts.map((title) => inCapitals(nameOf({ title, id: '' }))).join(' · ')
+  // As `[AUTOCLOSE]` or `[MODULE DATA]`, but not `[HUD]`.
+  const quiet = (part: string) =>
+    /^[A-Z]{5,}( [A-Z]+)*$/.test(part) ? part[0] + part.slice(1).toLowerCase() : part
+  return parts.map((title) => inCapitals(nameOf({ title: quiet(title), id: '' }))).join(' · ')
 }
 
 /** Saving goes on after its window was closed. By the ID of the profile. */
