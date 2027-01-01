@@ -162,6 +162,9 @@ struct Person {
     /// The one that goes by their race.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     race: Option<String>,
+    /// They can follow the player.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    follows: bool,
     shape: Option<String>,
     /// If the game chooses one of several, one of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]

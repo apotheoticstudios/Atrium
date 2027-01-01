@@ -2,8 +2,9 @@
 use crate::list::{From, List, Look, Painted, Shapes};
 use crate::rules::{Kept, Rules, Sex, Source, Who, sex};
 use crate::skins::Skin;
-use atrium_plugins::Game;
+use atrium_plugins::{Game, Part};
 use serde::Serialize;
+use shared::person::can_follow;
 
 /// What an adult gets, for a page. Without a shape, a skin or a paint it is nothing of these.
 #[derive(Serialize)]
@@ -22,6 +23,9 @@ pub struct PersonGets {
     /// The one that goes by race.
     #[serde(skip_serializing_if = "Option::is_none")]
     race: Option<&'static str>,
+    /// They can follow the player.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    follows: bool,
     shape: Option<String>,
     /// One of them, if the game chooses, as often as in the game.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,6 +86,7 @@ impl Known<'_> {
             woman: sex.map(|sex| sex == Sex::Female),
             group,
             race,
+            follows: can_follow(&self.game.sources(npc, Part::Factions)) == Some(true),
             shape: one_of(&shapes),
             example: look.example.map(|at| of_sex[at].0.to_string()),
             skin: one_of(&skins),

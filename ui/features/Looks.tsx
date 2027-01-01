@@ -989,6 +989,11 @@ export function Looks({
       ['Factions and groups', some.filter(({ is_race }) => !is_race)],
       ['Races', some.filter(({ is_race }) => is_race)],
     ] as const
+    const followers = 'followers'.includes(wanted)
+      ? lines
+          .filter(({ follows }) => follows)
+          .sort((a, b) => +alone.has(b.id) - +alone.has(a.id) || (a.name < b.name ? -1 : 1))
+      : []
     const names = new Set(lines.map(({ name }) => name))
     /** Whoever is not in the plugins any more is left out. */
     const near = (played?.met ?? [])
@@ -1005,6 +1010,27 @@ export function Looks({
             about="The last ones come first, with the look that they had then."
           >
             <Everybody lines={near} query="" {...persons} />
+          </Part>
+        )}
+        {followers.length > 0 && (
+          <Part
+            title="Followers"
+            about={
+              everybody && !is!.people.followers
+                ? 'They only get a look that you choose for them alone, since Followers is off in General.'
+                : 'They can follow you, or could later.'
+            }
+          >
+            <Everybody
+              // The reason is above all of them.
+              lines={told(followers).map(([one, name, look]): Line => [
+                one,
+                name,
+                look.replace(/: can follow you.*/, ''),
+              ])}
+              query=""
+              {...persons}
+            />
           </Part>
         )}
         {parts.map(

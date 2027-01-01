@@ -1941,7 +1941,12 @@ fn one_person_with_several_records_is_one() {
     assert_eq!([&ulf["shape_by"], &ulf["skin_by"]], [&why, &why]);
     assert_eq!(find("0xA23~Skyrim.esm").get("other_records"), None);
     let why = "can follow you, and followers are left out";
-    assert_eq!(find("0xA24~Skyrim.esm")["shape_by"], why);
+    let follower = find("0xA24~Skyrim.esm");
+    assert_eq!(
+        (&follower["shape_by"], &follower["follows"]),
+        (&json!(why), &json!(true))
+    );
+    assert_eq!(ulf.get("follows"), None);
 }
 
 /// What the engine chooses for somebody who is only there once is known before. The names here come

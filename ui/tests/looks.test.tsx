@@ -1012,6 +1012,25 @@ test('a choice for one person that comes to nothing says so', async () => {
   )
 })
 
+test('followers stand together by their names', async () => {
+  const names = ['Uthgerd', 'Lydia', 'Hilde']
+  const npcs = names.map((name) => ({ ...person(name), woman: true, follows: name !== 'Hilde' }))
+  await made(() => ({ ...TWO, plan: { ...TWO.plan!, npcs } }))
+  await go('People')
+  const followers = () => {
+    const part = [...document.querySelectorAll('.at-pane .part')].find(
+      (part) => part.querySelector('h3')!.textContent === 'Followers',
+    )
+    const at = (name: string) => part!.textContent!.indexOf(name)
+    return part && names.filter((name) => at(name) >= 0).sort((a, b) => at(a) - at(b))
+  }
+  expect(followers()).toEqual(['Lydia', 'Uthgerd'])
+  await type(labelled('Find a person or a faction'), 'follow')
+  expect(followers()).toEqual(['Lydia', 'Uthgerd'])
+  await type(labelled('Find a person or a faction'), 'hilde')
+  expect(followers()).toBeUndefined()
+})
+
 test('one person can get a look without one for everybody', async () => {
   const sent = await made(() => TWO)
   await find('hilde')

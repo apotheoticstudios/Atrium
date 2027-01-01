@@ -167,6 +167,8 @@ export type Looks = {
       shape: string | null
       /** The group that goes by their race. */
       race?: string
+      /** They can follow the player. */
+      follows?: boolean
       /** If the game chooses one of several shapes: one of them, as often as in the game. */
       example?: string
       /** Chance decided something of it for this one person, so there is another look for them. */
