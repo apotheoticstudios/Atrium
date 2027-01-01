@@ -1271,7 +1271,8 @@ mod tests {
                     file.file_name(),
                     std::fs::read_to_string(file.path()).unwrap(),
                 );
-                // The tests of a file may do what they want.
+                // The tests of a file may do what they want. Git on Windows ends lines with \r\n.
+                let text = text.replace('\r', "");
                 let text = text.split("#[cfg(test)]\nmod tests").next().unwrap();
                 let name = name.to_str().unwrap();
                 if name == "figure.rs"
