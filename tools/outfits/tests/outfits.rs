@@ -649,6 +649,15 @@ fn clothes_get_the_shape_that_was_made_for_them() {
     data.body_slide("BodySlide.xml", last);
     let (_, text) = data.run("plan", &[]);
     assert!(text.contains("preset \"Curvy\""), "{text}");
+    // The game adds its own shape to clothes too, so these must not have one either.
+    for file in ["OBody.dll", "autoBodyAE.dll", "AtriumLooks.dll"] {
+        let file = format!("SKSE/Plugins/{file}");
+        data.write(&file, "");
+        let (_, json) = data.run("plan", &["--json", "--preset", "Curvy"]);
+        let plain = json.contains("\"preset\":\"Plain body\"") && json.contains("\"pairs\":{}");
+        assert!(plain, "{file}: {json}");
+        fs::remove_file(data.0.join(file)).unwrap();
+    }
     // They only belong together if they are from one mod.
     data.presets(&[preset("Curvy", "3BA")]);
     let other = format!(
