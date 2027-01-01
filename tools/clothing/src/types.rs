@@ -1056,19 +1056,23 @@ pub fn is_garment(words: &[String]) -> bool {
 }
 
 /// Clothes that leave much bare. Also as a part of a word, as in `SilkBikinitop`.
-const REVEALING: [&str; 22] = [
+const REVEALING: [&str; 7] = [
     "bikini",
     "monokini",
-    "microkini",
     "skimpy",
     "sexy",
+    "revealing",
+    "harem",
+    "hotpants",
+];
+/// The same, and these have no picture either, whatever is in their mesh.
+const HARDLY_THERE: [&str; 15] = [
+    "microkini",
     "slut",
     "lewd",
     "naughty",
     "erotic",
-    "revealing",
     "stripper",
-    "harem",
     "thong",
     "gstring",
     "cstring",
@@ -1077,7 +1081,6 @@ const REVEALING: [&str; 22] = [
     "transparent",
     "seethrough",
     "croptop",
-    "hotpants",
     "pasties",
 ];
 /// What nobody wears in the street, whatever else it is.
@@ -1131,11 +1134,12 @@ fn has_part(name: &str, parts: &[&str]) -> bool {
 }
 
 pub fn is_skimpy(name: &str) -> bool {
-    has_part(name, &REVEALING)
-        || has(
-            &words(name),
-            &["no top", "no bottom", "nude", "naked", "fishnet"],
-        )
+    has_part(name, &REVEALING) || is_hardly_there(name)
+}
+
+fn is_hardly_there(name: &str) -> bool {
+    let bare = ["no top", "no bottom", "nude", "naked", "fishnet"];
+    has_part(name, &HARDLY_THERE) || has(&words(name), &bare)
 }
 
 pub fn is_underwear(name: &str) -> bool {
@@ -1143,8 +1147,22 @@ pub fn is_underwear(name: &str) -> bool {
 }
 
 /// If this has no picture: it is for the night, for swimming or below clothes, or hardly there.
+/// Armour in the form of a bikini has one, without anybody in it. See `is_for_swimming` for cloth.
 pub fn is_private(name: &str) -> bool {
-    is_underwear(name) || is_skimpy(name) || has_part(name, &["nude", "naked"])
+    is_underwear(name) || is_hardly_there(name) || has_part(name, &["nude", "naked"])
+}
+
+pub fn is_for_swimming(name: &str) -> bool {
+    has_part(name, &["bikini", "monokini"])
+}
+
+/// If the words of a path say that this is armour: one of the words for it, or what it is made of.
+pub fn is_of_armor(path: &str) -> bool {
+    let words = words(path);
+    let is_armor = |style: &&Style| style.of.iter().any(|main| ARMOR.contains(main));
+    let mut styles = STYLES.iter().filter(is_armor);
+    has(&words, &["armor", "armour", "plate", "cuirass"])
+        || styles.any(|style| has(&words, style.words))
 }
 
 /// Parts of a body. A helmet with horns and a dress with a tail are clothes all the same.
@@ -1819,8 +1837,10 @@ mod tests {
     #[test]
     fn knows_what_is_private() {
         for name in [
-            "SilkBikinitop",
             "Swimming Suit",
+            "Ebony Bikini Thong",
+            "See-Through Dress",
+            "Topless Armor",
             "RedBra01",
             "G-String",
             "bathing suit",
@@ -1837,10 +1857,15 @@ mod tests {
             "Umbral Robes",
             "Snake Dress",
             "Bard's Lute",
+            "Stalhrim Bikini Gorget",
+            "Skimpy Iron Armor",
             "",
         ] {
             assert!(!is_private(name), "{name}");
         }
+        assert!(is_for_swimming("SilkBikinitop") && is_skimpy("SilkBikinitop"));
+        assert!(is_of_armor("meshes\\bikini\\ebony\\body"));
+        assert!(!is_of_armor("meshes\\bikini\\silk\\body"));
     }
 
     #[test]

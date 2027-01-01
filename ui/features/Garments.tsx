@@ -152,6 +152,8 @@ export const garments = (all: Own[][]) =>
 
 /** How many pictures one question is about. Each has to be drawn the first time. */
 const AT_ONCE = 12
+/** It asks again after so many milliseconds, if the program could not answer. */
+const AGAIN = [1000, 3000, 9000]
 type Views = Pick<ClothingPicture, 'women' | 'men' | 'why'>
 /** Clothes that somebody wants to turn around. */
 type Turning = { of: string; name: string; woman?: boolean | null }
@@ -186,10 +188,18 @@ export function usePictures(
     works.current = true
     // All that came to the screen together goes into one question.
     await null
-    while (wanted.current.length && here.current) {
+    let failed = 0
+    while (wanted.current.length && here.current && !off.current) {
       // What came last is what somebody looks at now.
       const some = wanted.current.splice(-AT_ONCE)
       const got = await ask(some).catch(() => undefined)
+      if (got) failed = 0
+      // Until it gives up, the place still looks like waiting.
+      else if (failed < AGAIN.length) {
+        wanted.current.push(...some)
+        await new Promise((done) => setTimeout(done, AGAIN[failed++]))
+        continue
+      }
       setAll((old) => new Map([...old, ...some.map((id, i) => [id, got?.[i] ?? null] as const)]))
       if (got) continue
       // It asks again with the next one that somebody looks at, or once the game is ready.

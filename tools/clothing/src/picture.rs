@@ -2,10 +2,10 @@
 use crate::colours::{self, Known, Seen};
 use crate::combine::BODY;
 use crate::draw::{bare, draw, note};
-use crate::kinds::is_private;
 use crate::mesh::{self, Shape};
 use crate::rules::{by_chance, in_parallel, is_no_piece, is_unfit};
 use crate::texture::Texture;
+use crate::types::{is_for_swimming, is_of_armor, is_private, is_skimpy};
 use atrium_plugins::archive::{self, Packed, Place};
 use atrium_plugins::{Armor, Data, Game, Id, Race, below_meshes, childish};
 use serde::Serialize;
@@ -23,6 +23,9 @@ const WAY: &str = "colours 1";
 const LARGEST: usize = 96 << 20;
 /// What the game calls the place for undergarments, 52.
 const BELOW_CLOTHES: u32 = 1 << 22;
+
+/// With so many other pieces, one can still see what a look is if that for the body has no picture.
+const ENOUGH: usize = 3;
 
 /// The meshes that BodySlide starts from.
 const SOURCES: &str = "calientetools\\bodyslide\\shapedata\\";
@@ -76,8 +79,17 @@ impl Source {
     }
 }
 
-/// A mesh, and the parts of it with a texture that a plugin says.
-type Worn = (Source, Vec<(String, String)>);
+/// A mesh of a piece.
+#[derive(Clone)]
+pub struct Worn {
+    source: Source,
+    /// The parts of it with a texture that a plugin says.
+    recoloured: Vec<(String, String)>,
+    /// Without it, there is no picture.
+    needed: bool,
+    /// By its name it leaves much bare. Then whatever has the name of a part of a body is left out.
+    bare: bool,
+}
 type ReadShapes = fn(&[u8], &[(String, String)]) -> Option<Vec<Shape>>;
 /// The meshes of a picture, and the name that it has because of them.
 type Made = Result<(String, Vec<Worn>), &'static str>;
@@ -172,7 +184,9 @@ fn pieces<'a>(game: &'a Game, thing: &str, nth: usize) -> Result<Vec<&'a Armor>,
                 None => continue,
             }
         };
-        if armor.slots == BELOW_CLOTHES || is_private(&armor.name) || is_private(&armor.editor_id) {
+        let names = [&armor.name, &armor.editor_id];
+        if armor.slots == BELOW_CLOTHES || names.iter().any(|name| is_hidden(name, is_armor(armor)))
+        {
             left_out = true;
         } else if slots & armor.slots == 0 {
             // Nobody has on two things in the same place.
@@ -180,11 +194,21 @@ fn pieces<'a>(game: &'a Game, thing: &str, nth: usize) -> Result<Vec<&'a Armor>,
             pieces.push(armor);
         }
     }
-    match left_out && slots & BODY == 0 {
+    match left_out && slots & BODY == 0 && pieces.len() < ENOUGH {
         true => Err(PRIVATE),
         false if pieces.is_empty() => Err("has nothing that people wear"),
         false => Ok(pieces),
     }
+}
+
+/// Many clothes of mods are light armour that does not protect, because nobody changed that.
+fn is_armor(armor: &Armor) -> bool {
+    armor.weight < 2 && armor.rating > 0
+}
+
+/// If this has no picture. What is in the mesh decides about all others.
+fn is_hidden(name: &str, is_armor: bool) -> bool {
+    is_private(name) || !is_armor && is_for_swimming(name)
 }
 
 /// What the game may take for this thing of an outfit.
@@ -262,6 +286,10 @@ impl<'a> Meshes<'a> {
     ) -> Option<(String, Seen)> {
         let pieces = pieces(self.game, &self.game.text_id(thing), look).ok()?;
         let (name, worn) = self.of(&pieces, female).ok()?;
+        // Many of these come without the body that one sees below them.
+        if worn.iter().any(|one| one.needed && one.bare) {
+            return None;
+        }
         if let Some(seen) = known.bare.get(&name).filter(|seen| self.is_valid(seen)) {
             return Some((name, seen.clone()));
         }
@@ -307,7 +335,7 @@ impl<'a> Meshes<'a> {
         if childish(thing) {
             return Err("is for children");
         }
-        if is_private(thing) {
+        if is_hidden(thing, is_of_armor(thing)) {
             return Err(PRIVATE);
         }
         let path = match source {
@@ -327,28 +355,60 @@ impl<'a> Meshes<'a> {
         };
         let mut files = endings.iter().map(|ending| format!("{path}{ending}"));
         let (source, stamp) = files.find_map(|file| self.find(&file)).ok_or(GONE)?;
-        Ok((name(&stamp), vec![(source, Vec::new())]))
+        let worn = Worn {
+            source,
+            recoloured: Vec::new(),
+            needed: true,
+            bare: is_skimpy(thing),
+        };
+        Ok((name(&stamp), vec![worn]))
     }
 
     fn of(&self, pieces: &[&Armor], female: bool) -> Made {
-        let (mut worn, mut from) = (Vec::new(), String::new());
+        let (mut worn, mut from, mut none) = (Vec::new(), String::new(), None);
         for armor in pieces {
-            let meshes = |race: &&&Race| !self.game.meshes(race, armor, female).is_empty();
-            let race = self.races.iter().find(meshes).ok_or(ONLY_WOMEN)?;
-            let meshes = self.game.meshes(race, armor, female).into_iter();
-            for (mesh, parts) in meshes.zip(self.game.recoloured(race, armor, female)) {
-                if is_private(mesh) {
-                    return Err(PRIVATE);
+            match self.of_piece(armor, female) {
+                Ok((stamps, own)) => {
+                    from += &stamps;
+                    worn.extend(own);
                 }
-                let (source, stamp) = self.find(&below_meshes(mesh)).ok_or(NO_MESH)?;
-                from += &stamp;
-                for (part, texture) in &parts {
-                    from += &format!("{part}={texture}|");
+                // One piece without a picture does not take it away from all the others.
+                Err(why) if armor.slots & BODY == 0 || why == PRIVATE && pieces.len() > ENOUGH => {
+                    none = none.or(Some(why));
                 }
-                worn.push((source, parts));
+                Err(why) => return Err(why),
             }
         }
-        Ok((name(&from), worn))
+        match none {
+            Some(why) if worn.is_empty() => Err(why),
+            _ => Ok((name(&from), worn)),
+        }
+    }
+
+    /// Its meshes, and what changes with them.
+    fn of_piece(&self, armor: &Armor, female: bool) -> Made {
+        let (mut worn, mut from) = (Vec::new(), String::new());
+        let meshes = |race: &&&Race| !self.game.meshes(race, armor, female).is_empty();
+        let race = self.races.iter().find(meshes).ok_or(ONLY_WOMEN)?;
+        let is_bare = is_skimpy(&armor.name) || is_skimpy(&armor.editor_id);
+        let meshes = self.game.meshes(race, armor, female).into_iter();
+        for (mesh, parts) in meshes.zip(self.game.recoloured(race, armor, female)) {
+            if is_hidden(mesh, is_armor(armor)) {
+                return Err(PRIVATE);
+            }
+            let (source, stamp) = self.find(&below_meshes(mesh)).ok_or(NO_MESH)?;
+            from += &stamp;
+            for (part, texture) in &parts {
+                from += &format!("{part}={texture}|");
+            }
+            worn.push(Worn {
+                source,
+                recoloured: parts,
+                needed: armor.slots & BODY != 0,
+                bare: is_bare || is_skimpy(mesh),
+            });
+        }
+        Ok((from, worn))
     }
 
     /// Where it is, and what changes if somebody replaces it. This does not read the mesh, because
@@ -401,12 +461,25 @@ impl<'a> Meshes<'a> {
     }
 
     pub fn shapes(worn: &[Worn], read: ReadShapes) -> Result<Vec<Shape>, &'static str> {
-        let mut shapes = Vec::new();
-        for (source, recoloured) in worn {
-            let file = source.read().ok_or(UNREADABLE)?;
-            shapes.extend(read(&file, recoloured).ok_or(UNREADABLE)?);
+        let (mut shapes, mut unread) = (Vec::new(), false);
+        for one in worn {
+            let file = one.source.read();
+            let Some(own) = file.and_then(|file| read(&file, &one.recoloured)) else {
+                if one.needed {
+                    return Err(UNREADABLE);
+                }
+                unread = true;
+                continue;
+            };
+            shapes.extend(
+                own.into_iter()
+                    .filter(|own| !(one.bare && own.named_as_body)),
+            );
         }
-        Ok(shapes)
+        match shapes.is_empty() && unread {
+            true => Err(UNREADABLE),
+            false => Ok(shapes),
+        }
     }
 
     /// Each by its name, also those that are not there.

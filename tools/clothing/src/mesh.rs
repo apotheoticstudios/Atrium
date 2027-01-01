@@ -25,6 +25,8 @@ pub struct Shape {
     pub skin: bool,
     /// It is the underwear that the body itself brings.
     pub layer: bool,
+    /// It has the name of a part of the body, but textures of clothes.
+    pub named_as_body: bool,
 }
 
 /// Nothing real has more, and a damaged file could say anything.
@@ -62,19 +64,13 @@ const SKINS: [&str; 8] = [
     "malehead",
 ];
 
-/// `None` if the mesh is damaged or is not one of Skyrim. Without any clothes in it, or with some
-/// that are for below clothes, the list is empty. Some parts can have other textures.
+/// `None` if the mesh is damaged or is not one of Skyrim. What is a body or is for below clothes is
+/// left out, so the list can be empty. Some parts can have other textures.
 pub fn clothes(file: &[u8], recoloured: &[(String, String)]) -> Option<Vec<Shape>> {
     let mesh = Mesh::read(file)?;
-    let all = 0..mesh.blocks.len();
-    // The body that people build armour on has a layer with underwear, which is left out like the
-    // rest of the body.
-    let is_body = |at| mesh.shape(at, recoloured, true).is_some_and(|it| it.skin);
-    let is_below = |at: &usize| mesh.name_of(*at).is_some_and(|name| is_below(&name));
-    if all.clone().filter(is_below).any(|at| !is_body(at)) {
-        return Some(Vec::new());
-    }
-    let shapes = all.filter_map(|at| mesh.shape(at, recoloured, false));
+    let is_seen = |at: &usize| mesh.name_of(*at).is_some_and(|name| !is_below(&name));
+    let shapes = (0..mesh.blocks.len()).filter(is_seen);
+    let shapes = shapes.filter_map(|at| mesh.shape(at, recoloured, false));
     Some(shapes.filter(|shape| !shape.triangles.is_empty()).collect())
 }
 
@@ -320,7 +316,7 @@ impl<'a> Mesh<'a> {
         }
         let (shader, holes) = (rest.size()?, rest.size()?);
         let of_plugin = recoloured.iter().find(|(part, _)| *part == name);
-        let (texture, [left, top, wide, high], skin_of_body, layer) =
+        let (texture, [left, top, wide, high], [skin_of_body, layer, named_as_body]) =
             self.look(&name, shader, of_plugin.map(|(_, texture)| texture))?;
         if skin_of_body && !with_skin {
             return None;
@@ -330,6 +326,7 @@ impl<'a> Mesh<'a> {
             hole: self.hole(holes),
             skin: skin_of_body,
             layer,
+            named_as_body,
             ..Shape::default()
         };
         if is_old {
@@ -428,14 +425,15 @@ impl<'a> Mesh<'a> {
     }
 
     /// The texture with the colours, how it lies on this part (what to add to the left and at the
-    /// top, and how much smaller it is), if this is a body, and if that is its own underwear. `None`
+    /// top, and how much smaller it is), if this is a body, if that is its own underwear, and if it has
+    /// the name of a part of a body. `None`
     /// for hair, something else to wear below clothes, or something that nobody sees.
     fn look(
         &self,
         name: &str,
         shader: usize,
         of_plugin: Option<&String>,
-    ) -> Option<(String, [f32; 4], bool, bool)> {
+    ) -> Option<(String, [f32; 4], [bool; 3])> {
         // Effects such as light and smoke have another kind, and what is for physics has none.
         let mut bytes = self.block(shader, b"BSLightingShaderProperty")?;
         // The tint of a face, of skin and of hair.
@@ -484,10 +482,10 @@ impl<'a> Mesh<'a> {
         }
         let says = |file: &String| CLOTHES.iter().any(|word| file.contains(word));
         let is_part = |word: &str| PARTS.contains(&word.trim_end_matches(char::is_numeric));
-        let is_part = words().any(is_part) && !files.iter().any(says);
-        let skin = is_body || is_part || files.iter().any(is_skin);
+        let is_part = words().any(is_part);
+        let skin = is_body || is_part && !files.iter().any(says) || files.iter().any(is_skin);
         let texture = files.into_iter().next().unwrap_or_default();
-        Some((texture, place, skin, layer))
+        Some((texture, place, [skin, layer, is_part]))
     }
 
     /// How the points of a mesh with bones come to their place on somebody who stands still. Each
@@ -846,19 +844,19 @@ mod tests {
     }
 
     #[test]
-    fn a_mesh_with_something_for_below_clothes_has_none() {
+    fn what_is_for_below_clothes_is_left_out() {
         let below = Plate {
             name: "Panty",
             ..COAT
         };
-        assert!(clothes(&nif(&[COAT, below]), &[]).unwrap().is_empty());
-        // One of the body is left out, and the armour on it stays.
+        // So is the one of the body, and the armour on it stays.
         let textures = &["textures\\actors\\character\\female\\FemaleUnderwear.dds"];
         let layer = Plate { textures, ..below };
         let shapes = |plates: &[Plate]| clothes(&nif(plates), &[]).unwrap().len();
         assert_eq!(shapes(&[COAT, layer]), 1);
         assert_eq!(shapes(&[layer]), 0);
-        assert_eq!(shapes(&[COAT, layer, below]), 0);
+        assert_eq!(shapes(&[COAT, layer, below]), 1);
+        assert_eq!(shapes(&[below]), 0);
     }
 
     #[test]

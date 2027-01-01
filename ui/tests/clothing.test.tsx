@@ -1899,6 +1899,22 @@ test('a picture that cannot be drawn now is drawn later', async () => {
   expect(pictured('Silk Dress')).toBe('one 0x1~Shop.esp')
 })
 
+test('a picture comes by itself once the program can answer', async () => {
+  let asked = 0
+  const draw = (things: string[]) => {
+    if (!asked++) throw { code: 'BUSY', message: 'Wait.' }
+    return things.map((id) => ({ id, women: 'one ' + id, men: 'one ' + id, why: null }))
+  }
+  await made(() => SHOP, draw)
+  await open('Your mods')
+  // Until then its place looks like waiting, and not like something without a picture.
+  await until(() => asked)
+  expect(document.querySelectorAll('.picture.waits').length).toBeGreaterThan(0)
+  await until(() => document.querySelector('.at-pane .picture > img'))
+  expect(asked).toBeGreaterThan(1)
+  expect(document.querySelectorAll('.at-pane .picture > img').length).toBeGreaterThan(0)
+})
+
 test('the arrow keys go through the tiles, and the Tab key stops once', async () => {
   await made(() => SHOP)
   await press('Dress everyone')

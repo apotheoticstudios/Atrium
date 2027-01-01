@@ -287,6 +287,85 @@ fn some_clothes_have_no_picture() {
     );
 }
 
+/// Light armour that protects.
+fn armor(world: Made, id: u32, name: &str, slots: u32, mesh: &str) -> Made {
+    let fields = [link("RNAM", NORD), text("MOD2", mesh)];
+    let world = world.record("ARMA", id + 0x100, "", &fields);
+    let worn = [slots.to_le_bytes(), 0u32.to_le_bytes()].concat();
+    let fields = [
+        text("FULL", name),
+        field("BOD2", &worn),
+        field("DNAM", &2000u32.to_le_bytes()),
+        link("MODL", id + 0x100),
+    ];
+    world.record("ARMO", id, &name.replace(' ', ""), &fields)
+}
+
+/// What is in the mesh decides, and not one word of a name. Nobody is in it in any case.
+#[test]
+fn armour_in_the_form_of_a_bikini_has_a_picture_without_a_body() {
+    let world = Made::new(MASTER, &[])
+        .race(NORD, "NordRace", false)
+        .npc(0x900, "Bob", NORD, &[]);
+    let world = armor(world, 0x801, "Ebony Bikini", 0x4, "bikini\\ebony.nif");
+    let world = armor(world, 0x802, "Ebony Bikini Gorget", 0x20, "gorget.nif");
+    let world = armor(world, 0x803, "Ebony Bikini Thong", 0x4, "gorget.nif");
+    let world = armor(world, 0x804, "Ebony Boots", 0x80, "boots.nif");
+    let world = armor(world, 0x805, "Ebony Gloves", 0x8, "gone.nif");
+    let world = armor(world, 0x806, "Ebony Helmet", 0x1, "broken.nif");
+    let world = armor(world, 0x807, "Ebony Belt", 1 << 19, "belt.nif");
+    let world = outfit(world, 0x810, "Look", &[0x801, 0x804]);
+    let world = outfit(world, 0x811, "LookWithMore", &[0x801, 0x804, 0x805, 0x806]);
+    let world = outfit(world, 0x812, "Less", &[0x803, 0x804]);
+    let world = outfit(world, 0x813, "Everything", &[0x803, 0x802, 0x804, 0x807]);
+    let folder = Folder::new("pictures-bikini");
+    folder.plugins(&[("Skyrim.esm", world.bytes())]);
+    let top = Plate {
+        name: "Ebony Top",
+        z: [80., 110.],
+        ..COAT
+    };
+    let of = |thing: &str| one(&folder, &format!("{thing}~Skyrim.esm"));
+    mesh(&folder, "bikini/ebony.nif", &nif(&[top]));
+    mesh(&folder, "broken.nif", b"Gamebryo");
+    for name in ["gorget.nif", "boots.nif", "belt.nif"] {
+        mesh(&folder, name, &nif(&[BOOTS]));
+    }
+    let drawn = picture(&folder, &of("0x801")["men"]);
+    // Skin stays out, and so does everything that is called like a part of a body.
+    let skin = Plate {
+        name: "Any",
+        shader: 5,
+        z: [0., 130.],
+        ..COAT
+    };
+    let body = Plate {
+        name: "Body",
+        textures: &["textures\\armor\\ebony.dds"],
+        shader: 0,
+        ..skin
+    };
+    mesh(&folder, "bikini/ebony.nif", &nif(&[skin, top, body]));
+    assert!(picture(&folder, &of("0x801")["men"]) == drawn);
+    mesh(&folder, "bikini/ebony.nif", &nif(&[skin, body]));
+    assert_eq!(of("0x801")["why"], "has nothing to see besides a body");
+    mesh(&folder, "bikini/ebony.nif", &nif(&[top]));
+    // A piece without a mesh, or with one that is damaged, does not take the picture away.
+    let look = picture(&folder, &of("0x810")["men"]);
+    assert!(picture(&folder, &of("0x811")["men"]) == look);
+    assert_eq!(of("0x805")["why"], "has a mesh that is not there");
+    assert_eq!(of("0x806")["why"], "has a mesh that this cannot read");
+    // What is for below clothes still has none, and a look only if there is enough to see of it.
+    let private = "is for the night, for swimming or below clothes";
+    assert_eq!(of("0x803")["why"], private);
+    assert_eq!(of("0x812")["why"], private);
+    assert!(of("0x813")["men"].is_string());
+    // By the path of a mesh, as the outfit builder asks.
+    mesh(&folder, "bikini/silk.nif", &nif(&[top]));
+    assert!(one(&folder, "meshes\\bikini\\ebony")["men"].is_string());
+    assert_eq!(one(&folder, "meshes\\bikini\\silk")["why"], private);
+}
+
 /// Only what is worn below the clothes is left out of an outfit.
 #[test]
 fn an_outfit_with_something_below_it_has_a_picture() {
