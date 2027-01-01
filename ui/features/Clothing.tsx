@@ -347,8 +347,16 @@ export function Clothing({
   const fresh = mods.filter((mod) => isNew(mod) && gives(mod))
   const unworn = fresh.filter((mod) => !mod.worn).length
   const used = mods.filter(({ name }) => clothes[name] !== null)
-  /** If some people wear something of each mod already, all others can have it too. */
-  const inUse = unworn ? [] : used.filter(gives)
+  /** Mods that dress some people by themselves. All others can have their clothes too. */
+  const partly = used.filter((mod) => mod.worn > 0 && gives(mod))
+  const closed = partly.filter((mod) => !isNew(mod))
+  const setAlso = (some: ClothingMod[], on: boolean) => {
+    const names = some.map(({ name }) => name)
+    const others = (all.also ?? []).filter((name) => !names.includes(name))
+    // In one order, or the same choice would count as a change.
+    const also = on ? [...others, ...names].sort() : others
+    choose({ ...all, also: also.length ? also : undefined })
+  }
   const { towns = [], idle: lost = [] } = is
   const named = [...is.groups, ...towns.map(({ npcs, rule }) => ({ name: rule.name, npcs }))]
   const size = (group: string) => named.find(({ name }) => name === group)?.npcs ?? 0
@@ -413,7 +421,7 @@ export function Clothing({
                 ? 'No mod in this profile has clothes. Install one first.'
                 : unworn
                   ? `${count(unworn, 'mod')} ${unworn === 1 ? 'has' : 'have'} clothes that nobody wears yet.`
-                  : inUse.length
+                  : partly.length
                     ? 'Some people wear clothes of your mods already. All others can too.'
                     : 'No mod has clothes that nobody wears yet. Install one first.'
   /** How many people get something, and for how many of them that is new. */
@@ -494,7 +502,7 @@ export function Clothing({
     setRules(
       [...back(), ...all],
       everybody,
-      inUse.length ? inUse.map(({ name }) => name).sort() : undefined,
+      unworn || !partly.length ? undefined : partly.map(({ name }) => name).sort(),
     )
   }
   const turnAll = (on: boolean) => {
@@ -1561,6 +1569,20 @@ export function Clothing({
             />
           }
         />
+        {!zero && partly.length > 0 && (
+          <Part
+            title="Clothes that only some people have"
+            about={`${count(closed.length || partly.length, 'mod')} ${(closed.length || partly.length) === 1 ? 'dresses' : 'dress'} only some people. If this is on, all others can get these clothes too.`}
+            aside={
+              <Switch
+                label="Clothes that only some people have"
+                on={!closed.length}
+                disabled={saving}
+                set={(on) => setAlso(partly, on)}
+              />
+            }
+          />
+        )}
         {(!zero || is!.people.followers) && (
           <Part
             title="Followers"
@@ -1780,7 +1802,7 @@ export function Clothing({
             shared.length || general
               ? undefined
               : mods.length
-                ? { name: 'Dress everyone', off: !fresh.length && !inUse.length, go: dress }
+                ? { name: 'Dress everyone', off: !fresh.length && !partly.length, go: dress }
                 : { name: 'Browse mods', go: browse }
           }
         />
@@ -1796,18 +1818,13 @@ export function Clothing({
             {mod.worn > 0 && gives(mod) && clothes[mod.name] !== null && (
               <Part
                 title="For all others too"
-                about={`The mod itself gives its clothes to ${people(mod.worn)}. Turn this on, and all others can get them too.`}
+                about={`The mod itself gives its clothes to ${people(mod.worn)}. If this is on, all others can get them too.`}
                 aside={
                   <Switch
                     label="For all others too"
                     on={isNew(mod)}
                     disabled={saving}
-                    set={(on) => {
-                      const others = (all.also ?? []).filter((name) => name !== mod.name)
-                      // In one order, or the same choice would count as a change.
-                      const also = on ? [...others, mod.name].sort() : others
-                      choose({ ...all, also: also.length ? also : undefined })
-                    }}
+                    set={(on) => setAlso([mod], on)}
                   />
                 }
               />
@@ -1968,24 +1985,29 @@ export function Clothing({
     const modern = things.filter(({ kind }) => kind?.endsWith('/modern')).length
     /** Nobody gets skimpy and modern clothes without a word from the user. */
     const isAsked = ({ kind }: Shown) => !takes(types, kind!.split('/')[0]!, kind!)
+    const isCounted = dressed > 0 && !looking
+    /** All others get nothing of it. */
+    const isOnly = isCounted && !worn && !isNew(mod)
     const more = [
       skimpy && `${skimpy.toLocaleString('en-US')} skimpy`,
       modern && `${modern.toLocaleString('en-US')} modern`,
       odd && `${odd.toLocaleString('en-US')} without a type`,
-      mod.worn && `${people(mod.worn)} may wear it already`,
+      mod.worn && (isOnly ? '' : `${people(mod.worn)} may wear it already`),
     ]
     return (
       <>
-        {dressed > 0 && !looking && (worn > 0 || isNew(mod)) && (
+        {isCounted && (
           <span>
             <Icon name="people" />
             {worn
               ? `For ${people(worn)}`
-              : owners.length && !owners.includes(undefined)
-                ? `Made for ${list(owners.map(String))}, who wear something else`
-                : outfits.length && outfits.every(isAsked)
-                  ? 'Nobody gets it until you choose it'
-                  : 'Nobody gets it'}
+              : isOnly
+                ? `Only ${people(mod.worn)} may wear it, because of the mod itself`
+                : owners.length && !owners.includes(undefined)
+                  ? `Made for ${list(owners.map(String))}, who wear something else`
+                  : outfits.length && outfits.every(isAsked)
+                    ? 'Nobody gets it until you choose it'
+                    : 'Nobody gets it'}
           </span>
         )}
         {amounts(mod).map(([kind, name, n]) => (

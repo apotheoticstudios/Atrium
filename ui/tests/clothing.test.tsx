@@ -650,7 +650,8 @@ test('it only offers groups that are in the game, and finds somebody in a long l
   expect(status()).toBe('150 people get new clothes once you save.')
   await open('Your mods')
   // No "Nobody gets it", because somebody does.
-  expect(wardrobe()[1]).toEqual(['Worn', 'Heavy armor: 1,200', '1 person may wear it already'])
+  const only = 'Only 1 person may wear it, because of the mod itself'
+  expect(wardrobe()[1]).toEqual(['Worn', only, 'Heavy armor: 1,200'])
   await open('Guards')
   expect(lines()).toHaveLength(100)
   expect(text('.at-pane')).not.toContain('Who keeps their own clothes')
@@ -1088,6 +1089,11 @@ test('clothes that some people wear already can be for all others too', async ()
   await press('For all others too')
   await looked()
   expect(sent.at(-1)!.also).toBeUndefined()
+  await open('General')
+  expect(text('.at-pane')).toContain('1 mod dresses only some people.')
+  await press('Clothes that only some people have')
+  await looked()
+  expect(sent.at(-1)!.also).toEqual(['Shop.esp'])
 })
 
 test('what suits them comes first, and last what is made for others', async () => {
