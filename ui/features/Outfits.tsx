@@ -74,6 +74,7 @@ export function Outfits({
   deploy,
   browse,
   resolve,
+  looks,
   close,
   children,
 }: {
@@ -92,6 +93,8 @@ export function Outfits({
   browse: () => void
   /** Opens Conflicts, where another mod can win over the outfits. */
   resolve: () => void
+  /** Opens NPC looks, if it is there. It gives people shapes of their own. */
+  looks?: () => void
   close: () => void
   /** What Atrium says or asks meanwhile. */
   children: ReactNode
@@ -687,7 +690,16 @@ export function Outfits({
   const who = people.find(({ name }) => name === at) ?? people[0]
   const now = who?.build
   const shapes = [...new Set(now?.presets)]
+  /** The mods have no shape for this body. */
+  const hasNone = plan.guessed.some(({ set }) => set === who?.body)
+  const toLooks = looks && (
+    <button className="at-btn t-strong" onClick={looks}>
+      Open NPC looks
+    </button>
+  )
   const ofBody = pieces.filter(({ body }) => body === who?.body)
+  // The program calls it that, as if it was a mod.
+  const vanilla = ofBody.filter(({ mod }) => mod === 'Skyrim').length
   /** There are no clothes for this body. */
   const isBare = ofBody.length > 0 && ofBody.every(({ mesh }) => BODY.test(mesh))
   const names = new Set(failed.map(({ set }) => set))
@@ -848,6 +860,9 @@ export function Outfits({
                       ? `No other outfits are enabled for ${who.body}.`
                       : `None of your mods has outfits for ${who.body}.`
                     : `${plan.saved ? 'Fitted' : 'Building fits them'} to the body ${who.body}${shapes[0] === PLAIN ? '' : ' and the shape below'}.`,
+                  // Without this, nobody knows where hundreds of them come from.
+                  vanilla > 0 &&
+                    `${vanilla.toLocaleString('en-US')} of them ${vanilla > 1 ? 'are' : 'is'} from Skyrim itself.`,
                   // It stands beside the other one, and most people do not have it.
                   who.name === who.body && 'Only its own races use this body.',
                   // The line below says the rest, which can be about another body.
@@ -899,8 +914,9 @@ export function Outfits({
             {shapes[0] === PLAIN && (
               <Part
                 title="Shape"
+                aside={!hasNone && toLooks}
                 about={
-                  plan.guessed.some(({ set }) => set === who.body)
+                  hasNone
                     ? 'No preset fits this body, so it keeps its default shape. You can find presets on Nexus Mods.'
                     : 'Shapes are applied in the game, by NPC looks or a mod such as OBody NG. These outfits follow them.' +
                       (choice.presets[who.body]
@@ -941,6 +957,13 @@ export function Outfits({
                   setAt(who.name)
                   setPreset(who.body, preset === AUTOMATIC ? undefined : preset)
                 }}
+              />
+            )}
+            {now && shapes[0] !== PLAIN && looks && (
+              <Part
+                title="Only for your character?"
+                aside={toLooks}
+                about="NPC looks can give your character, or anybody else, a shape of their own. Everybody then gets their shape there, and not here."
               />
             )}
           </>

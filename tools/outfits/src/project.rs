@@ -260,6 +260,8 @@ pub struct Project {
     pub meshes: Vec<String>,
     /// Those that are only in an archive, and in which one. In small letters, as a set names them.
     pub packed: HashMap<String, PathBuf>,
+    /// The same for all that the game itself has, also if a mod has something else there.
+    pub of_game: HashMap<String, PathBuf>,
     /// `beneath` is complete. Without that, a mesh in the Data folder can be from the last build.
     pub knows_meshes: bool,
     /// FSMP is there, which moves cloth and hair.

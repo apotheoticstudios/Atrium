@@ -814,6 +814,8 @@ test('clothes of the game have their names from there, and say for whom they are
     // The file only says what it is, and its folder says more.
     ['Scout Cuirass', fine],
   ])
+  await go('Men')
+  expect(text('.at-pane')).toContain('2 of them are from Skyrim itself.')
 })
 
 test('each outfit says in one sentence how it is, and why a build is needed', async () => {
@@ -1287,6 +1289,13 @@ test.each([
   await show({ ...PLAN, builds, guessed })
   expect(text('.at-pane')).toContain(says)
   expect(document.querySelector('[aria-label="Shape for 3BA"]')).toBeNull()
+})
+
+test('a shape for one person is in NPC looks, one press away', async () => {
+  await show(PLAN)
+  expect(text('.at-pane')).toContain('Only for your character?')
+  await press('Open NPC looks')
+  expect(text('.at-bench .t-title')).toBe('NPC looks')
 })
 
 test('nothing else changes the game folder during a build, which can be stopped', async () => {

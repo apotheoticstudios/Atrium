@@ -66,6 +66,10 @@ pub fn look_into(project: &mut Project, data: &Path, plugins: &[String]) -> io::
     for archive in loaded(data, plugins)? {
         let names = archives::names(&archive).unwrap_or_default();
         let worn = names.iter().filter_map(|name| worn_name(name));
+        if is_own(&archive) {
+            let all = worn.clone().map(|mesh| (mesh.to_owned(), archive.clone()));
+            project.of_game.extend(all);
+        }
         let mut worn = worn.filter(|mesh| !loose.contains(*mesh)).peekable();
         if worn.peek().is_some() && is_own(&archive) {
             let name = archive.file_name().unwrap_or_default();

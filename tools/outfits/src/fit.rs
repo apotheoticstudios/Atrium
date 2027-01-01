@@ -120,7 +120,8 @@ pub fn add(
         let owner = project.owner_of_mesh(mesh);
         let may_fit = files.of_game || !owner.is_some_and(|own| own_bodies.contains(&own.place));
         let print = files.paths.each_ref().map(|file| about(file.as_deref()));
-        let print = mix(u64::from(may_fit), &print.each_ref().map(|own| &**own));
+        let about = u64::from(may_fit) + 2 * u64::from(files.instead_of.is_some());
+        let print = mix(about, &print.each_ref().map(|own| &**own));
         let old = before.get(mesh).filter(|(old, ..)| *old == print);
         let (own, what) = old.map_or_else(
             || match look(plan, &loaded, may_fit, mesh, &files) {
@@ -227,6 +228,8 @@ struct Files {
     packed: Option<String>,
     /// They were made for the body of the game.
     of_game: bool,
+    /// Where the game has its own.
+    instead_of: Option<PathBuf>,
     bytes: OnceCell<[Option<Vec<u8>>; 2]>,
 }
 
@@ -240,6 +243,7 @@ impl Files {
             },
             packed: archive.map(|_| mesh.to_owned()),
             of_game: archive.is_some_and(|archive| game::is_own(archive)),
+            instead_of: project.of_game.get(&mesh.to_lowercase()).cloned(),
             bytes: OnceCell::new(),
         }
     }
@@ -250,6 +254,19 @@ impl Files {
                 ([Some(archive), _], Some(mesh)) => game::unpack(archive, mesh),
                 _ => self.paths.each_ref().map(|file| read_at(file.as_deref())),
             })
+    }
+
+    /// Whether these only mend what the game has, as the unofficial patch does.
+    fn are_as_in_game(&self, mesh: &str, own: [&Mesh; 2]) -> bool {
+        let Some(archive) = &self.instead_of else {
+            return false;
+        };
+        let game = game::unpack(archive, &mesh.to_lowercase());
+        let mut both = own.into_iter().zip(game);
+        both.all(|(own, game)| {
+            game.and_then(Mesh::of)
+                .is_some_and(|game| own.lies_as(&game))
+        })
     }
 
     /// The start of a file is enough for these, unless it is in an archive.
@@ -322,14 +339,15 @@ fn look(
         }
         let is_for = |at: usize| sex.is_none_or(|sex| plan.builds[at].body.sex == sex);
         let all = || bodies.iter().enumerate().filter(|(at, _)| is_for(*at));
-        // These are all for the body of the game, also armour that shows no skin.
-        let game = |body: &Body| body.game.filter(|_| files.of_game && sex.is_some());
+        let game = |body: &Body| body.game.filter(|_| sex.is_some());
         let game = all().find_map(|(at, body)| Some(What::Fits(at, game(body.as_deref()?)?)));
         let of = |body: &Body| Some([body.worn_in(&slim, 0)?, body.worn_in(&heavy, 1)?]);
         let seen = || all().find_map(|(at, body)| Some(What::Fits(at, of(body.as_deref()?)?)));
-        // With one file for both, one of them does not have the shape that it should have.
-        let sure = game.filter(|_| slim.file != heavy.file);
-        sure.or_else(seen).or(game)
+        // These are all for the body of the game, also armour that shows no skin. But with one file for
+        // both, one of them does not have the shape that it should have.
+        let sure = game.filter(|_| files.of_game && slim.file != heavy.file);
+        let is_game = || files.of_game || files.are_as_in_game(mesh, [&slim, &heavy]);
+        sure.or_else(seen).or_else(|| game.filter(|_| is_game()))
     };
     may_fit.then(fits).flatten().unwrap_or(stiff)
 }
@@ -360,6 +378,25 @@ impl Mesh {
             && self.places.len() == other.places.len()
             && self.places.iter().zip(&other.places).all(same)
             && self.places.iter().any(|place| place.skin == Some(false))
+    }
+
+    /// Whether nearly all of it is where the other one has something. Whoever makes clothes for
+    /// another body moves far more.
+    fn lies_as(&self, other: &Self) -> bool {
+        let all = |mesh: &Self| -> Vec<Point> {
+            let places = mesh.places.iter();
+            places.flat_map(|place| mesh.worn(place)).collect()
+        };
+        let (own, other) = (all(self), all(other));
+        let ways = vec![[0.; 3]; other.len()];
+        let Some(other) = Near::of(other, ways) else {
+            return false;
+        };
+        let own: Vec<_> = own.iter().step_by(own.len() / (10 * FEW) + 1).collect();
+        let same = own
+            .iter()
+            .filter(|at| !other.nearest(***at, 1, 0.1).is_empty());
+        same.count() * 20 >= own.len() * 19
     }
 
     /// The points of a shape, as somebody wears it.
@@ -1350,6 +1387,26 @@ pub mod tests {
         let now = prints(&read());
         assert_eq!(now[..4], before[..4]);
         assert_ne!(now[4], before[4]);
+
+        // A mod that only mends armour of the game has it in the same shape, and one for another body
+        // has not.
+        let plate = "meshes\\armor\\plate\\f\\cuirass".to_owned();
+        let is_fitted = |own: &[Vec<u8>; 2]| {
+            pack("Silk.bsa", &[("plate\\f\\cuirass", own)]);
+            let (fitted, stiff) = data.found(&read());
+            assert_ne!(fitted.contains(&plate), stiff.contains(&plate));
+            fitted.contains(&plate)
+        };
+        assert!(is_fitted(&covered));
+        let other = covered.clone().map(|mut file| {
+            for place in places(&file).unwrap() {
+                for at in (0..place.count()).step_by(5) {
+                    place.shift(&mut file, at, [1., 0., 0.]);
+                }
+            }
+            file
+        });
+        assert!(!is_fitted(&other));
     }
 
     #[test]

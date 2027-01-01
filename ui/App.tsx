@@ -1724,6 +1724,7 @@ export function App(props: AppProps) {
               deploy={current ? undefined : () => void deploy.press()}
               browse={frame.browse}
               resolve={() => go('conflicts')}
+              looks={opener('looks')}
               close={() => setPopup(undefined)}
             >
               {inside && notice}
