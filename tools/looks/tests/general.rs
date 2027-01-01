@@ -162,7 +162,7 @@ fn a_look_named_after_somebody_is_theirs() {
     let game = game.record("RACE", 0x931, "DogRace", &animal);
     let game = npc(game, 0xA27, "Dog", WOMAN | UNIQUE, 0x931, &named("Meeko"));
     let game = npc(game, 0xA28, "Ghost", WOMAN | UNIQUE, NORD, &named("  "));
-    let game = npc(game, 0xA29, "Riddle", WOMAN | UNIQUE, NORD, &named("?!"));
+    let game = npc(game, 0xA29, "Riddle", WOMAN | UNIQUE, NORD, &named("?! "));
     let setup = Setup::new(
         "a_look_named_after_somebody",
         &[("Skyrim.esm", game.bytes())],

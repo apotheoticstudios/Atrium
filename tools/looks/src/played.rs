@@ -81,7 +81,7 @@ pub fn played(log: &str) -> Played {
         } else if let Some((id, name, look)) = person(&line) {
             match look {
                 "nothing" => _ = people.remove(&id),
-                _ => _ = people.insert(id, (at, name.to_owned(), readable(look))),
+                _ => _ = people.insert(id, (at, name.trim().to_owned(), readable(look))),
             }
         }
     }
@@ -101,7 +101,7 @@ pub fn played(log: &str) -> Played {
     let mut last: Vec<_> = people.values().collect();
     last.sort_by(|a, b| b.cmp(a));
     let mut names = BTreeSet::new();
-    last.retain(|(_, name, _)| !name.trim().is_empty() && names.insert(name));
+    last.retain(|(_, name, _)| !name.is_empty() && names.insert(name));
     let met = last.into_iter().map(|(_, name, look)| Met {
         name: name.clone(),
         look: look.clone(),
@@ -187,11 +187,12 @@ mod tests {
             "Ysolda 0001A69A: shape \"Slim: more\" paint textures\\a.dds",
             "Carlotta 0001A675: skin \"Fair\"",
             "Carlotta 0001A675: nothing",
-            "Whiterun Guard FF000803: shape \"Slim\"",
+            "   00013BA4: shape \"Slim\"",
+            "Whiterun Guard  FF000803: shape \"Slim\"",
             "Whiterun Guard FF000804: shape \"Slim\"",
         ];
         let expected = serde_json::json!({
-            "people": 7, "such_as": ["Whiterun Guard", "Ysolda", "Hulda"],
+            "people": 8, "such_as": ["Whiterun Guard", "Ysolda", "Hulda"],
             "met": [
                 { "name": "Whiterun Guard", "look": "Slim" },
                 { "name": "Ysolda", "look": "Slim: more with a tattoo" },

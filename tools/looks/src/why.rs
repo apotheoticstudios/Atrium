@@ -53,8 +53,8 @@ pub struct Known<'a> {
 impl Known<'_> {
     pub fn person(&self, look: &Look) -> PersonGets {
         let npc = look.npc;
-        let known = [&npc.name, &npc.editor_id];
-        let known = known.into_iter().find(|name| !name.trim().is_empty());
+        let known = [npc.name.trim(), &npc.editor_id];
+        let known = known.into_iter().find(|name| !name.is_empty());
         let (found, from) = &look.shape;
         let sex = sex(self.game, npc);
         let of_sex = &self.shapes[usize::from(sex == Some(Sex::Male))];
@@ -82,7 +82,7 @@ impl Known<'_> {
         PersonGets {
             id: self.game.text_id(npc.id),
             other_records: others.map(|id| self.game.text_id(*id)).collect(),
-            name: known.map_or("Without a name", |name| name).into(),
+            name: known.unwrap_or("Without a name").into(),
             woman: sex.map(|sex| sex == Sex::Female),
             group,
             race,
