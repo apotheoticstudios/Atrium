@@ -203,8 +203,12 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
         json!({ "people": 2, "all": 2, "types": types, "others": 1 })
     };
     let [women, men] = shares.map(counts);
+    let named = |rule: &Value| rule["mods"][0].as_str().map(str::to_string);
+    let gone = all.iter().filter_map(|rule| Some((named(rule)?, rule)));
+    let gone = gone.filter(|(name, _)| name != "*" && !active.contains(&&**name));
+    let gone = gone.map(|(name, rule)| json!({ "needs": [name], "rules": [rule["name"]] }));
     let mut plan = json!({
-        "problems": Vec::from_iter(none), "npcs": npcs, "not": not, "as_picked": picked, "bare": bare,
+        "problems": Vec::from_iter(none), "gone": Vec::from_iter(gone), "npcs": npcs, "not": not, "as_picked": picked, "bare": bare,
         "looks": { "0x800": Vec::from_iter(look) }, "left_out": 1
     });
     if rules["sold"] == true {

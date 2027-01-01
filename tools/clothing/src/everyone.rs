@@ -143,11 +143,8 @@ pub fn expand(
         for name in &rule.mods {
             match game.plugin(name) {
                 Some(plugin) => drop(mods.insert(plugin.name.clone())),
-                None if name == ALL => (),
-                None => problems.push(format!(
-                    "Rule \"{}\": The plugin {name} is not active.",
-                    rule.name
-                )),
+                // `Plan::gone` has it.
+                None => (),
             }
         }
         if takes_all(&rule) {

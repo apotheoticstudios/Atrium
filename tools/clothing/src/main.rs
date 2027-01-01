@@ -171,8 +171,9 @@ fn run(args: &[&str]) -> Result<String, String> {
         return json(&choices::choices(&game, &others(&game)?));
     };
     let text = fs::read_to_string(rules).map_err(error(rules))?;
-    let rules: Rules =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", rules.display()))?;
+    let wrong = |e| format!("{}: {e}", rules.display());
+    let written: serde_json::Value = serde_json::from_str(&text).map_err(wrong)?;
+    let rules: Rules = serde_json::from_str(&text).map_err(wrong)?;
     let wrong = |rule: &&rules::Rule| !(1..=100).contains(&rule.chance);
     if let Some(rule) = rules.rules.iter().find(wrong) {
         let why = "has a chance that is not from 1 to 100";
@@ -197,6 +198,7 @@ fn run(args: &[&str]) -> Result<String, String> {
     let made = combine::make(&mut game, &data, &rules, &kinds, colours);
     let made = made.map_err(error(&data.folder))?;
     let mut plan = plan(&game, &rules, &kinds, &others, &made, problems);
+    plan.gone = rules::gone(&game, &written["rules"]);
     if !plan.npcs.is_empty() {
         let fault = version.and_then(check::fault_of_spid);
         plan.problems.splice(0..0, fault);

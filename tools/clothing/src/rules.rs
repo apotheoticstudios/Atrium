@@ -15,6 +15,7 @@ use crate::types::OWNERS;
 use crate::{combine, everyone, groups, leaders, skypatcher, spid};
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit, Part, Race, Users, childish};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::thread;
@@ -285,6 +286,9 @@ pub struct NotDressed {
 pub struct Plan {
     /// Of single rules and plugins, for the user to read.
     pub problems: Vec<String>,
+    /// The plugins that the rules name and that are not active.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<Gone>,
     pub npcs: Vec<Dressed>,
     /// Those who a rule is about, but who keep what they have.
     pub not: Vec<NotDressed>,
@@ -318,6 +322,14 @@ pub struct Plan {
     pub first: String,
     #[serde(skip)]
     pub last: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Gone {
+    /// Only this one, in the way that `idle` says it.
+    needs: [String; 1],
+    /// The names of the rules that wait for it.
+    rules: BTreeSet<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -601,13 +613,46 @@ pub fn named(game: &Game, id: Id) -> Named {
     title(game.text_id(id), ours.as_deref().unwrap_or(name), editor_id)
 }
 
-/// Why nobody finds a thing with this name.
-fn gone(game: &Game, what: &str, name: &str) -> String {
-    match name.split_once('~') {
-        Some((_, plugin)) if game.plugin(plugin.trim()).is_none() => {
-            format!("The {what} {name} is not there, because {plugin} is not active")
+/// The plugin that this name needs, if it is not active. `Plan::gone` tells that.
+pub fn absent<'a>(game: &Game, name: &'a str) -> Option<&'a str> {
+    let plugin = name.split_once('~').map_or(name, |(_, plugin)| plugin);
+    let plugin = Some(plugin.trim()).filter(|plugin| is_plugin(plugin))?;
+    game.plugin(plugin).is_none().then_some(plugin)
+}
+
+/// What the rules wait for, from the list as it was written.
+pub fn gone(game: &Game, rules: &Value) -> Vec<Gone> {
+    fn texts<'a>(value: &'a Value, all: &mut Vec<&'a str>) {
+        match value {
+            Value::String(text) => all.push(text),
+            Value::Array(values) => values.iter().for_each(|value| texts(value, all)),
+            Value::Object(fields) => {
+                let fields = fields.iter().filter(|(key, _)| *key != "name");
+                fields.for_each(|(_, value)| texts(value, all));
+            }
+            _ => (),
         }
-        _ => format!("The {what} {name} is not there"),
+    }
+    let mut gone: BTreeMap<String, Gone> = BTreeMap::new();
+    for rule in rules.as_array().into_iter().flatten() {
+        let mut all = Vec::new();
+        texts(rule, &mut all);
+        for plugin in all.into_iter().filter_map(|name| absent(game, name)) {
+            let one = gone.entry(plugin.to_lowercase()).or_insert_with(|| Gone {
+                needs: [plugin.into()],
+                rules: BTreeSet::new(),
+            });
+            one.rules.extend(rule["name"].as_str().map(str::to_string));
+        }
+    }
+    gone.into_values().collect()
+}
+
+/// Why nobody finds a thing with this name, in a plugin that is there.
+pub fn not_there(what: &str, name: &str) -> String {
+    match name.split_once('~') {
+        Some((_, plugin)) => format!("{plugin} no longer has the {what} that you chose."),
+        _ => format!("The {what} {name} is not there."),
     }
 }
 
@@ -2054,7 +2099,12 @@ pub fn find<'a>(
     kinds: &'a Kinds,
     problems: &mut Vec<String>,
 ) -> Found<'a> {
-    let mut problem = |text| problems.push(format!("Rule \"{}\": {text}", rule.name));
+    let mut problem = |text| {
+        let text = format!("Rule \"{}\": {text}", rule.name);
+        if !problems.contains(&text) {
+            problems.push(text);
+        }
+    };
     let mut outfits = |names: &[String]| {
         let mut outfits = Vec::new();
         for name in names {
@@ -2066,12 +2116,11 @@ pub fn find<'a>(
                 outfits.extend(of_plugin);
                 continue;
             }
-            if is_plugin(name) {
-                problem(format!("The plugin {name} is not active."));
+            if absent(game, name).is_some() {
                 continue;
             }
             let Some(outfit) = game.find(name).and_then(|id| game.outfit(id)) else {
-                problem(format!("{}.", gone(game, "outfit", name)));
+                problem(not_there("outfit", name));
                 continue;
             };
             let name = &outfit.editor_id;
@@ -2103,8 +2152,11 @@ pub fn find<'a>(
         problem(format!("{name} is turned off, so nobody gets it."));
     }
     let mut pieces = Vec::new();
-    for name in &rule.pieces {
-        let id = game.find(name).unwrap_or_default();
+    for name in rule.pieces.iter().filter(|n| absent(game, n).is_none()) {
+        let Some(id) = game.find(name) else {
+            problem(not_there("piece", name));
+            continue;
+        };
         match is_no_piece(game, id) {
             Some(why) => problem(format!("The piece {name} {why}.")),
             None => pieces.push(id),
@@ -2173,7 +2225,8 @@ fn group<'a>(
         let ids: Vec<_> = names.iter().map(|name| game.find(name)).collect();
         for (name, id) in names.iter().zip(&ids) {
             match id {
-                None => problem(format!("{}.", gone(game, what, name))),
+                None if absent(game, name).is_some() => (),
+                None => problem(not_there(what, name)),
                 Some(id) if game.is_npc(*id) && !adults.contains_key(id) => problem(format!(
                     "{name} is not surely an adult, so no rule can be about them."
                 )),
@@ -2192,9 +2245,8 @@ fn group<'a>(
     ];
     ids(&who.keywords, "keyword", b"KYWD");
     let npcs = ids(&who.npcs, "NPC", b"NPC_");
-    let gone = who.plugins.iter();
-    for name in gone.filter(|name| game.plugin(name).is_none()) {
-        problem(format!("The plugin {name} is not active."));
+    for name in who.plugins.iter().filter(|name| !is_plugin(name)) {
+        problem(format!("The plugin {name} is not there."));
     }
     let mut groups = Vec::new();
     for name in &who.groups {

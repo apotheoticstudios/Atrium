@@ -5,6 +5,7 @@ import type {
   ClothingPerson,
   ClothingRule,
   ClothingRules,
+  FoundMod,
   Garment,
   General,
   Kind,
@@ -506,10 +507,16 @@ export function Clothing({
     const taken = named.map(({ name }) => name)
     setRules(put(others, { ...rule, name, who: { npcs: ids } }, true, taken))
   }
+  const waiting = plan?.gone ?? []
   /** What the program says about this rule alone. */
   const troubles = (rule: ClothingRule) => {
     const start = `Rule "${rule.name}": `
-    const own = plan?.problems.filter((text) => text.startsWith(start)) ?? []
+    const own = [
+      ...waiting.filter(({ rules }) => rules.includes(rule.name)).map((one) => waitsFor(one)),
+      ...(plan?.problems ?? [])
+        .filter((text) => text.startsWith(start))
+        .map((text) => text.slice(start.length)),
+    ]
     return (
       own.length > 0 &&
       !looking && (
@@ -517,7 +524,7 @@ export function Clothing({
           <ul className="at-facts">
             {own.map((text) => (
               <li key={text} className="t-body">
-                {text.slice(start.length)}
+                {text}
               </li>
             ))}
           </ul>
@@ -1068,7 +1075,7 @@ export function Clothing({
                 ? undefined
                 : 'It has nothing of this type',
         })),
-      ...gone.map((name) => ({ value: name, name: title({ name }), about: 'Not in this profile' })),
+      ...gone.map((name) => ({ value: name, name: title({ name }), about: 'Not here now' })),
     ]
     const press = (one: string) => {
       const own = now.mods.includes(NEW) ? [] : now.mods
@@ -1389,7 +1396,10 @@ export function Clothing({
         use={choose}
       />
     )
-    const problems = plan?.problems ?? []
+    const problems = [
+      ...waiting.map((one) => waitsFor(one, one.rules)),
+      ...(plan?.problems ?? []).map((text) => text.replace(/^Rule "(.*?)": /, '$1: ')),
+    ]
     const races = new Map<string, { n: number; of: string[] }>()
     for (const sex of ['women', 'men'] as const)
       for (const [race, n] of Object.entries(plan?.general?.[sex].nothing ?? {})) {
@@ -1418,7 +1428,7 @@ export function Clothing({
             <ul className="at-facts">
               {problems.map((text) => (
                 <li key={text} className="t-body">
-                  {text.replace(/^Rule "(.*?)": /, '$1: ')}
+                  {text}
                 </li>
               ))}
             </ul>
@@ -2055,7 +2065,7 @@ const names = new Intl.Collator('en', { numeric: true })
 const byName = (a: { name: string }, b: { name: string }) => names.compare(a.name, b.name)
 
 /** What to do about plugins that are missing, by the mods in the library that have them. */
-function whereIs(needs: string[], found: ({ name: string; on: boolean | null } | null)[]) {
+function whereIs(needs: string[], found: FoundMod[]) {
   const steps = found.flatMap((mod, n) =>
     !mod
       ? []
@@ -2067,6 +2077,19 @@ function whereIs(needs: string[], found: ({ name: string; on: boolean | null } |
   if (!steps.length)
     return `${start}, which ${needs.length === 1 ? 'is' : 'are'} in none of your mods`
   return `${start}. To get them, ${list([...new Set(steps)])}`
+}
+
+/** A mod is away from which something was chosen, for these people and groups. */
+function waitsFor({ needs, found = [] }: { needs: string[]; found?: FoundMod[] }, whom?: string[]) {
+  const [mod, name] = [found[0], needs[0]!]
+  const where = !mod
+    ? `${name} is in none of your mods`
+    : mod.on === null
+      ? `${mod.name} is not in this profile`
+      : mod.on
+        ? `${name} is turned off in Plugins`
+        : `${mod.name} is turned off`
+  return `${where}. What you chose from it${whom ? ` for ${list(whom, 5)}` : ''} comes back with it.`
 }
 
 type Shown = Own & { all: Own[] }

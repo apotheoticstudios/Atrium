@@ -139,6 +139,9 @@ export type ClothingAdult = Person & {
   /** The game makes others from this one, and nobody meets it. */
   placeholder?: boolean
 }
+/** The mod in the library that has a plugin that is missing. It is null if none has it, and `on` is
+ * null if the mod is not in this profile. */
+export type FoundMod = { name: string; on: boolean | null } | null
 /** What the program for clothing says about the deployed profile. */
 export type Clothing = {
   /** What is deployed is not what the rules give now. */
@@ -161,15 +164,15 @@ export type Clothing = {
     name: string
     title?: string
     needs: string[]
-    /** The mod in the library that has each of `needs`. It is null if none has it, and `on` is null
-     * if the mod is not in this profile. */
-    found?: ({ name: string; on: boolean | null } | null)[]
+    found?: FoundMod[]
   }[]
   /** All adults, also those whom no rule is about. */
   npcs: ClothingAdult[]
   /** Null without rules. */
   plan: {
     problems: string[]
+    /** Plugins that the rules name and that are not active, with the names of those rules. */
+    gone?: { needs: string[]; rules: string[]; found?: FoundMod[] }[]
     /** `pieces` is there if the program made the outfit. A picture of it is one of them all, with
      * a `|` in between, and else one of its `id`. The game makes several people of one bandit, and
      * some of them wear one of `or` instead. `keeps` are shields and weapons of the old clothes. */

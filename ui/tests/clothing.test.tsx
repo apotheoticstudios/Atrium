@@ -1654,10 +1654,22 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
   ]
   const problem = 'Rule "Bandit": You said that Velvet Coat is for nobody.'
   const npcs = [bandit('1', false), bandit('2', true)]
-  const plan = { problems: [problem], npcs, not: [] }
+  // Each mod that is away is there once, and not each thing of it.
+  const gone = [
+    { needs: ['Silk.esp'], rules: ['Bandit', 'Guards'], found: [{ name: 'Silk', on: false }] },
+    { needs: ['Old.esp'], rules: ['Jarls'], found: [null] },
+  ]
+  const plan = { problems: [problem], gone, npcs, not: [] }
   const sent = await made(() => ({ ...SHOP, mods, plan }))
   await press('Dress everyone')
   await looked()
+  const know = () =>
+    [...document.querySelectorAll('.at-pane .at-facts li')].map((one) => one.textContent)
+  expect(know().slice(0, 3)).toEqual([
+    'Silk is turned off. What you chose from it for Bandit and Guards comes back with it.',
+    'Old.esp is in none of your mods. What you chose from it for Jarls comes back with it.',
+    'Bandit: You said that Velvet Coat is for nobody.',
+  ])
   await open('Guards')
   await press('Bandit')
   await press('Choose clothes: Bandit')
@@ -1679,7 +1691,10 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
   await looked()
   await open('Bandit')
   expect(tile('Clothes for Bandit', 'Velvet Coat').textContent).toContain('You left it out')
-  expect(text('.at-pane .part li')).toBe('You said that Velvet Coat is for nobody.')
+  expect(know().slice(0, 2)).toEqual([
+    'Silk is turned off. What you chose from it comes back with it.',
+    'You said that Velvet Coat is for nobody.',
+  ])
 
   // A word about the whole mod is also about what nobody was sure of, but not about underwear.
   await open('Your mods')

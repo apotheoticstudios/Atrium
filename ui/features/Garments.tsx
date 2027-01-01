@@ -381,7 +381,7 @@ export function Pick({
       ? [{ value: id, name: nameOf(one.name), about: 'You left it out' }]
       : one
         ? []
-        : [{ value: id, name: 'Not there any more', about: id.split('~')[1] }],
+        : [{ value: id, name: 'Not here now', about: id.split('~')[1] }],
   )
   return (
     <Choices

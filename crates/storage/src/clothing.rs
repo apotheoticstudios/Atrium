@@ -152,6 +152,9 @@ struct Adult {
 #[derive(Debug, Deserialize, Serialize)]
 struct Plan {
     problems: Vec<String>,
+    /// The plugins that the rules name and that are not active, with the names of those rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gone: Vec<Value>,
     npcs: Vec<Dressed>,
     not: Vec<NotDressed>,
     /// How many of a group change without being in `npcs`.
@@ -312,7 +315,10 @@ impl Store {
             let choices = ready.ask(ready.command("choices"));
             (choices, written.join())
         });
-        let (plan, files) = written.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        let (mut plan, files) = written.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        if let Some(plan) = &mut plan {
+            self.find_idle(&target.id, &mut plan.gone)?;
+        }
         let (needed, saved) = self.compare_made(target, SUBJECT, files, LIST)?;
         let saved = saved.map(|rules: Rules| Rules {
             people: None,
@@ -1238,6 +1244,13 @@ mod tests {
         world.save();
         deploy(&mut world);
         assert_eq!(ask(&mut world, &guards).unwrap()["needed"], true);
+        // What was chosen from it waits for it.
+        let silk = json!({ "name": "S", "who": { "groups": ["Guards"] }, "mods": ["Silk.esp"], "kinds": [] });
+        let silk = serde_json::from_value(json!({ "rules": [silk], "clothes": {} })).unwrap();
+        let gone = ask(&mut world, &silk).unwrap()["plan"]["gone"].take();
+        let found = json!([{ "name": "Silk", "on": false }]);
+        let all = json!([{ "needs": ["Silk.esp"], "rules": ["S"], "found": found }]);
+        assert_eq!(gone, all);
         assert_eq!(keep(&mut world, &guards).unwrap().made, Made::Updated);
         deploy(&mut world);
         let needs = fs::read(data(&world).join(ESP)).unwrap();

@@ -7,7 +7,7 @@ use crate::leaders;
 use crate::person::{Adults, Person};
 use crate::picture;
 use crate::rules::{
-    self, Found, Rules, by_chance, in_parallel, is_no_piece, is_plugin, is_somebody,
+    self, Found, Rules, absent, by_chance, in_parallel, is_no_piece, is_somebody, not_there,
 };
 use crate::warm::Warm;
 use atrium_plugins::{Armor, Data, Game, Id, ROOM, Race};
@@ -540,11 +540,13 @@ pub fn pieces(game: &Game, names: &[String], problem: &mut impl FnMut(String)) -
             pieces.extend(of_plugin.iter().map(|armor| armor.id));
             continue;
         }
-        if is_plugin(name) {
-            problem(format!("The plugin {name} is not active."));
+        if absent(game, name).is_some() {
             continue;
         }
-        let id = game.find(name).unwrap_or_default();
+        let Some(id) = game.find(name) else {
+            problem(not_there("piece", name));
+            continue;
+        };
         let why = match game.armor(id) {
             Some(armor) if armor.slots == 0 => Some("is for no place of the body"),
             None if game.weapon(id).is_some() => Some("is a weapon and no part of an outfit"),

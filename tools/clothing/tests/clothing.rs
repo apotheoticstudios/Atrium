@@ -307,12 +307,16 @@ fn one_person_gets_exactly_what_was_chosen_for_them() {
     // Without the mod, Bob gets what the others get.
     let plan = with(vec![bob("0x805~Gone.esp")]);
     assert_eq!(told(&plan).0, ["Bob: Iron"]);
-    let why = "The outfit 0x805~Gone.esp is not there, because Gone.esp is not active.";
-    assert_eq!(problems(&plan), [format!("Rule \"For Bob\": {why}")]);
+    assert_eq!(problems(&plan), [""; 0]);
+    let gone = json!([{"needs": ["Gone.esp"], "rules": ["For Bob"]}]);
+    assert_eq!(plan["gone"], gone);
+    // The mod is there, but a new version of it is without the outfit. That is said once.
+    let old = json!({"name": "Old", "outfits": ["0xABC~Skyrim.esm", "0xABD~Skyrim.esm"]});
+    let why = "Rule \"Old\": Skyrim.esm no longer has the outfit that you chose.";
+    assert_eq!(problems(&with(vec![old]))[0], why);
     let gone = rule("For Jo", json!({"npcs": ["0x900~Gone.esp"]}), &["Steel"]);
-    let why = "The NPC 0x900~Gone.esp is not there, because Gone.esp is not active.";
     let plan = with(vec![gone]);
-    assert_eq!(problems(&plan)[0], format!("Rule \"For Jo\": {why}"));
+    assert_eq!(plan["gone"][0]["rules"], json!(["For Jo"]));
 }
 
 #[test]
@@ -2717,8 +2721,8 @@ fn says_what_cannot_be_combined() {
         "Iron",
     ];
     let plan = run(&folder, "plan", Some(combined(&names))).unwrap();
+    assert_eq!(plan["gone"][0]["needs"], json!(["Gone.esp"]));
     let expected = [
-        "The plugin Gone.esp is not active.",
         "The piece Gone is not there.",
         "The piece ChildCoat is for children.",
         "The piece Nowhere is for no place of the body.",
@@ -3056,10 +3060,8 @@ fn a_rule_can_name_all_outfits_of_a_mod() {
     };
     assert!(all.iter().all(known), "{all:?}");
     let wrong = plan(&["Gone.esp", WARDROBE, "One.esp"]);
-    let expected = [
-        "The plugin Gone.esp is not active.",
-        "Wardrobe.esp brings no outfits.",
-    ];
+    assert_eq!(wrong["gone"][0]["needs"], json!(["Gone.esp"]));
+    let expected = ["Wardrobe.esp brings no outfits."];
     assert_eq!(
         problems(&wrong),
         expected.map(|text| format!("Rule \"A\": {text}"))
@@ -3963,10 +3965,7 @@ fn a_rule_can_name_mods_and_kinds() {
     let wears = json!({"name": "A", "mods": ["*"], "who": {"wears": ["heavy"]}});
     assert_eq!(names(&plan(wears)), ["Chief", "Housecarl"]);
     let gone = plan(json!({"name": "A", "mods": ["Gone.esp"]}));
-    assert_eq!(
-        problems(&gone)[0],
-        "Rule \"A\": The plugin Gone.esp is not active."
-    );
+    assert_eq!(gone["gone"][0]["needs"], json!(["Gone.esp"]));
     assert_eq!(names(&gone), [""; 0]);
     // Who has a look of their own can still be asked for.
     let general = plan(json!({"name": "A", "mods": ["*"], "who": {"npcs": ["General"]}}));
