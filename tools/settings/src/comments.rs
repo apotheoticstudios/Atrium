@@ -606,7 +606,8 @@ fn has_name_of_key(id: &str, help: &str, has_many: bool) -> bool {
 /// The smallest and the largest number, if the text names only two that can be them.
 fn limits(help: &str, has_point: bool) -> Option<Limits> {
     let mut all = help.lines().flat_map(ranges);
-    let (min, max) = all.next().filter(|_| all.next().is_none())?;
+    // Some say the same again in another language.
+    let (min, max) = all.next().filter(|first| all.all(|one| one == *first))?;
     let has_point = has_point || min.contains('.') || max.contains('.');
     let (min, max) = (min.parse::<f64>().ok()?, max.parse::<f64>().ok()?);
     // About a hundred steps, but one of 1 for whole numbers.
@@ -627,7 +628,7 @@ fn ranges(line: &str) -> Vec<(&str, &str)> {
         from = end;
         let before = line[..start].trim_end().to_lowercase();
         let word = before.rsplit(' ').next().unwrap_or_default();
-        let mut signs = vec!["to ", "-", "–", "—", "...", ".."];
+        let mut signs = vec!["to ", "-", "–", "—", "~", "...", ".."];
         if word == "between" {
             signs.push("and ");
         }
@@ -651,6 +652,8 @@ fn ranges(line: &str) -> Vec<(&str, &str)> {
             .any(|end| before.ends_with(end))
             || after.is_empty()
             || after == "."
+            // As in `0..3: how strong it is`, but not in `60-90: dim, 90-120: dark`.
+            || after.starts_with(':') && &line[start..end] == "0"
             || [". ", ")", "]", ",", ";", " ("]
                 .iter()
                 .any(|end| after.starts_with(end));
@@ -942,6 +945,12 @@ mod tests {
             ("(1.0-24.0)", "1 24 0.1"),
             ("For unusual lamps. 0.0 - 1.0.", "0 1 0.01"),
             ("Valid values between 0.0 and 1.0 for a lamp", "0 1 0.01"),
+            ("0 ~ 100", "0 100 1"),
+            (
+                "How long. 0 - 1.5 (Default: 1)\n0 ~ 1.5 (Standard: 1)",
+                "0 1.5 0.01",
+            ),
+            ("0..3: how bright it is, 1 as it was", "0 3 1"),
         ] {
             let l = limits(help, false).expect(help);
             assert_eq!(
@@ -959,6 +968,7 @@ mod tests {
             "Since 2026-09-22, 10:30-11:30",
             "Since 1.0-1.6.1170",
             "3000-6000: far, 6000-9000: farther",
+            "3000-6000: far",
             "Low (0-5), high (6-10)",
             "Preset 0-3 for all",
             "Preset 0-3.",

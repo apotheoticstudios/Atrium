@@ -4,6 +4,7 @@ import { act, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, test } from 'vitest'
 import { codeOf, keyName } from '../features/keys'
+import { settingsIn } from '../features/ModDetails'
 import {
   harmOf,
   helpOf,
@@ -25,6 +26,7 @@ import {
 } from '../modsettings'
 import type { Problem } from '../problems'
 import type { Desk } from '../requests'
+import type { LibraryFile } from '../types'
 import {
   app,
   bridge,
@@ -32,12 +34,15 @@ import {
   desk,
   dispatch,
   labelled,
+  library,
   mount,
   press,
   problems,
   profile,
   query,
+  rightClick,
   text,
+  twoMods,
   type,
   until,
   visit,
@@ -157,6 +162,8 @@ async function open(
     asIs?: boolean
     /** What the page Problems has. */
     wrong?: Problem[]
+    /** What each mod in the library has. */
+    files?: string[]
   } = {},
 ) {
   await dispatch({ type: 'load' })
@@ -210,7 +217,12 @@ async function open(
     checks++
     return more.wrong ?? []
   }
-  await mount({ desk: { ...desk, ask }, problems: { ...problems, list } })
+  const files = more.files?.map((path) => ({ path, bytes: 1 }))
+  await mount({
+    desk: { ...desk, ask },
+    problems: { ...problems, list },
+    library: files ? { ...library, files: async () => files as LibraryFile[] } : library,
+  })
   await wait(200)
   await openMenus()
   await wait(100)
@@ -2386,6 +2398,34 @@ test('a long name goes on in the next line at one of its words', async () => {
   mods.mods = [{ ...mods.mods[0], title: 'SmoothCam' }]
   await open({ mods })
   expect(query('.at-logbar h2').innerHTML).toBe('Smooth<wbr>Cam')
+})
+
+test('the details of a mod lead to its settings', async () => {
+  const has = (...files: string[]) => settingsIn(files)
+  expect(has('SKSE/Plugins/Oil.dll', 'SKSE/plugins/oil.ini')).toBe('oil.ini')
+  expect(has('SKSE/Plugins/Oil.ini', 'SKSE/Plugins/Oil/Wax.ini', 'Oil.ini')).toBe('')
+  expect(has('SKSE/Plugins/A.dll', 'SKSE/Plugins/A.toml', 'MCM/Config/Oil/config.json')).toBe(
+    'Oil\nA.toml',
+  )
+  expect(has('Scripts/Oil_MCMScript.pex', 'Scripts/Oil.pex')).toBe('oil_mcmscript')
+  await twoMods()
+  const mods = structuredClone(MODS)
+  mods.mods[1].name = 'Oil.ini'
+  await open({
+    mods,
+    files: ['Data/Scripts/MCM.pex', 'Data/SKSE/Plugins/Oil.dll', 'Data/SKSE/Plugins/Oil.ini'],
+  })
+  const title = mods.mods[1].title
+  expect(text('.at-logbar h2')).not.toBe(title)
+  await press('Close')
+  await visit('mods')
+  await rightClick(labelled('Oak'))
+  await press('Details')
+  await until(() => button('Mod settings'))
+  await press('Mod settings')
+  await until(() => document.querySelector('.at-mcm'))
+  expect(document.querySelector('.at-details')).toBeNull()
+  expect(text('.at-logbar h2')).toBe(title)
 })
 
 test('a long page has its headlines at the left, and a press goes there', async () => {

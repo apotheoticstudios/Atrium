@@ -47,7 +47,8 @@ const CHANGED = '\n'
 const EARLIER = '\t'
 const FRESH = '\f'
 const THEIRS = '\v'
-/** The page for what is set in every save. The window can open there too, or at the mod behind it. */
+/** The page for what is set in every save. The window can open there too, or at the mod behind it, or
+ * at the first one of several, each in its line. */
 export const SAVES = '\r'
 /** What a setting was until a change here was saved. */
 type Before = {
@@ -1191,7 +1192,7 @@ export function ModSettings({
   const open =
     onKeys || onChanged || onEarlier || onSaves || onFresh || onTheirs
       ? undefined
-      : (found.find(({ menu }) => menu.name === chosen) ?? found[0])
+      : (found.find(({ menu }) => chosen?.split('\n').includes(menu.name)) ?? found[0])
   const pages = open?.pages.filter(({ settings }) => settings.length) ?? []
   const page = pages[at] ?? pages[0]
   /** Shift and the like that a key has in settings of their own. The key says and sets them too. */

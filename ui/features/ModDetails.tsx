@@ -14,6 +14,20 @@ import { hint } from './Hint'
 import { count, list } from './words'
 
 const inData = (path: string) => path.replace(/^data\//i, '')
+/** What Mod settings can call the settings in these files: a menu by its folder or its script, others
+ * by their file. One in each line. */
+export const settingsIn = (files: string[]) => {
+  const names = (place: RegExp) => files.flatMap((file) => place.exec(file)?.[1] ?? [])
+  const plugins = names(/^skse\/plugins\/([^/]+)\.dll$/i).map((name) => name.toLowerCase())
+  return [
+    ...names(/^mcm\/config\/([^/]+)\/config\.json$/i),
+    ...names(/^scripts\/([^/]*(?:mcm|skyuiconfig)[^/]*)\.pex$/i).map((name) => name.toLowerCase()),
+    // Without the plugin itself, they are mostly lists for another one.
+    ...names(/^skse\/plugins\/([^/]+\.(?:ini|toml|json))$/i).filter((name) =>
+      plugins.includes(name.replace(/\.\w+$/, '').toLowerCase()),
+    ),
+  ].join('\n')
+}
 
 export function ModDetails({
   mod,
@@ -31,6 +45,7 @@ export function ModDetails({
   go,
   notes,
   editMods,
+  openSettings,
 }: Shown & {
   mod: Variant
   on: boolean
@@ -83,7 +98,9 @@ export function ModDetails({
     }
     return [...found].sort(([a], [b]) => a.localeCompare(b))
   }, [files])
-  const own = (files ?? []).map((f) => inData(f.path)).filter((p) => /^[^/]+\.es[mpl]$/i.test(p))
+  const paths = (files ?? []).map((f) => inData(f.path))
+  const own = paths.filter((p) => /^[^/]+\.es[mpl]$/i.test(p))
+  const settings = on && openSettings && settingsIn(paths)
   const { winner } = judge(profile.policy)
   const pairs = conflicts.pairs
     .filter((pair) => pair.mods.includes(mod))
@@ -262,6 +279,17 @@ export function ModDetails({
         {tab === 'about' && editMods && (
           <button className="at-btn t-strong quiet" onClick={() => editMods([mod.modId])}>
             Edit
+          </button>
+        )}
+        {tab === 'about' && settings && (
+          <button
+            className="at-btn t-strong quiet go"
+            onClick={() => {
+              close()
+              openSettings(settings)
+            }}
+          >
+            Mod settings
           </button>
         )}
         {more && !!number && (

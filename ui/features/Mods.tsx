@@ -45,6 +45,8 @@ export type Shown = {
   editMods: ((modIds: string[]) => void) | undefined
   /** Shows the files of a version in Explorer. */
   openFolder: ((variantId: string) => void) | undefined
+  /** What a button does that shows the settings of a mod, by their names there. Missing without the tool. */
+  openSettings: ((name: string) => void) | undefined
 }
 
 type Item = {

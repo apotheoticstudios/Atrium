@@ -1432,6 +1432,7 @@ export function App(props: AppProps) {
     notes,
     editMods: props.desk && setEditing,
     openFolder: props.desk && openFolder,
+    openSettings: opener('settings') && ((name: string) => opener('settings', SAVES + name)!()),
   }
   // Behind a window nothing can be pressed, and a deploy can have a question. The offer to set up
   // tools can wait.

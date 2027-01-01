@@ -2405,6 +2405,9 @@ ol {
 .at-dialog:is(.at-details, .at-versions) footer > .done {
   margin-left: auto;
 }
+.at-dialog.at-details footer > :first-child:not(.done) {
+  margin-right: 0;
+}
 .at-dialog.at-details [hidden] {
   display: none;
 }
