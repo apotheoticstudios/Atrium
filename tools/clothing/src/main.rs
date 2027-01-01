@@ -171,16 +171,18 @@ fn run(args: &[&str]) -> Result<String, String> {
         return json(&choices::choices(&game, &others(&game)?));
     };
     let text = fs::read_to_string(rules).map_err(error(rules))?;
-    let wrong = |e| format!("{}: {e}", rules.display());
+    // Atrium offers to clear the list only for a failure that starts with its place.
+    let place = rules.display();
+    let wrong = |e| format!("{place}: {e}");
     let written: serde_json::Value = serde_json::from_str(&text).map_err(wrong)?;
     let rules: Rules = serde_json::from_str(&text).map_err(wrong)?;
     let wrong = |rule: &&rules::Rule| !(1..=100).contains(&rule.chance);
     if let Some(rule) = rules.rules.iter().find(wrong) {
         let why = "has a chance that is not from 1 to 100";
-        return Err(format!("The rule \"{}\" {why}.", rule.name));
+        return Err(format!("{place}: The rule \"{}\" {why}.", rule.name));
     }
     if let Some(fault) = rules.general.as_ref().and_then(General::fault) {
-        return Err(fault);
+        return Err(format!("{place}: {fault}"));
     }
     let (others, mut problems) = (others(&game)?, Vec::new());
     let mut kinds = Kinds::read(&game, &rules.clothes);
@@ -205,9 +207,9 @@ fn run(args: &[&str]) -> Result<String, String> {
     }
     for text in [&plan.first, &plan.last] {
         if spid::reaches_children(&game, text) {
-            return Err(
-                "Nothing was written: a line could reach a child. Please report this.".into(),
-            );
+            return Err(format!(
+                "{place}: Nothing was written: a line could reach a child. Please report this."
+            ));
         }
     }
     let changes = spid::changes(&game, &data, [&plan.first, &plan.last]);

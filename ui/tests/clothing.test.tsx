@@ -1921,16 +1921,30 @@ test('a failure is in the window, and can be tried again', async () => {
 })
 
 test('a list that the program refuses can be cleared', async () => {
-  const sent = await made(({ rules, general }) =>
-    rules.length || general ? 'Kind "fine" is unknown.' : PLAN,
-  )
+  const said = 'Atrium cannot read your choices. Clear the list.'
+  const sent = await made(({ rules, general }) => (rules.length || general ? said : PLAN))
   await sort('Odd', 'fine')
   await press('Dress everyone')
-  await until(() => status() === 'Kind "fine" is unknown.')
+  await until(() => status() === said)
   await press('Clear the list')
   await until(() => button('Dress everyone'))
   // What it refuses can also be what is said about a mod.
   expect(sent.at(-1)).toEqual({ rules: [], clothes: {} })
+})
+
+test('a failure that is not because of the list keeps the list', async () => {
+  let said = ''
+  const sent = await made(() => said || PLAN)
+  said = 'The game folder is not there.'
+  await press('Dress everyone')
+  await until(() => status() === said)
+  expect(button('Clear the list')).toBeUndefined()
+  const chosen = sent.at(-1)!
+  expect(chosen.rules.length || chosen.general).toBeTruthy()
+  said = ''
+  await press('Try again')
+  await until(() => button('Save'))
+  expect(sent.at(-1)).toEqual(chosen)
 })
 
 test('it does not look at a folder without the profile', async () => {

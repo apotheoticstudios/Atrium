@@ -873,12 +873,20 @@ fn says_what_a_rule_can_name() {
 fn refuses_rules_that_it_does_not_understand() {
     let folder = folder("unknown", town());
     let rules = json!([rule("All", json!({"race": ["NordRace"]}), &["Iron"])]);
+    // Atrium offers to clear the list for what starts like this, and for nothing else.
+    let place = format!("{}: ", folder.0.join("rules.json").display());
     let message = run(&folder, "plan", Some(rules)).unwrap_err();
     assert!(message.contains("unknown field `race`"), "{message}");
+    assert!(message.starts_with(&place), "{message}");
+    let too_much = json!({"rules": [], "general": {"women": {"robes": 101}, "men": {}}});
+    let message = run(&folder, "plan", Some(too_much)).unwrap_err();
+    assert!(message.contains("more than 100%"), "{message}");
+    assert!(message.starts_with(&place), "{message}");
     // An empty file would replace the one that is there.
     fs::remove_file(folder.data().join("Skyrim.esm")).unwrap();
     let message = run(&folder, "write", Some(bandits())).unwrap_err();
     assert!(message.contains("no active plugin"), "{message}");
+    assert!(!message.starts_with(&place), "{message}");
     assert!(!folder.0.join("out").exists());
     fs::remove_file(folder.list()).unwrap();
     let message = run(&folder, "choices", None).unwrap_err();
@@ -1654,7 +1662,7 @@ fn a_chance_is_always_for_the_same_ones() {
     for wrong in [0, 101] {
         let message = run(&folder, "plan", Some(json!([with(wrong)]))).unwrap_err();
         assert!(
-            message.contains("The rule \"Some\" has a chance"),
+            message.contains("rules.json: The rule \"Some\" has a chance"),
             "{message}"
         );
     }

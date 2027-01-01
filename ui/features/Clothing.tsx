@@ -210,7 +210,9 @@ export function Clothing({
   const works = percent ?? (is ? saving || looking : !error && !deploy)
   const frame = { title: 'NPC clothing', works, close, note }
   const idle = !all.rules.length && !all.general && !is?.saved
-  const acts = { maker, none: NONE, idle, off, deploy }
+  // Nothing else gets better without the list.
+  const none = error.startsWith('Atrium cannot read your choices.') ? NONE : all
+  const acts = { maker, none, idle, off, deploy }
   const { rules, clothes } = all
   const [past] = useState(() => {
     /** What was turned off in this window. Turned on again, it is as it was. */

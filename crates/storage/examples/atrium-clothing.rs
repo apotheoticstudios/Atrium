@@ -129,8 +129,13 @@ fn main() {
     println!("{answer}");
 }
 
-fn write(active: &[&str], rules: &str, output: &Path) -> Value {
-    let rules: Value = serde_json::from_slice(&fs::read(rules).unwrap()).unwrap();
+fn write(active: &[&str], list: &str, output: &Path) -> Value {
+    let rules: Value = serde_json::from_slice(&fs::read(list).unwrap()).unwrap();
+    let mut each = rules["rules"].as_array().unwrap().iter();
+    if let Some(rule) = each.find(|rule| rule["chance"] == 0) {
+        eprintln!("{list}: The rule {} has no chance.", rule["name"]);
+        exit(1);
+    }
     let nobody = |name: &&&str| rules["clothes"].get(**name).is_some_and(Value::is_null);
     let mods: Vec<_> = active.iter().filter(|name| !nobody(name)).collect();
     let (mut npcs, mut not) = (Vec::new(), Vec::new());

@@ -61,7 +61,7 @@ export function Earlier<Rules>({
   return (
     <Part
       title="Earlier lists"
-      about="The last ten that you saved. Take one back and look at it. It counts once you save."
+      about="The last ten that you saved, in any profile. Take one back and look at it. It counts once you save."
     >
       <ul className="at-facts earlier">
         {others.map(({ at, rules }) => (
