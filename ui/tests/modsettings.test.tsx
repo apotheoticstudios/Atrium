@@ -2321,17 +2321,21 @@ test('a page has the two columns of the game, and rows without anything take no 
   ])
 })
 
-test('the open mod is in sight when the search ends', async () => {
+test('the open mod is in sight with its pages when the search ends', async () => {
   const seen: string[] = []
   Element.prototype.scrollIntoView = function () {
     seen.push(this.textContent!)
   }
-  await open()
+  const mods = structuredClone(MODS)
+  mods.mods[1].pages[0].title = 'Rain'
+  mods.mods[1].pages.push({ ...mods.mods[1].pages[0], title: 'Puddles' })
+  await open({ mods })
   await type(labelled('Search all settings'), 'rain')
   await act(async () => lineOf('Quiet Rain')!.click())
   seen.length = 0
   await type(labelled('Search all settings'), '')
-  expect(seen).toEqual([lineOf('Quiet Rain')!.textContent])
+  const line = lineOf('Quiet Rain')!.textContent
+  expect(seen).toEqual([line + 'RainPuddles', line])
   // @ts-expect-error jsdom has none.
   delete Element.prototype.scrollIntoView
 })

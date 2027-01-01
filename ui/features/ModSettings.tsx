@@ -990,11 +990,13 @@ export function ModSettings({
       .sort((a, b) => a.rank - b.rank || order.compare(plain(a.menu.title), plain(b.menu.title)))
   }, [all, wanted, has])
 
-  /** The lines at the left. The open one stays in sight, also when the search ends. */
+  /** The lines at the left. The open one stays in sight with its pages, also when the search ends. */
   const rail = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const line = rail.current?.querySelector('[aria-current=true]')
-    line?.scrollIntoView?.({ block: 'nearest' })
+    // Of very many pages, the line itself counts.
+    for (const one of [line?.closest('.cats > div'), line])
+      one?.scrollIntoView?.({ block: 'nearest' })
   }, [wanted, chosen])
 
   /** Not as the mod brought it. If nobody knows that, not as it was saved. */
