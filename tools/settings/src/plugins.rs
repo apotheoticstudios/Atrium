@@ -83,6 +83,11 @@ pub fn read(
                 Some(old) => new.help.clone_from(&old.help),
                 None => (),
             }
+            if let Some(old) = settings.iter_mut().find(|old| is_same(old, new)) {
+                if old.look.about.is_empty() {
+                    old.look.about.clone_from(&new.look.about);
+                }
+            }
         }
         for one in settings.iter_mut().chain(&mut brought) {
             comments::explain(one, windows);
@@ -122,6 +127,11 @@ pub fn read(
         }
         note_held(&mut settings);
         name_by_section(&mut settings);
+        for at in (1..settings.len()).rev() {
+            if settings[at].group == settings[at - 1].group {
+                settings[at].look.about.clear();
+            }
+        }
         if let Some((folder, _)) = name.split_once('/') {
             let all = profiles(&path(data, folder))?;
             for one in &mut settings {
@@ -668,6 +678,16 @@ fn line<'a>(entry: &ini::Entry<'a>, toml: bool) -> Option<Line<'a>> {
     help.push(rest.trim().trim_start_matches([';', '#']).trim());
     help.retain(|line| line.contains(char::is_alphanumeric));
     let (kind, value) = kind((section, key), raw, toml, &help.join("\n"))?;
+    let letters = |text: &str| -> String {
+        let all = text.chars().filter(|c| c.is_alphabetic());
+        all.flat_map(char::to_lowercase).collect()
+    };
+    // Without lines, and without the name of the section once more.
+    let about = entry.about.iter().filter(|line| {
+        let line = letters(line);
+        !line.is_empty() && line != letters(section)
+    });
+    let about: Vec<_> = about.copied().collect();
     Some(Line {
         section,
         key,
@@ -691,7 +711,10 @@ fn line<'a>(entry: &ini::Entry<'a>, toml: bool) -> Option<Line<'a>> {
             failed: None,
             why: None,
             needs: None,
-            look: Look::default(),
+            look: Look {
+                about: about.join("\n"),
+                ..Look::default()
+            },
         },
     })
 }

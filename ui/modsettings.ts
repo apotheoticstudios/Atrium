@@ -64,6 +64,8 @@ export type ModSetting = Kind & {
   with?: [id: string, keys: [value: number, key: number][]][]
   /** What a text can be, if its explanation says it. Others can be possible too. */
   words?: string[]
+  /** What its file says of all settings below this headline, for the first one. */
+  about?: string
 }
 export type ModMenu = {
   name: string

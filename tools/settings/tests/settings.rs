@@ -908,6 +908,33 @@ fn words_for_on_and_off_are_switches_and_stay_as_they_are_written() {
 }
 
 #[test]
+fn what_a_file_says_of_a_section_is_with_its_first_setting() {
+    let data = Data::new("sections");
+    let ini = "; This file is about lamps.\n[Main]\nLamp=1\n\n; 1. OIL\n; ------\n; How it burns.\n[Oil]\n\
+               Long=5\nBright=6\n\n; The colours\n; 0=red\n; 1=blue\n; 2=green\n[Glow]\nWick=2\nOwn=7\n\n\
+               ; Smells of roses.\n; OldSmell = 1\n[Smoke]\nGrey=3\n\n; Nobody needs these.\n\n[Rest]\nDust=4\n";
+    data.write("SKSE/Plugins/Lamp.ini", ini);
+    let list = data.list();
+    let mods = list["mods"].as_array().unwrap();
+    let all = mods.iter().filter(|m| m["name"] == "Lamp.ini");
+    let all = all.flat_map(|m| m["pages"][0]["settings"].as_array().unwrap());
+    let all: Vec<_> = all
+        .map(|s| json!([s["title"], s["about"], s["names"][1][1]]))
+        .collect();
+    let expected = json!([
+        ["Lamp", null, null],
+        ["Long", "How it burns.", null],
+        ["Bright", null, null],
+        ["Wick", "The colours", "Blue"],
+        // It is none of these.
+        ["Own", null, null],
+        ["Grey", null, null],
+        ["Dust", null, null],
+    ]);
+    assert_eq!(json!(all), expected);
+}
+
+#[test]
 fn a_setting_that_is_only_a_number_has_the_name_of_its_section() {
     let data = Data::new("sections");
     data.write(

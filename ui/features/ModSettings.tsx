@@ -1065,7 +1065,8 @@ export function ModSettings({
     // Of very many pages, the line itself counts.
     for (const one of [line?.closest('.cats > div'), line])
       one?.scrollIntoView?.({ block: 'nearest' })
-  }, [wanted, chosen])
+    // Who comes from the details of a mod has chosen it before the list is there.
+  }, [wanted, chosen, !all])
 
   /** Not as the mod brought it. If nobody knows that, not as it was saved. */
   const differs = useCallback(
@@ -2162,6 +2163,7 @@ function Columns({
                 style={placeOf(setting.head)}
               >
                 <h3 className="t-strong">{title}</h3>
+                {setting.about && <OfSection text={setting.about} />}
               </li>
             )}
             {children(setting, placeOf(setting.at))}
@@ -2502,22 +2504,39 @@ function Settings({
     groups.at(-1)!.settings.push(setting)
   }
   return groups.map(({ title, settings }, i) => (
-    <Group key={i} title={title} aside={!i && aside}>
+    <Group
+      key={i}
+      title={title}
+      aside={!i && aside}
+      about={!above && settings[0]!.about && <OfSection text={settings[0]!.about} />}
+    >
       {settings.map(children)}
     </Group>
   ))
 }
+/** What a file says of a whole section. Two lines are enough, and a hint has the rest. */
+function OfSection({ text }: { text: string }) {
+  const said = joined(plain(text))
+  const inOne = said.replace(/([^\s.,:;!?])\n/g, '$1. ').replace(/\n/g, ' ')
+  return (
+    <span className="t-small muted of-section" {...hint(said.length > 100 ? said : undefined)}>
+      {inOne}
+    </span>
+  )
+}
 function Group({
   title,
   aside,
+  about,
   children,
 }: {
   title: string
   aside?: ReactNode
+  about?: ReactNode
   children: ReactNode
 }) {
   const lines = <ul className="at-facts">{children}</ul>
-  return title ? <Part {...{ title, aside }}>{lines}</Part> : <div>{lines}</div>
+  return title ? <Part {...{ title, aside, about }}>{lines}</Part> : <div>{lines}</div>
 }
 
 type Control = {

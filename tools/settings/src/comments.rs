@@ -177,6 +177,18 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
         if names.is_empty() && !is_counted(&words(own_name(id))) {
             *names = two(&said);
         }
+        // As in `0=red 1=blue 2=green` above a section of colours.
+        if help.is_empty() {
+            *names = self::names(&look.about);
+            if names.len() > 2 && names.iter().any(|one| value.as_i64() == Some(one.0)) {
+                // The names are in each list now.
+                let lines = look.about.lines();
+                let rest: Vec<_> = lines.filter(|one| starts(one, false).is_empty()).collect();
+                look.about = rest.join("\n");
+            } else {
+                names.clear();
+            }
+        }
         // Else these are about something else.
         if !names
             .iter()

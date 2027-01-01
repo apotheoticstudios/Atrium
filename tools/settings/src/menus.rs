@@ -121,6 +121,9 @@ pub struct Look {
     /// What a text can be, if its explanation says it. Others are not refused.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<String>,
+    /// What the file says of the whole section, for the first setting there.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub about: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]

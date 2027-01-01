@@ -6690,6 +6690,15 @@ body {
 .at-mcm .headline.wide {
   grid-column: 1/-1;
 }
+.at-mcm .headline > .of-section {
+  grid-area: 2/1/2/-1;
+}
+.at-mcm .of-section {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .at-mcm .game > li > :is(.at-state, .at-use, .keys, .fixed) {
   justify-self: end;
 }

@@ -32,6 +32,8 @@ pub struct Entry<'a> {
     pub value: &'a str,
     /// The lines right above it, or below it if the file has them there.
     pub comment: Vec<&'a str>,
+    /// The lines right above its section. Those at the top of a file are about the file.
+    pub about: Vec<&'a str>,
 }
 
 /// Everything with a value, from top to bottom.
@@ -41,6 +43,7 @@ pub fn entries(text: &str) -> Vec<Entry<'_>> {
     let mut alone = Vec::new();
     // Remarks right below a setting, with nothing right below them, and how many are the other way.
     let (mut below, mut above, mut is_near) = (Vec::new(), 0, false);
+    let (mut about, mut is_top) = (Vec::new(), true);
     for text in text.trim_start_matches(BOM).lines().chain([""]) {
         match line(text) {
             Line::Value(key, value) => {
@@ -51,13 +54,30 @@ pub fn entries(text: &str) -> Vec<Entry<'_>> {
                     key,
                     value,
                     comment: std::mem::take(&mut comment),
+                    about: about.clone(),
                 });
+                is_top = false;
             }
             Line::Other if !text.trim().is_empty() => {
                 comment.push(text.trim().trim_start_matches([';', '#']).trim());
             }
             other => {
                 let said = std::mem::take(&mut comment);
+                if matches!(other, Line::Section(_)) {
+                    // `OldKey = 1` above it is a setting that is switched off.
+                    let is_off = said
+                        .last()
+                        .and_then(|line| line.split_once('='))
+                        .is_some_and(|(key, _)| {
+                            key.starts_with(char::is_alphabetic) && !key.trim().contains(' ')
+                        });
+                    about = if is_top || is_off {
+                        Vec::new()
+                    } else {
+                        said.clone()
+                    };
+                }
+                is_top = false;
                 if is_near && !said.is_empty() {
                     below.push((all.len() - 1, said));
                 } else if !said.is_empty() {

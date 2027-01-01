@@ -2483,11 +2483,38 @@ test('the details of a mod lead to its settings', async () => {
   await rightClick(labelled('Oak'))
   await press('Details')
   await until(() => button('Mod settings'))
+  const seen: string[] = []
+  Element.prototype.scrollIntoView = function () {
+    seen.push(this.textContent!)
+  }
   await press('Mod settings')
   await until(() => document.querySelector('.at-mcm'))
   expect(document.querySelector('.at-details')).toBeNull()
   expect(text('.at-logbar h2')).toBe(title)
+  // The list at the left shows it too, however long it is.
+  expect(seen.at(-1)).toBe(lineOf(title)!.textContent)
+  // @ts-expect-error jsdom has none.
+  delete Element.prototype.scrollIntoView
 })
+
+// In one column, and in two if there is more to say about the settings.
+test.each(['', 'Burns'])(
+  'what a file says of a section is below its headline (%s)',
+  async (help) => {
+    const mods = structuredClone(MODS)
+    const long = 'How it burns. '.repeat(30).trim()
+    const settings = [
+      own({ id: 'a', kind: 'toggle', title: 'Oil', group: 'Lamp', about: 'Light\nAt night', help }),
+      own({ id: 'b', kind: 'toggle', title: 'Wax', group: 'Lamp' }),
+      own({ id: 'c', kind: 'toggle', title: 'Gas', group: 'Street', about: long }),
+    ]
+    mods.mods = [{ ...mods.mods[0]!, pages: [{ title: '', settings }] }]
+    await open({ mods })
+    const all = [...document.querySelectorAll<HTMLElement>('.of-section')]
+    expect(all.map((one) => one.textContent)).toEqual(['Light. At night', long])
+    expect(all.map((one) => !!one.dataset.hint)).toEqual([false, true])
+  },
+)
 
 test('a long page has its headlines at the left, and a press goes there', async () => {
   const mods = structuredClone(MODS)
