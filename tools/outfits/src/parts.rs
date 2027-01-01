@@ -3,6 +3,7 @@
 use crate::bodies;
 use crate::plan::Plan;
 use crate::project::{Set, mix};
+use std::collections::HashSet;
 
 /// What people have over their clothes, or with them. Nothing else can be taken off here, and no
 /// setting changes that: whoever wears it is dressed as before. So "fur", "strap" and "chain" are not
@@ -29,13 +30,14 @@ const OTHER: &str = "with add show unhide keep enable only alt alternative swap 
 
 /// The parts of a set that can be taken off: the name that BodySlide knows, and the one for a page.
 pub fn outer(set: &Set) -> Vec<(&String, String)> {
-    let all = set.zaps.iter();
+    let mut seen = HashSet::new();
+    let all = set.zaps.iter().filter(|zap| seen.insert(*zap));
     let mut all: Vec<_> = all.filter_map(|zap| Some((zap, name(zap)?))).collect();
     let names: Vec<_> = all.iter().map(|(_, name)| name.clone()).collect();
     for (zap, name) in &mut all {
         // "No Belt" and "Remove Belt" are not the same.
         if names.iter().filter(|other| other == &name).count() > 1 {
-            name.clone_from(zap);
+            *name = words(zap).join(" ");
         }
     }
     all
@@ -54,6 +56,23 @@ fn name(zap: &str) -> Option<String> {
     if !has(OUTER) || has(COVERS) || has(OTHER) || bodies::is_for_children(zap) {
         return None;
     }
+    let mut words = words(zap);
+    let is_away =
+        |word: Option<&String>| word.is_some_and(|word| is_in(AWAY, &word.to_lowercase()));
+    while is_away(words.first()) {
+        words.remove(0);
+    }
+    while is_away(words.last()) {
+        words.pop();
+    }
+    let name = words.join(" ");
+    let mut rest = name.chars();
+    let first = rest.next()?;
+    Some(first.to_uppercase().chain(rest).collect())
+}
+
+/// "ZapFurCollar" are three words.
+fn words(zap: &str) -> Vec<String> {
     let mut words = Vec::<String>::new();
     let mut before = ' ';
     for c in zap.chars() {
@@ -67,18 +86,7 @@ fn name(zap: &str) -> Option<String> {
             None => words.push(c.into()),
         }
     }
-    let is_away =
-        |word: Option<&String>| word.is_some_and(|word| is_in(AWAY, &word.to_lowercase()));
-    while is_away(words.first()) {
-        words.remove(0);
-    }
-    while is_away(words.last()) {
-        words.pop();
-    }
-    let name = words.join(" ");
-    let mut rest = name.chars();
-    let first = rest.next()?;
-    Some(first.to_uppercase().chain(rest).collect())
+    words
 }
 
 /// Leaves these parts out of the sets of a plan. An old answer can name one that is gone.

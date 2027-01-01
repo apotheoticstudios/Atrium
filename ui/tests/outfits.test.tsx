@@ -708,6 +708,18 @@ test('the search shows what it finds in all mods, and the program can write a me
   expect(text('.at-pane')).toContain('No matches.')
 })
 
+test('shoes with "HDT" for their heels are not called physics', async () => {
+  const sets = ['Boots (HDT Hi-Heels)', 'Boots (NiOverride)']
+  const boots = { mesh: 'boots', chosen: sets[1]!, sets, from: {}, shapes: {} }
+  const automatic = { name: sets[1]!, why: null }
+  const versions = ['HDT Hi-Heels', 'NiOverride']
+  await show({ ...PLAN, choices: [{ ...boots, automatic, versions }] })
+  await go('Versions')
+  await press('Version of Boots: Automatic: NiOverride')
+  expect(text('.at-pane')).toContain('HDT Hi-Heels')
+  expect(text('.at-pane')).not.toContain('Physics')
+})
+
 test('an outfit that Atrium fitted without BodySlide files has a name, and can be disabled', async () => {
   const mesh = 'meshes\\harvest\\HarvestDress'
   const one = { set: 'harvest\\HarvestDress', mesh, mod: 'Harvest', body: '3BA', fitted: true }

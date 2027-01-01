@@ -48,7 +48,8 @@ impl Type {
                 ],
                 &["modest", "covered", "sfw"],
             ),
-            Self::Heels => (&["heel", "heels", "hh"], &["flat", "flats"]),
+            // Two ways to stand higher on them.
+            Self::Heels => (&["heel", "heels", "hh", "nioverride"], &["flat", "flats"]),
         }
     }
 
@@ -57,6 +58,10 @@ impl Type {
         let (with, without) = self.words();
         let mut all = bodies::words(name);
         all.dedup();
+        // "HDT Hi-Heels" is about shoes, and no cloth moves.
+        if self == Self::Physics && Self::Heels.named(name) == Some(true) {
+            all.retain(|word| word != "hdt");
+        }
         let not = |word: &str| ["no", "non", "not", "without"].contains(&word);
         let mut told = None;
         for (at, word) in all.iter().enumerate() {
@@ -135,6 +140,9 @@ mod tests {
         ];
         is(Type::Physics, Some(false), &without);
         is(Type::Physics, None, &["Robe", "Robe 3BA", "Smprobe"]);
+        let heels = ["Boots (HDT Hi-Heels)", "Boots (NiOverride)"];
+        is(Type::Physics, None, &heels);
+        is(Type::Heels, Some(true), &heels);
         is(Type::Heels, Some(true), &["Boots High Heels", "Boots (HH)"]);
         is(Type::Heels, Some(false), &["Boots NoHeels", "Boots Flat"]);
         is(Type::Skimpy, Some(true), &["Skimpy Robe", "Robe - Topless"]);

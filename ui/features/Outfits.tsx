@@ -480,15 +480,17 @@ export function Outfits({
               }
               const several = new Set(sets.map((set) => from[set])).size > 1
               const own = mine(choice, sets)
+              const until = chosen.lastIndexOf(versions?.[sets.indexOf(chosen)] ?? '')
+              const name = chosen.slice(0, until).replace(/[\s\-_(]+$/, '') || chosen
               return {
                 key: mesh,
                 of: mesh,
-                name: chosen,
+                name,
                 more: own
                   ? 'Your choice'
                   : (automatic.why ?? 'No clear match. Check it in the game'),
                 opens: opening(own ? short(own) : `Automatic: ${short(automatic.name)}`, {
-                  label: `Version of ${chosen}`,
+                  label: `Version of ${name}`,
                   all: [
                     tileOf(
                       one,
@@ -926,7 +928,8 @@ function version(text: string) {
     .split(/[\s()]+/)
     .filter(Boolean)
     .join(' ')
-  const moves = /hdt|smp|physics/i.test(name) && !/\bnon?\b|without|no(hdt|smp|physics)/i.test(name)
+  const moves =
+    /hdt(?!.*heel)|smp|physics/i.test(name) && !/\bnon?\b|without|no(hdt|smp|physics)/i.test(name)
   return !name ? 'Standard' : moves && !/^physics$/i.test(name) ? `Physics (${name})` : name
 }
 /** Which of these outfits for the same mesh the user chose. */

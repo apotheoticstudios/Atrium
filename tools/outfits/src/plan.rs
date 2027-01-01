@@ -63,18 +63,36 @@ pub fn versions(names: &[&str]) -> Vec<String> {
     let Some(first) = all.first() else {
         return Vec::new();
     };
-    let is_part = |name: &Vec<char>, at: usize| name.get(at).is_some_and(|c| c.is_alphanumeric());
-    // Never within a word: "Short" and "Slim" are not "hort" and "lim".
-    let splits = |at: usize| {
-        let within = |name: &Vec<char>| at > 0 && is_part(name, at - 1) && is_part(name, at);
-        !all.iter().any(within)
+    let is_part = |name: &[char], at: usize| name.get(at).is_some_and(|c| c.is_alphanumeric());
+    // Never within a word: "Short" and "Slim" are not "hort" and "lim", and "v.1" is one word.
+    let within = |name: &[char], at: usize| {
+        let is_dot = |at: usize| name.get(at) == Some(&'.');
+        let [before, after] = [at.wrapping_sub(1), at].map(|at| is_part(name, at));
+        before && (after || is_dot(at) && is_part(name, at + 1))
+            || after && is_dot(at.wrapping_sub(1)) && is_part(name, at.wrapping_sub(2))
     };
+    let splits = |at: usize| !all.iter().any(|name| within(name, at));
     let same = (0..first.len()).take_while(|at| all.iter().all(|n| n.get(*at) == first.get(*at)));
     let start = (0..=same.count()).rev().find(|at| splits(*at));
     let rest = all.iter().map(|name| &name[start.unwrap_or(0)..]);
-    let rest = rest.map(|name| name.iter().collect::<String>());
-    rest.map(|name| name.trim_matches([' ', '-', '_']).to_owned())
-        .collect()
+    let rest: Vec<_> = rest.collect();
+    // What all of them end with says nothing either, such as the body.
+    let back = |name: &[char], at: usize| name.len().checked_sub(at).map(|at| name[at]);
+    let least = rest.iter().map(|name| name.len()).min().unwrap_or(0);
+    let same = |at: &usize| rest.iter().all(|n| back(n, *at) == back(rest[0], *at));
+    let same = (1..=least).take_while(same).count();
+    let splits = |at: &usize| !rest.iter().any(|name| within(name, name.len() - at));
+    let end = (0..=same).rev().find(splits).unwrap_or(0);
+    let short = |end: usize| -> Vec<_> {
+        let text = |name: &&[char]| name[..name.len() - end].iter().collect::<String>();
+        let all = rest.iter().map(text);
+        all.map(|name| name.trim_matches([' ', '-', '_']).to_owned())
+            .collect()
+    };
+    let differ = |all: &Vec<String>| all.iter().collect::<HashSet<_>>().len() == all.len();
+    let whole = || names.iter().map(|name| (*name).to_owned()).collect();
+    let mut all = [end, 0].into_iter().map(short);
+    all.find(differ).unwrap_or_else(whole)
 }
 
 /// Several sets that make the same mesh and fit equally well.
@@ -801,6 +819,16 @@ mod tests {
         is(&["Belly", "Belly-VoreOnly"], &["", "VoreOnly"]);
         is(&["Body Nude HDT ", "Body Nude"], &["HDT", ""]);
         is(&["Iron 3BA", "Iron 3BAv2"], &["3BA", "3BAv2"]);
+        is(&["Suit B v.1 CBBE", "Suit B v.2 CBBE"], &["v.1", "v.2"]);
+        is(&["Robe HDT 3BA", "Robe 3BA"], &["HDT", ""]);
+        is(
+            &["Boots (Long Heels)", "Boots (Short)"],
+            &["Long Heels", "Short"],
+        );
+        is(
+            &["Hat Red_CBBE", "Hat_Red_CBBE"],
+            &["Hat Red_CBBE", "Hat_Red_CBBE"],
+        );
         is(&["\u{53d8}\u{8eab} A", "\u{53d8}\u{8eab} B"], &["A", "B"]);
         is(&["Iron", "Steel"], &["Iron", "Steel"]);
         is(&["", "A"], &["", "A"]);
