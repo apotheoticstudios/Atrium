@@ -390,6 +390,7 @@ impl<'a> Survey<'a> {
     fn new(game: &'a Game, others: &Others) -> Self {
         let adults: Adults = game.adults().map(|npc| (npc.id, npc)).collect();
         let homes_of = choices::homes_of(game);
+        let with_sellers = choices::with_sellers(game);
         let mut all: Vec<_> = adults.values().copied().collect();
         all.sort_by_key(|npc| npc.id);
         let seen = in_parallel(&all, |npc| {
@@ -401,7 +402,7 @@ impl<'a> Survey<'a> {
             let is_outfit = |given: &Given| given.what == What::Outfit && given.fits.is_some();
             let is_stripped = is_stripped(game, &given);
             let is_dressed = !is_stripped && given.iter().any(is_outfit);
-            let worn = choices::wears(game, &homes_of, &person, &given);
+            let worn = choices::wears(game, (&homes_of, &with_sellers), &person, &given);
             let seen = Seen {
                 person,
                 is_dressed,

@@ -1,9 +1,9 @@
 //! What the user can choose from: people, and what they can wear.
 use crate::combine::{BODY, PLUGIN, is_ours, to_combine};
 use crate::everyone::{everyone, for_town, not_for_adults};
-use crate::groups::{GROUPS, TOWNS};
+use crate::groups::{GROUPS, SELLERS, TOWNS, factions};
 use crate::kinds::{For, Kind, Kinds, OF_THE_GAME, is_clothes, is_for_people, name_of};
-use crate::person::{Adults, Person, same, several_records};
+use crate::person::{Adults, Person, can_follow, same, several_records};
 use crate::rules::{
     Given, Groups, Named, Others, can_give, given, in_parallel, is_no_piece, is_placeholder,
     is_somebody, is_unfit, named,
@@ -212,10 +212,53 @@ pub fn homes_of(game: &Game) -> HashMap<Id, BTreeSet<&str>> {
     outfits.map(|id| (id, homes(game, id))).collect()
 }
 
-/// The plugins that the clothes of this person come from, or may come from.
+/// The mods whose own people wear some of its clothes only because they sell them. Such a mod does
+/// not dress the world by itself. Not if one of them can follow the player, or if they wear most
+/// of it.
+pub fn with_sellers(game: &Game) -> HashSet<&str> {
+    let sellers = factions(game, SELLERS).unwrap_or_default();
+    let home = |id| game.home(id).map(|home| &*home.name);
+    let mut shown: HashMap<&str, Option<HashSet<Id>>> = HashMap::new();
+    for npc in game.adults() {
+        let Some(name) = home(npc.id).filter(|name| !OF_THE_GAME.iter().any(|own| same(own, name)))
+        else {
+            continue;
+        };
+        let has = npc.outfit.iter().chain(&npc.carries);
+        let things = has.flat_map(|id| match game.outfit(*id) {
+            Some(outfit) => outfit
+                .items
+                .iter()
+                .flat_map(|id| game.things(*id))
+                .collect(),
+            None => game.things(*id),
+        });
+        let own = things.filter(|id| game.armor(*id).is_some() && home(*id) == Some(name));
+        let own: Vec<_> = own.collect();
+        if own.is_empty() {
+            continue;
+        }
+        let mut factions = npc.factions.iter().chain(&npc.later_factions);
+        let sells = factions.any(|id| sellers.contains(id)) && can_follow(&[npc]) == Some(false);
+        let all = shown.entry(name).or_insert_with(|| Some(HashSet::new()));
+        match all {
+            Some(all) if sells => all.extend(own),
+            _ => *all = None,
+        }
+    }
+    let most_is_free = |name: &str, worn: &HashSet<Id>| {
+        let own = game.armors().filter(|armor| home(armor.id) == Some(name));
+        worn.len() * 2 < own.filter(|armor| is_clothes(game, armor)).count()
+    };
+    shown.retain(|name, worn| worn.as_ref().is_some_and(|worn| most_is_free(name, worn)));
+    shown.into_keys().collect()
+}
+
+/// The plugins that the clothes of this person come from, or may come from. Not the one that
+/// brings this person only to sell its clothes.
 pub fn wears<'a>(
     game: &'a Game,
-    homes_of: &HashMap<Id, BTreeSet<&'a str>>,
+    (homes_of, with_sellers): (&HashMap<Id, BTreeSet<&'a str>>, &HashSet<&str>),
     person: &Person,
     given: &[Given],
 ) -> BTreeSet<&'a str> {
@@ -229,7 +272,10 @@ pub fn wears<'a>(
     let carried = person.inventory.iter().flat_map(|npc| &npc.carries);
     let carried = carried.filter(|id| game.armor(**id).is_some());
     let carried = carried.filter_map(|id| Some(&*game.home(*id)?.name));
-    homes.flatten().chain(carried).collect()
+    let home = game.home(person.npc.id).map(|home| &*home.name);
+    let sells = home.filter(|home| with_sellers.contains(home));
+    let all = homes.flatten().chain(carried);
+    all.filter(|home| Some(*home) != sells).collect()
 }
 
 /// Only what fits an adult: no outfits for children, and no factions with nobody to dress.
@@ -237,7 +283,7 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
     let adults: Adults = game.adults().map(|npc| (npc.id, npc)).collect();
     let groups = Groups::new(game);
     let kinds = Kinds::read(game, &BTreeMap::new());
-    let homes_of = homes_of(game);
+    let (homes_of, with_sellers) = (homes_of(game), with_sellers(game));
     let all: Vec<_> = game.adults().collect();
     let records = several_records(game, all.iter().copied());
     let known = in_parallel(&all, |npc| {
@@ -256,7 +302,12 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
                 .outfit()
                 .and_then(|outfit| kinds.worn(outfit))
                 .map(Kind::of),
-            wears: wears(game, &homes_of, &person, &given(game, others, &adults, npc)),
+            wears: wears(
+                game,
+                (&homes_of, &with_sellers),
+                &person,
+                &given(game, others, &adults, npc),
+            ),
             home: game.home(npc.id).map(|home| &*home.name),
             factions: person.factions(),
             races: person.races(game).iter().map(|race| race.id).collect(),

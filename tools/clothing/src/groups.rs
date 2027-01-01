@@ -4,6 +4,7 @@ use atrium_plugins::{Game, Id};
 
 /// Both sides of the war.
 pub const ARMIES: &str = "Soldiers";
+pub const SELLERS: &str = "Shopkeepers, innkeepers and bards";
 
 /// The more special ones first, because the first rule that fits counts. A star stands for
 /// anything, so that new towns of mods belong to it as well.
@@ -64,7 +65,7 @@ pub const GROUPS: [(&str, &[&str]); 19] = [
     ("Bandits", &["BanditFaction"]),
     ("Beggars", &["FavorJobsBeggarsFaction"]),
     (
-        "Shopkeepers, innkeepers and bards",
+        SELLERS,
         &[
             "JobMerchantFaction",
             "JobInnkeeperFaction",
@@ -123,11 +124,7 @@ pub const TOWNS: [(&str, &[&str]); 10] = [
     ("Raven Rock", &["DLC2CrimeRavenRockFaction"]),
 ];
 /// Whom a town is about. The work of all others says more than where they live.
-pub const OF_A_TOWN: [&str; 3] = [
-    "Shopkeepers, innkeepers and bards",
-    "Farmers and workers",
-    "Townspeople",
-];
+pub const OF_A_TOWN: [&str; 3] = [SELLERS, "Farmers and workers", "Townspeople"];
 
 pub fn is_town(name: &str) -> bool {
     TOWNS

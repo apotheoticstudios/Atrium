@@ -4101,6 +4101,65 @@ fn the_clothes_of_a_follower_stay_theirs() {
 }
 
 #[test]
+fn whoever_only_sells_the_clothes_of_a_mod_does_not_keep_them_from_others() {
+    const UNIQUE: u32 = 0x20;
+    const FOLLOWER: u32 = 0x5C84D;
+    let own = 0x0100_0000;
+    let (sells, lives) = (own | 0xB00, own | 0xB01);
+    let given = |test: &str, pieces: usize, factions: &[u32]| {
+        let all = ["RobeOfTilda", "GreyRobe", "RedRobe", "BlueRobe"];
+        let robes: Vec<Wear> = all[..pieces]
+            .iter()
+            .map(|name| (*name, 0x4, NO_ARMOUR, 0, 50, 0))
+            .collect();
+        let shop = outfit(
+            clothes(of_mod(), own, &robes),
+            own | 0xE00,
+            "Hers",
+            &[own | 0xC00],
+        )
+        .record("FACT", sells, "JobMerchantFaction", &[])
+        .record("FACT", lives, "TownOfTilda", &[]);
+        let mut has = vec![
+            base(UNIQUE, 0),
+            link("RNAM", NORD),
+            link("DOFT", own | 0xE00),
+        ];
+        has.extend(factions.iter().map(|id| member(*id)));
+        let shop = shop.record("NPC_", own | 0xB80, "Tilda", &has).bytes();
+        let folder = city_with(test, &[("Shop.esp", shop)]);
+        let general = json!({"men": {"robes": 100}, "women": {"robes": 100}, "others": true});
+        let rules = json!({"rules": [], "general": general});
+        let given = looks(&run(&folder, "plan", Some(rules)).unwrap());
+        assert!(given.iter().all(|look| look.0 != "Tilda"), "{given:?}");
+        let given = given.into_iter().flat_map(|look| look.2);
+        let all: BTreeSet<_> = given.filter(|name| all.contains(&&**name)).collect();
+        let choices = run(&folder, "choices", None).unwrap();
+        let mods = choices["mods"].as_array().unwrap();
+        let shop = mods.iter().find(|one| one["name"] == "Shop.esp").unwrap();
+        (all, shop["worn"].as_u64().unwrap())
+    };
+    let (all, worn) = given("seller", 4, &[sells, lives]);
+    assert_eq!(
+        all,
+        ["BlueRobe", "GreyRobe", "RedRobe"].map(String::from).into()
+    );
+    assert_eq!(worn, 0);
+    // Who only lives there, or can follow, or has half of it, is whom the mod was made for.
+    for (test, pieces, factions) in [
+        ("seller-lives", 4, &[lives][..]),
+        ("seller-follows", 4, &[sells, FOLLOWER]),
+        ("seller-half", 2, &[sells]),
+    ] {
+        assert_eq!(
+            given(test, pieces, factions),
+            (BTreeSet::new(), 1),
+            "{test}"
+        );
+    }
+}
+
+#[test]
 fn says_that_all_mods_are_worn() {
     let folder = folder("nothing-new", city());
     let plan = run(&folder, "plan", Some(everyone(&folder))).unwrap();

@@ -270,7 +270,11 @@ mods = [
     ('Runes', {PAINT + 'runes.json': json.dumps([{'section': 'Runes', 'name': name, 'area': area, 'texture': f'runes\\{name.lower()}.dds'} for name, area in RUNES]).encode(),
                **{f'{PAINT}runes/{name.lower()}.dds': rings(name) for name, _ in RUNES}}),
     clothes('Guards of the Holds', [('Steel Guard Set', BODY, HEAVY, 2800, 300, 0, 0), ('Knight Set', BODY, HEAVY, 3100, 500, 0, 0)]),
-    clothes('Noble Wardrobe', [('Velvet Coat', BODY, CLOTH, 0, 220, RICH, 0), ('Silk Dress', BODY, CLOTH, 0, 180, RICH, 1), ('Winter Cloak', CLOAK, CLOTH, 0, 40, 0, 0)]),
+    clothes('Noble Wardrobe', [('Velvet Coat', BODY, CLOTH, 0, 220, RICH, 0), ('Silk Dress', BODY, CLOTH, 0, 180, RICH, 1), ('Winter Cloak', CLOAK, CLOTH, 0, 40, 0, 0)],
+            # Who sells these wears one of them, and all others can still have them.
+            [record('FACT', 0x1000901, text('EDID', 'JobMerchantFaction')),
+             record('NPC_', 0x1000900, text('EDID', 'Nela'), text('FULL', 'Nela'), field('ACBS', struct.pack('<I', 1) + bytes(20)), link('RNAM', 0x801),
+                    link('DOFT', 0x1000E01), field('SNAM', struct.pack('<I', 0x1000901) + bytes(4)))]),
     clothes('Northern Workwear', [('Work Shirt', BODY, CLOTH, 0, 4, POOR, 0), ('Patched Tunic', BODY, CLOTH, 0, 3, POOR, 0)]),
     # Nobody wears these unless somebody chooses them.
     clothes('Streetwear', [(name, BODY, CLOTH, 0, 5, POOR, 0) for name in ('Blue Jeans', 'White T-Shirt', 'Hoodie')]),
