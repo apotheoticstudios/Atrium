@@ -159,7 +159,8 @@ pub fn record(
         Some(strings) => strings.get(data),
         None => text(data),
     });
-    let name = name.unwrap_or_default();
+    // Some begin with a space to be the first in a list, and some are nothing else.
+    let name = name.unwrap_or_default().trim().to_owned();
     Some(match &kind {
         b"NPC_" => {
             let base = one(*b"ACBS")?;

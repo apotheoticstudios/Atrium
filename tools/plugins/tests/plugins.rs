@@ -74,7 +74,7 @@ fn reads_an_npc_with_everything() {
                 link("RNAM", NORD),
                 link("KWDA", 0x0100_0804),
                 // "é" and "’" as Windows-1252 has them.
-                field("FULL", b"Ann\xE9e\x92s\0"),
+                field("FULL", b" Ann\xE9e\x92s \0"),
                 link("DOFT", 0x0100_0802),
             ],
         );

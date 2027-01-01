@@ -160,7 +160,10 @@ fn id_and_name(who: &str) -> Option<(u32, String)> {
     let name = who
         .split_once('"')
         .and_then(|(_, rest)| rest.split_once("\" ["));
-    Some((id, name.map_or(String::new(), |(name, _)| name.to_owned())))
+    Some((
+        id,
+        name.map_or(String::new(), |(name, _)| name.trim().to_owned()),
+    ))
 }
 
 #[cfg(test)]
@@ -190,7 +193,7 @@ mod tests {
         for (who, what) in [
             // SPID first says "Nothing", and the outfit comes after that.
             (
-                "\"Hulda\" [ACHR:0001A67C] (Base: Hulda \"Hulda\" [NPC_:00013BA3])",
+                "\"Hulda \" [ACHR:0001A67C] (Base: Hulda \"Hulda\" [NPC_:00013BA3])",
                 ours,
             ),
             // Three names are enough, and he came before the others.
