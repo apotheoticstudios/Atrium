@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Icon } from '../icons'
+import { Arrow } from '../icons'
 
 /** The picture of a mod, and those of its description to go through. Many of these are headlines,
  * banners or buttons, so each is measured before it counts. */
@@ -56,10 +56,10 @@ export function Gallery({ first, all }: { first: string | null; all: string[] })
       {several && (
         <>
           <button className="step" aria-label="Previous picture" onClick={() => step(-1)}>
-            <Icon name="next" />
+            <Arrow />
           </button>
           <button className="step" aria-label="Next picture" onClick={() => step(1)}>
-            <Icon name="next" />
+            <Arrow />
           </button>
           <span className="count t-small" aria-live={at ? 'polite' : undefined}>
             {now + 1} / {shown.length}
