@@ -199,6 +199,10 @@ pub const STYLES: &[Style] = &[
             "sweatshirt",
             "sweatpants",
             "tracksuit",
+            "sport",
+            "sports",
+            "sportswear",
+            "gym",
             "hotpants",
             "sneakers",
             "blazer",
@@ -967,10 +971,42 @@ const FINE: &[&str] = &[
 const SIMPLE: &[&str] = &["poor", "commoner", "common", "simple", "plain"];
 /// Clothes without a word for how good they are.
 const GARMENTS: &[&str] = &[
-    "clothes", "clothing", "dress", "shirt", "blouse", "tunic", "vest", "jacket", "coat",
-    "trousers", "pants", "skirt", "corset", "kimono", "overalls", "doublet", "jerkin", "tabard",
-    "surcoat", "gambeson", "kaftan", "caftan", "toga", "bodice", "kilt", "breeches", "leggings",
+    "clothes",
+    "clothing",
+    "dress",
+    "shirt",
+    "blouse",
+    "tunic",
+    "vest",
+    "jacket",
+    "coat",
+    "trousers",
+    "pants",
+    "skirt",
+    "corset",
+    "kimono",
+    "overalls",
+    "doublet",
+    "jerkin",
+    "tabard",
+    "surcoat",
+    "gambeson",
+    "kaftan",
+    "caftan",
+    "toga",
+    "bodice",
+    "kilt",
+    "breeches",
+    "leggings",
     "frock",
+    "shorts",
+    "sweater",
+    "pullover",
+    "cardigan",
+    "jumpsuit",
+    "cheongsam",
+    "qipao",
+    "hanfu",
 ];
 /// The same, but armor that its mod made cloth can have these too.
 const OUTFITS: &[&str] = &["outfit", "garb", "attire", "suit"];
@@ -1061,7 +1097,7 @@ const BELOW: [&str; 24] = [
     "garter",
 ];
 /// These are in other words too, such as `bracers`.
-const BELOW_WORDS: [&str; 2] = ["bra", "bras"];
+const BELOW_WORDS: [&str; 4] = ["bra", "bras", "boxers", "briefs"];
 
 /// If one of these is in a word, or is some whole words together, such as "G-String". A "Snake
 /// Dress" is not naked.
@@ -1227,9 +1263,14 @@ pub fn is_foreign(name: &str) -> bool {
     name.chars().any(|c| c.is_alphabetic() && !c.is_ascii())
 }
 
-/// If the name of this is one that only a program reads, such as `$TNG_TCT` or `sr_FHUTest01`.
+/// If the name of this is one that only a program reads, such as `$TNG_TCT` or `sr_FHUTest01`, or
+/// one of a skill that its mod made as armor.
 fn is_technical(name: &str) -> bool {
-    name.starts_with('$') || name.contains('_') || name.contains("DUPLICATE")
+    name.starts_with('$')
+        || name.contains('_')
+        || ["DUPLICATE", "Ash of War"]
+            .iter()
+            .any(|part| name.contains(part))
 }
 
 /// If this is no clothes at all. `meshes` are all that anybody wears with it.
@@ -1743,6 +1784,7 @@ mod tests {
             (Main::Fine, "Queen's Gown", Some("royal")),
             (Main::Simple, "Miner's Clothes", Some("worker")),
             (Main::Hats, "Straw Hat", Some("hat")),
+            (Main::Simple, "Sports Shirt", Some("modern")),
             (Main::Light, "Vault Suit", None),
         ] {
             assert_eq!(style(main, name), found, "{name}");
@@ -1772,6 +1814,7 @@ mod tests {
             assert_eq!(cloth_of(&words(name)), main, "{name}");
         }
         assert!(is_garment(&words("Colovian Doublet")));
+        assert!(is_garment(&words("Halter and Shorts")));
         let style = |main, name: &str| style_of(main, &[words(name)]);
         assert_eq!(style(Main::Heavy, "Colovian Cuirass"), Some("imperial"));
         assert_eq!(style(Main::Light, "Ashlander Armor"), Some("morrowind"));
@@ -1789,6 +1832,7 @@ mod tests {
             "bathing suit",
             "Red Crop Tops",
             "Garter Belt",
+            "Linen Briefs",
         ] {
             assert!(is_private(name), "{name}");
         }
@@ -1818,6 +1862,7 @@ mod tests {
             "Collision Body",
             "Curled Horns",
             "Limbless Cyborg",
+            "Ash of War: Storm Blade",
         ] {
             assert!(is_none(name), "{name}");
         }
@@ -1829,6 +1874,7 @@ mod tests {
             "Horned Helmet",
             "Scaled Pauldron with Horns",
             "Cyborg Gauntlets",
+            "Armor of the Ash War",
         ] {
             assert!(!is_none(name), "{name}");
         }
