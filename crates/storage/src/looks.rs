@@ -449,14 +449,23 @@ fn write(ready: &Ready, rules: &Rules) -> Result<(Option<Plan>, Files)> {
 }
 
 /// Which program it is, and which part for the game is beside it. A newer Atrium brings others, and
-/// looks and clothes have to be made again with them.
-pub(crate) fn edition(program: Option<PathBuf>) -> String {
+/// looks and clothes have to be made again with them. The looks leave that part out before Skyrim
+/// 1.6.1170, so for them the game can become too old or new enough too.
+pub(crate) fn edition(program: Option<PathBuf>, skyrim: Option<&str>) -> String {
+    let too_old = skyrim.is_some_and(|version| {
+        let numbers = version.split('.').map_while(|number| number.parse().ok());
+        numbers.collect::<Vec<u32>>() < vec![1, 6, 1170]
+    });
     let all = program.map(|program| [program.with_file_name("AtriumLooks.dll"), program]);
     let about = |file: PathBuf| {
         let file = fs::metadata(file).ok()?;
         Some(format!("{} {:?}\n", file.len(), file.modified().ok()))
     };
-    all.into_iter().flatten().filter_map(about).collect()
+    let mut all: String = all.into_iter().flatten().filter_map(about).collect();
+    if too_old {
+        all += "without our part for the game\n";
+    }
+    all
 }
 
 #[cfg(test)]
@@ -625,8 +634,11 @@ mod tests {
     fn a_newer_part_for_the_game_is_a_change() {
         let folder = tempfile::tempdir().unwrap();
         let program = folder.path().join("atrium-looks");
-        let now = || edition(Some(program.clone()));
-        assert_eq!(edition(None), "");
+        let now = || edition(Some(program.clone()), None);
+        assert_eq!(edition(None, Some("1.6.1170.0")), "");
+        assert_eq!(edition(None, Some("1.7.104.0")), "");
+        assert_ne!(edition(None, Some("1.6.640.0")), "");
+        assert_ne!(edition(None, Some("1.5.97.0")), "");
         fs::write(&program, "one").unwrap();
         let alone = now();
         fs::write(folder.path().join("AtriumLooks.dll"), "one").unwrap();

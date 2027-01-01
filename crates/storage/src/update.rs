@@ -191,7 +191,11 @@ impl Store {
         }
         // These leave out whom the user names.
         let mut all = serde_json::to_string(&self.people(profile)?).unwrap_or_default();
-        all += &looks::edition(own.program.find());
+        let skyrim = match own.kind {
+            "looks" => self.selected_game()?.and_then(|game| game.runtime),
+            _ => None,
+        };
+        all += &looks::edition(own.program.find(), skyrim.as_deref());
         Ok(reads.map(|reads| hex(Sha256::new().chain_update(reads).chain_update(all))))
     }
     /// What a tool is about to work with. `saw` keeps it, once that went well.
@@ -587,6 +591,17 @@ mod tests {
         world.add("Music", &[("music/song.xwm", b"made up")]);
         deploy(&mut world);
         assert_eq!(due(&world), [""; 0]);
+        // Our part for the game comes and goes with the version of Skyrim, but not with each update.
+        let game = world.store.selected_game().unwrap().unwrap().folder;
+        let skyrim = Path::new(&game).join("SkyrimSE.exe");
+        for (version, makes) in [
+            ([1, 6, 1170], &[][..]),
+            ([1, 7, 104], &[]),
+            ([1, 6, 640], &["looks"]),
+        ] {
+            fs::write(&skyrim, crate::launcher::fixture_of(version)).unwrap();
+            assert_eq!(due(&world), makes, "{version:?}");
+        }
     }
 
     #[test]
