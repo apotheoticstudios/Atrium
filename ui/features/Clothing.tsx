@@ -194,6 +194,8 @@ export function Clothing({
   const [kind, setKind] = useState('')
   /** The group whose clothes are chosen one by one, as long as none is. */
   const [picking, setPicking] = useState('')
+  /** The pictures to pick from come below the edge, where nobody would look for them. */
+  const seek = useRef(false)
   /** The group whose type was pressed. It can be the same as Automatic, and has subtypes to show. */
   const [typed, setTyped] = useState('')
   /** The towns are open. */
@@ -508,7 +510,8 @@ export function Clothing({
     setRules(put(others, { ...rule, name, who: { npcs: ids } }, true, taken))
   }
   const waiting = plan?.gone ?? []
-  /** What the program says about this rule alone. */
+  /** What the program says about this rule alone. It stays there while the program looks again, or
+   * the whole page would jump up and down with each choice. So do the other notes of it. */
   const troubles = (rule: ClothingRule) => {
     const start = `Rule "${rule.name}": `
     const own = [
@@ -518,8 +521,7 @@ export function Clothing({
         .map((text) => text.slice(start.length)),
     ]
     return (
-      own.length > 0 &&
-      !looking && (
+      own.length > 0 && (
         <Part title="Good to know">
           <ul className="at-facts">
             {own.map((text) => (
@@ -1106,7 +1108,7 @@ export function Clothing({
       <>
         {rule && troubles(rule)}
         {few(name)}
-        {plan && !looking && whys.length > 0 && (
+        {plan && whys.length > 0 && (
           <Part title="Who keeps their own clothes" about={whys.join(' ')} />
         )}
         <KindTiles
@@ -1119,6 +1121,7 @@ export function Clothing({
           disabled={saving}
           press={(value) => {
             if (value === PICK) {
+              seek.current = !picks
               const { [name]: before } = old.outfits
               return before && !picks ? pick(before) : setPicking(name)
             }
@@ -1133,25 +1136,25 @@ export function Clothing({
         />
         {picks ? (
           <>
-            {!outfits.length && (
-              <p className="t-body muted">Choose one or more. Nothing changes before that.</p>
-            )}
-            {!under.length && over.length > 0 && (
-              <p className="t-body">They keep the clothes of the game, with these on top.</p>
-            )}
-            {under.length === 1 && name === ARMIES && (
-              <p className="t-body">
-                The two armies never look the same. Choose one more, or one of them keeps its own
-                clothes.
-              </p>
-            )}
-            {under.length > 1 && now.uniform && (
-              <p className="t-body">
-                {name === ARMIES
-                  ? 'All soldiers of one army wear the same, so each army gets one of these.'
-                  : 'All guards of one hold wear the same, so each hold gets one of these.'}
-              </p>
-            )}
+            <p
+              ref={(line) => {
+                if (line && seek.current) line.scrollIntoView?.({ block: 'start' })
+                if (line) seek.current = false
+              }}
+              className="t-body muted"
+            >
+              {!outfits.length
+                ? 'Choose one or more. Nothing changes before that.'
+                : !under.length && over.length
+                  ? 'They keep the clothes of the game, with these on top.'
+                  : under.length === 1 && name === ARMIES
+                    ? 'The two armies never look the same. Choose one more, or one of them keeps its own clothes.'
+                    : under.length < 2 || !now.uniform
+                      ? 'Each of them gets one of these.'
+                      : name === ARMIES
+                        ? 'All soldiers of one army wear the same, so each army gets one of these.'
+                        : 'All guards of one hold wear the same, so each hold gets one of these.'}
+            </p>
             <Pick
               {...choice}
               label={`Outfits for ${name}`}
@@ -1477,7 +1480,7 @@ export function Clothing({
           about="How many of 100 people wear one. It only goes where they wear nothing yet."
           all={tree.filter(({ kind }) => split(types, kind).main?.top)}
         />
-        {none.some(Boolean) && !looking && (
+        {none.some(Boolean) && (
           <Part
             title="What your mods do not have"
             about={`They have ${none.filter(Boolean).join(', and ')}. These people keep their own.`}
@@ -1550,7 +1553,7 @@ export function Clothing({
               />
             }
           >
-            {plan && revealing.length > 0 && !looking && (
+            {plan && revealing.length > 0 && (
               <button className="at-link t-body" onClick={() => go(BARE)}>
                 {away
                   ? `${count(away, 'outfit stays', 'outfits stay')} away`
@@ -1576,7 +1579,6 @@ export function Clothing({
               <span className="t-body">SkyPatcher is missing, and it fills the shops.</span>
             ) : (
               all.sold &&
-              !looking &&
               plan?.shops !== undefined && (
                 <span className="t-body">
                   {plan.shops

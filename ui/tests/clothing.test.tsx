@@ -1345,11 +1345,19 @@ test('a group can wear what was picked for it, and single clothes can be for nob
   }
   await press('Dress everyone')
   await open('Guards')
+  // The pictures come into sight with this press, and with nothing else.
+  let sought = 0
+  Element.prototype.scrollIntoView = () => void sought++
   await choose('Clothes for Guards', 'Specific outfits')
+  expect(sought).toBe(1)
   expect(text('.at-pane')).toContain('Nothing changes before that.')
   expect(await rule()).toBeUndefined()
   await choose('Outfits for Guards', 'Velvet Coat')
   await choose('Outfits for Guards', 'Coat')
+  await open('General')
+  await open('Guards')
+  expect(sought).toBe(1)
+  delete (Element.prototype as Partial<Element>).scrollIntoView
   const own = { ...SHOP.everyone[0], mods: [] }
   expect(await rule()).toEqual({ ...own, outfits: ['0x3~Shop.esp', '0x4~Shop.esp'] })
   expect(text('.at-pane')).toContain('so each hold gets one of these.')
