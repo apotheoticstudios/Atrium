@@ -2261,6 +2261,39 @@ test('the page with the changes says what each setting was, and what the mod has
   expect(row('Size').querySelector('input')!.dataset.hint).toBe('From 0 to 2.5')
 })
 
+test('all changes of a mod go back to its defaults at once, and Ctrl+Z brings them back', async () => {
+  const mods = structuredClone(MODS)
+  const settings = [
+    own({ id: 'a', kind: 'toggle', title: 'Oil', value: true, default: false }),
+    own({ id: 'b', kind: 'toggle', title: 'Wax', value: true, default: false }),
+    own({ id: 'c', kind: 'toggle', title: 'Gas', value: true, default: null }),
+    own({ id: 'd', kind: 'toggle', title: 'Tar', value: true, default: true }),
+  ]
+  const one = { ...mods.mods[0], pages: [{ title: '', settings }] }
+  mods.mods = [
+    { ...one, name: 'A', title: 'Lamp' },
+    { ...one, name: 'B', title: 'Rain', pages: [{ title: '', settings: [{ ...settings[0] }] }] },
+  ]
+  const { sent } = await open({ mods })
+  await act(async () => lineOf('Changed')!.click())
+  // One alone has its own button.
+  expect(button('Reset this mod: Rain')).toBeUndefined()
+  await press('Reset this mod: Lamp')
+  expect(button('Reset this mod: Lamp')!.disabled).toBe(true)
+  expect(text('footer')).toContain('2 changes')
+  await act(async () =>
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true })),
+  )
+  expect(text('footer')).not.toContain('2 changes')
+  await press('Reset this mod: Lamp')
+  await press('Save')
+  await wait(200)
+  expect(sent.map(({ name, id, value }) => [name, id, value])).toEqual([
+    ['A', 'a', null],
+    ['A', 'b', null],
+  ])
+})
+
 test('the page for all saves says what it needs, and leads to it', async () => {
   const lacks: Saves['lacks'] = ['skyui', 'library', 'runtime']
   const saves: Saves = { ...SAVES, engine: 'ready', lacks, seen: false }

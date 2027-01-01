@@ -1378,6 +1378,31 @@ export function ModSettings({
       />
     )
   }
+  /** Puts the changed settings of a mod back to its defaults, as one step for Ctrl+Z. */
+  const resetAll = (menu: ModMenu, settings: ModSetting[]) => {
+    const all = settings
+      .filter((one) => !isFixed(one) && one.default !== null)
+      .map((one) => withHeld(menu, one))
+    const left = all.filter((one) => wholeOf(menu, one, valueOf) !== one.default)
+    return (
+      all.length > 1 && (
+        <Tool
+          label={'Reset this mod: ' + plain(menu.title)}
+          title="Use the defaults of the mod"
+          disabled={!left.length}
+          onClick={() =>
+            change(
+              left.flatMap((setting): (Use & { reset?: boolean })[] =>
+                partsOf({ menu, setting, value: setting.default, reset: true }),
+              ),
+            )
+          }
+        >
+          Reset this mod
+        </Tool>
+      )
+    )
+  }
   const lineOfKey = ({ menu, setting }: Line, block?: { code: string; ids: string[] }) => {
     const help = [plain(menu.title), plain(setting.help)].filter(Boolean).join('\n')
     return rowOf(menu, { ...setting, help }, { block })
@@ -1775,7 +1800,12 @@ export function ModSettings({
                 }
               />
               {changed.mods.map(({ menu, settings }) => (
-                <Settings key={menu.name} settings={settings} above={plain(menu.title)}>
+                <Settings
+                  key={menu.name}
+                  settings={settings}
+                  above={plain(menu.title)}
+                  aside={resetAll(menu, settings)}
+                >
                   {(setting) => {
                     const { value: was, default: brought } = withHeld(menu, setting)
                     const now = was === wholeOf(menu, setting, valueOf)
@@ -2452,11 +2482,14 @@ function Compare({
 function Settings({
   settings,
   above,
+  aside,
   children,
 }: {
   settings: ModSetting[]
   /** The page that they are from. */
   above: string
+  /** Stands at the end of the first headline. */
+  aside?: ReactNode
   children: (setting: ModSetting) => ReactNode
 }) {
   const groups: { title: string; settings: ModSetting[] }[] = []
@@ -2466,14 +2499,22 @@ function Settings({
     groups.at(-1)!.settings.push(setting)
   }
   return groups.map(({ title, settings }, i) => (
-    <Group key={i} title={title}>
+    <Group key={i} title={title} aside={!i && aside}>
       {settings.map(children)}
     </Group>
   ))
 }
-function Group({ title, children }: { title: string; children: ReactNode }) {
+function Group({
+  title,
+  aside,
+  children,
+}: {
+  title: string
+  aside?: ReactNode
+  children: ReactNode
+}) {
   const lines = <ul className="at-facts">{children}</ul>
-  return title ? <Part title={title}>{lines}</Part> : <div>{lines}</div>
+  return title ? <Part {...{ title, aside }}>{lines}</Part> : <div>{lines}</div>
 }
 
 type Control = {

@@ -6789,7 +6789,7 @@ body {
 /* The width of the window without its edges, so also with the smallest one. */
 @container (max-width:860px) {
   .at-mcm ul:not(.game) > li {
-    grid-template-columns: 242px minmax(0, 1fr) 56px;
+    grid-template-columns: minmax(0, 242px) minmax(24px, 1fr) 56px;
     row-gap: 2px;
   }
   .at-mcm ul:not(.game) > li > :is(div:first-child, p) {
@@ -6797,6 +6797,9 @@ body {
   }
   .at-mcm ul:not(.game) > li > div:has(> .kind) + * {
     margin-left: 22px;
+  }
+  .at-mcm ul:not(.game) > li > div:has(> .kind) + :is(select, input:not([type='checkbox'])) {
+    width: calc(100% - 22px);
   }
 }
 /* The window of a tool: what there is at the left, the chosen one beside it. */
