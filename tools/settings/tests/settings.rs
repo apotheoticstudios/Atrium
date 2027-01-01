@@ -2025,6 +2025,28 @@ fn page(data: &Data, ini: &str) {
 }
 
 #[test]
+fn long_groups_of_dmenu_are_pages_and_short_ones_are_below_each_other() {
+    let data = Data::new("dmenu-long");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    let of = |count: usize| {
+        let group = |name: &str| {
+            let one = |at| json!({ "type": "checkbox", "text": { "name": "On" }, "ini": { "section": name, "id": format!("On{at}") } });
+            json!({ "type": "group", "text": { "name": name }, "entries": (0..count).map(one).collect::<Vec<_>>() })
+        };
+        data.write(
+            PAGE,
+            json!({ "data": [group("Oil"), group("Wax")] }).to_string(),
+        );
+        let list: Value = serde_json::from_str(&data.run("list", &[]).unwrap()).unwrap();
+        let pages = list["mods"][0]["pages"].as_array().unwrap().iter();
+        let said = pages.map(|page| json!([page["title"], page["settings"][0]["group"]]));
+        said.collect::<Vec<_>>()
+    };
+    assert_eq!(of(12), [json!(["", "Oil"])]);
+    assert_eq!(of(13), [json!(["Oil", ""]), json!(["Wax", ""])]);
+}
+
+#[test]
 fn what_a_mod_starts_with_can_be_in_a_second_file() {
     let data = Data::new("starts");
     let _ = fs::remove_dir_all(data.0.join("MCM"));
@@ -2093,19 +2115,19 @@ fn pages_of_dmenu_are_shown_and_only_their_ini_changes() {
     let of_page = |on: bool, height: f64, colour: &str, oil: i64, key: i64, text: &str| {
         json!([
             [name, "", "", "On:Main", "toggle", on, true],
-            [name, "Flame", "", "Height:Main", "slider", height, 0.03],
+            [name, "", "Flame", "Height:Main", "slider", height, 0.03],
             [
                 name,
-                "Flame",
-                "Glow",
+                "",
+                "Flame · Glow",
                 "Colour:Glow",
                 "color",
                 colour,
                 "#ff8000"
             ],
-            [name, "Use", "", "Oil:Use", "list", oil, 1],
-            [name, "Use", "", "Key:Use", "key", key, 38],
-            [name, "Use", "", "Name:Use", "text", text, "old lamp"],
+            [name, "", "Use", "Oil:Use", "list", oil, 1],
+            [name, "", "Use", "Key:Use", "key", key, 38],
+            [name, "", "Use", "Name:Use", "text", text, "old lamp"],
         ])
     };
     // Without an INI file, everything is as the page says it.
@@ -2116,14 +2138,14 @@ fn pages_of_dmenu_are_shown_and_only_their_ini_changes() {
         (&one["title"], &one["file"]),
         (&json!("Lamp Light"), &json!(ini))
     );
-    let flame = &one["pages"][1]["settings"][0];
+    let flame = &one["pages"][0]["settings"][1];
     assert_eq!(
         [&flame["min"], &flame["max"], &flame["step"]],
         [0.0, 2.5, 0.1]
     );
     assert_eq!(one["pages"][0]["settings"][0]["help"], "Light it");
     assert_eq!(
-        one["pages"][2]["settings"][0]["labels"],
+        one["pages"][0]["settings"][3]["labels"],
         json!(["Whale", "Olive"])
     );
 
@@ -2188,10 +2210,10 @@ fn pages_of_dmenu_are_shown_and_only_their_ini_changes() {
     let first_folder = first.0.to_str().unwrap();
     let with_first: Value =
         serde_json::from_str(&data.run("list", &[first_folder]).unwrap()).unwrap();
-    let pages = &with_first["mods"][1]["pages"];
-    assert_eq!(pages[2]["settings"][0]["default"], 0);
-    assert_eq!(pages[2]["settings"][1]["default"], 38);
-    assert_eq!(pages[1]["settings"][1]["default"], "#040302");
+    let settings = &with_first["mods"][1]["pages"][0]["settings"];
+    assert_eq!(settings[3]["default"], 0);
+    assert_eq!(settings[4]["default"], 38);
+    assert_eq!(settings[2]["default"], "#040302");
     assert_eq!(data.text(ini), now);
 
     // Only files of plugins, wherever a page leads.

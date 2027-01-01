@@ -222,6 +222,7 @@ fn find(data: &Path, first: Option<&Path>, file: &Path) -> Result<Found, String>
         let entries: Vec<_> = group.entries.iter().collect();
         found.add(&group.text.name, &entries, &needs);
     }
+    found.join_short();
     Ok(found)
 }
 
@@ -286,6 +287,11 @@ impl Entry {
     }
 }
 
+fn below(group: &str, name: &str) -> String {
+    let all = [group, name].into_iter().filter(|one| !one.is_empty());
+    all.collect::<Vec<_>>().join(" · ")
+}
+
 impl Found {
     fn find_switches(&mut self, entries: &[Entry]) {
         for entry in entries {
@@ -313,6 +319,25 @@ impl Found {
         needs.collect()
     }
 
+    /// The game has everything on one page. Here a mod has several only if they are long.
+    fn join_short(&mut self) {
+        let all: usize = self.pages.iter().map(|page| page.settings.len()).sum();
+        if self.pages.len() < 2 || all > self.pages.len() * 12 {
+            return;
+        }
+        let mut settings = Vec::new();
+        for page in self.pages.drain(..) {
+            for mut one in page.settings {
+                one.group = below(&page.title, &one.group);
+                settings.push(one);
+            }
+        }
+        self.pages.push(Page {
+            title: String::new(),
+            settings,
+        });
+    }
+
     fn add(&mut self, title: &str, entries: &[&Entry], needs: &[Needs]) {
         let mut settings = Vec::new();
         self.collect(entries.iter().copied(), "", needs, &mut settings);
@@ -331,13 +356,13 @@ impl Found {
         needs: &[Needs],
         settings: &mut Vec<Setting>,
     ) {
-        for entry in entries {
+        // What is in a group itself comes before the groups in it, so its headline is there once.
+        let (groups, own): (Vec<_>, Vec<_>) = entries.into_iter().partition(|one| one.is_group());
+        for entry in own.into_iter().chain(groups) {
             let needs = [needs, &self.needs(entry)].concat();
             let name = &entry.text.name;
             if entry.is_group() {
-                let between = if group.is_empty() { "" } else { " · " };
-                let below = format!("{group}{between}{name}");
-                self.collect(&entry.entries, &below, &needs, settings);
+                self.collect(&entry.entries, &below(group, name), &needs, settings);
                 continue;
             }
             let At { section, id: key } = &entry.ini;
