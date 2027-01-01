@@ -635,11 +635,10 @@ fn write(
     if let Some(why) = no_paints.filter(|_| painted) {
         plan.note(why.into());
     }
-    let [for_shapes, for_skins, for_tattoos, for_heights, for_player] = if too_old {
+    let [for_shapes, for_skins, for_heights, for_player] = if too_old {
         [
             "OBody NG, for shapes",
             "OSkin NG, for skins",
-            "A newer Skyrim, for tattoos",
             "A newer Skyrim, for heights",
             "A newer Skyrim, for the shape of your character",
         ]
@@ -647,7 +646,6 @@ fn write(
         [
             "Atrium looks or OBody NG, for shapes",
             "Atrium looks or OSkin NG, for skins",
-            "Atrium looks, for tattoos",
             "Atrium looks, for heights",
             "Atrium looks, for the shape of your character",
         ]
@@ -669,7 +667,8 @@ fn write(
         ),
         (shapes && !engine && !has("OBody.dll"), for_shapes),
         (skins && !engine && !has("OSkin.dll"), for_skins),
-        (painted && !engine, for_tattoos),
+        // A few come with one press, so without them the rest must still work.
+        (painted && !engine && !too_old, "Atrium looks, for tattoos"),
         (rules.heights > 0 && !engine, for_heights),
         (rules.player.is_some() && !engine && !has_menu, for_player),
     ] {
@@ -885,11 +884,15 @@ fn with_commas(count: usize) -> String {
     }
 }
 
-/// Why nobody gets a paint in this game. Our engine leaves them out from 1.7 on.
+/// Why nobody gets a paint in this game. Our engine does not run before 1.6.1170, and leaves them out
+/// from 1.7 on.
 fn no_paints(version: Option<[u32; 3]>, engine: bool) -> Option<&'static str> {
-    let is_new = version.is_some_and(|version| version >= [1, 7, 0]);
+    let version = version?;
     let why = "Skyrim 1.7 gets no tattoos yet, since RaceMenu can crash the game there";
-    (engine && is_new).then_some(why)
+    match version < [1, 6, 1170] {
+        true => Some("Tattoos need Skyrim 1.6.1170 or newer"),
+        false => (engine && version >= [1, 7, 0]).then_some(why),
+    }
 }
 
 /// The engine that came with this program. It goes into the output, so nobody has to install it.

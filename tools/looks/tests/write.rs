@@ -465,9 +465,16 @@ fn the_engine_beside_the_program_goes_with_the_files() {
     assert!(!text.contains(why) && !text.contains("Not there"), "{text}");
     // Only our engine can do these.
     let all = json!({ "name": "All", "paints": ["Leaf"] });
-    let (_, plan) = setup.plan(&json!({ "rules": [all], "heights": true, "player": "Slim" }));
-    let needs = ["A newer Skyrim, for tattoos", "A newer Skyrim, for heights"];
-    assert_eq!(plan["needs"], json!(needs));
+    let (_, plan) = setup.plan(&json!({ "rules": [&all], "heights": true, "player": "Slim" }));
+    assert_eq!(plan["needs"], json!(["A newer Skyrim, for heights"]));
+    // Tattoos come with one press on the page, so they do not stand in the way of the rest.
+    let (_, plan) = setup.plan(&json!({ "rules": [all] }));
+    assert_eq!(plan["needs"], json!([]));
+    let notes = plan["notes"].to_string();
+    assert!(
+        notes.contains("Tattoos need Skyrim 1.6.1170 or newer"),
+        "{notes}"
+    );
 }
 
 #[test]
