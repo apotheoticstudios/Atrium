@@ -358,7 +358,7 @@ type Props = {
   children?: ReactNode
 }
 /** Nobody reads these as words. */
-const SHORT = /\b(hud|ui|npc|fov|fps|xp|mcm)(s?)\b/gi
+const SHORT = /\b(hud|ui|npc|fov|fps|xp|mcm|hdr|lod|dof|osd|ai|id)(s?)\b/gi
 /** Files have names such as `bShowNumbers` or `max_size`, with a letter for the kind before them. */
 export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   // In a save, the ID is its place in the menu.
@@ -368,12 +368,15 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
     /^[a-z]+([A-Z_]|\d+[A-Z_])\w*$|^[A-Z][a-z\d]+[A-Z_]\w*$|^[a-z]{4,}$|^[A-Z][a-z]{2,}\d+$/.test(
       name,
     )
-  if (!isFromFile) return name
-  const words = name
+  // As in `SUMMON_ANY`, and as in `LODObjectGamma` or `NPCsMakeMeals`.
+  const isLoud = /^[A-Z]+(_[A-Z\d]+)+$/.test(name)
+  const startsShort = /^[A-Z]{2,}(s[A-Z]|[a-z]{2})\w*$/.test(name)
+  if (!isFromFile && !isLoud && !startsShort) return name
+  const words = (isLoud ? name.toLowerCase() : name)
     .replace(/^([bfirsu]|str)(?=[A-Z])/, '')
     .replace(/_+/g, ' ')
     .replace(/([a-z]|\d(?=[A-Z][a-z]))(?=[A-Z])/g, '$1 ')
-    .replace(/([A-Z])(?=[A-Z][a-z])/g, '$1 ')
+    .replace(/([A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])(?!Sync)/g, '$1 ')
     .replace(/ [A-Z](?=[a-z])/g, (start) => start.toLowerCase())
     .replace(/([a-z]{3})(?=\d)/g, '$1 ')
     .replace(SHORT, (_, short: string, s: string) => short.toUpperCase() + s)

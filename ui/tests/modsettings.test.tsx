@@ -1718,10 +1718,24 @@ test('names from files become words, and all others stay as they are', () => {
     ...{ max_size: 'Max size', MaxSize: 'Max size', strName: 'Name', enableAE: 'Enable AE' },
     ...{ lines: 'Lines', bHudShow: 'HUD show', show_npcs: 'Show NPCs', Ui_Scale: 'UI scale' },
     ...{ GamepadModifier1: 'Gamepad modifier 1', Slot12: 'Slot 12', iCost1H: 'Cost 1H' },
+    ...{ LODObjectGamma: 'LOD object gamma', NPCsMakeMeals: 'NPCs make meals' },
+    ...{ UILimitVSyncOff: 'UI limit VSync off', SUMMON_ANY_2: 'Summon any 2' },
+    ...{ HdrUIBrightness: 'HDR UI brightness', bUseIDs: 'Use IDs' },
   }
   for (const [name, shown] of Object.entries(words))
     expect(nameOf({ title: name, id: 'x' })).toBe(shown)
-  for (const name of ['Lamp burns', 'Size', 'xp', 'HP', '$KEY', 'Größe', 'iDrops:Main', 'V1'])
+  for (const name of [
+    'Lamp burns',
+    'Size',
+    'xp',
+    'HP',
+    'NPCs',
+    'AI',
+    '$KEY',
+    'Größe',
+    'iDrops:Main',
+    'V1',
+  ])
     expect(nameOf({ title: name, id: 'x' })).toBe(name)
   expect(nameOf({ title: '', id: 'bOn' })).toBe('On')
   expect(nameOf({ title: 'Show lamps:', id: 'x' })).toBe('Show lamps')
