@@ -458,7 +458,7 @@ impl Game {
         meshes.filter(|mesh| !mesh.is_empty()).collect()
     }
 
-    /// The paths of all meshes of a piece, whoever they are for.
+    /// The paths of all meshes of a piece, whoever they are for. None that only child races have.
     pub fn all_meshes(&self, armor: &Armor) -> Vec<&str> {
         let addons = armor
             .addons
@@ -467,6 +467,8 @@ impl Game {
                 Some(Record::Addon(addon)) => Some(addon),
                 _ => None,
             });
+        let is_child = |id: &Id| self.race(*id).is_some_and(|race| self.is_child_race(race));
+        let addons = addons.filter(|a| a.races.is_empty() || !a.races.iter().all(is_child));
         let meshes = addons.flat_map(|addon| [addon.of(false).0, addon.of(true).0]);
         meshes.filter(|mesh| !mesh.is_empty()).collect()
     }

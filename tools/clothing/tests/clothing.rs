@@ -6290,6 +6290,52 @@ fn a_town_has_a_rule_of_its_own() {
 }
 
 #[test]
+fn says_what_the_things_of_a_mesh_are_called() {
+    let own = 0x0100_0000;
+    let mesh = |id: u32, race: u32, file: &str| {
+        let fields = [link("RNAM", race), text("MOD2", file)];
+        (own + id, fields.to_vec())
+    };
+    let addons = [
+        mesh(0x900, NORD, "Meshes/Armor\\Iron_1.NIF"),
+        mesh(0x901, NORD, "clothes\\ring.nif"),
+        mesh(0x902, CHILD, "clothes\\small_1.nif"),
+        mesh(
+            0x903,
+            NORD,
+            "actors\\character\\character assets\\malebody_1.nif",
+        ),
+    ];
+    let things = [
+        (0x800, "Iron Mail of Health", 0x900, true),
+        (0x801, "Iron Mail", 0x900, false),
+        (0x802, "Iron Mail Again", 0x900, false),
+        (0x803, "Ring", 0x901, false),
+        (0x804, "Tunic", 0x902, false),
+        (0x805, "Skin", 0x903, false),
+        (0x806, "", 0x901, false),
+    ];
+    let mut mod_ = Made::new(0, &["Skyrim.esm"]);
+    for (id, fields) in addons {
+        mod_ = mod_.record("ARMA", id, "", &fields);
+    }
+    for (id, name, mesh, magic) in things {
+        let mut fields = vec![
+            text("FULL", name),
+            link("BOD2", 0x4),
+            link("MODL", own + mesh),
+        ];
+        fields.extend(magic.then(|| link("EITM", 0x123)));
+        mod_ = mod_.record("ARMO", own + id, "", &fields);
+    }
+    let folder = Folder::new("clothing-names");
+    folder.plugins(&[("Skyrim.esm", world().bytes()), ("Mod.esp", mod_.bytes())]);
+    let names = run(&folder, "names", None).unwrap();
+    let wanted = json!({"meshes\\armor\\iron": "Iron Mail", "meshes\\clothes\\ring": "Ring"});
+    assert_eq!(names, wanted);
+}
+
+#[test]
 fn a_mod_whose_name_others_cannot_read_gives_nothing() {
     let own = 0x0100_0000;
     let things: [Wear; 3] = [

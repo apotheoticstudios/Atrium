@@ -16,6 +16,7 @@ mod leaders;
 mod made_nif;
 mod mesh;
 mod model;
+mod names;
 mod person;
 mod picture;
 mod played;
@@ -42,6 +43,7 @@ use std::{env, fs, io};
 
 const HELP: &str = "\
 atrium-clothing choices <Data folder> <plugins.txt>
+atrium-clothing names   <Data folder> <plugins.txt>
 atrium-clothing check   <Data folder> <plugins.txt>
 atrium-clothing why     <Data folder> <plugins.txt> <NPC>
 atrium-clothing plan    <Data folder> <plugins.txt> <rules.json>
@@ -51,15 +53,16 @@ atrium-clothing model   <Data folder> <plugins.txt> <men|women> <outfit or piece
 atrium-clothing played  <po3_SpellPerkItemDistributor.log>
 
 --over <file>  Files that are not deployed yet and count instead of those in Data, for `choices`,
-               `why`, `plan`, `write`, `picture` and `model`. Each line has the path in Data, a
-               tab, and where the file is, or nothing if it will be gone.
+               `names`, `why`, `plan`, `write`, `picture` and `model`. Each line has the path in
+               Data, a tab, and where the file is, or nothing if it will be gone.
 --colours <file>  Where `plan` and `write` keep the colours of clothes that they combine, and how much
                clothes cover, so that the next time is faster. It need not be there.
 
 `choices` prints what a rule can name: groups of people, types of clothes, mods with clothes, outfits,
 pieces, factions, races, NPCs and plugins. In the rules, `general` says how many of 100 women and men
-wear each type, for all whom no rule is about. `plan` prints who
-gets what, who does not and why, and changes nothing. `write` prints the same and writes the
+wear each type, for all whom no rule is about. `names` prints what the things of each mesh are
+called in the game, by the path of the mesh without its ending. `plan` prints who gets what, who
+does not and why, and changes nothing. `write` prints the same and writes the
 files for SPID into the output folder. If a rule combines single pieces, a small plugin with the
 outfits comes with them. `check` prints which rules of all mods do nothing: files
 of SPID, KID, Base Object Swapper, AnimObject Swapper, Crafting Recipe Distributor and SkyPatcher.
@@ -130,7 +133,7 @@ fn run(args: &[&str]) -> Result<String, String> {
     }
     let (check, why) = (args.first() == Some(&"check"), args.first() == Some(&"why"));
     let (data, plugins, rules, output) = match *args {
-        ["choices" | "check", data, plugins] | ["why", data, plugins, _] => {
+        ["choices" | "names" | "check", data, plugins] | ["why", data, plugins, _] => {
             (data, plugins, None, None)
         }
         ["plan", data, plugins, rules] => (data, plugins, Some(rules), None),
@@ -144,6 +147,9 @@ fn run(args: &[&str]) -> Result<String, String> {
     if game.plugins.is_empty() {
         // An empty file would replace the one that is there.
         return Err("There is no active plugin in the Data folder.".into());
+    }
+    if args[0] == "names" {
+        return json(&names::names(&game));
     }
     if check {
         return json(&check::check(&game, &data.folder).map_err(error(&data.folder))?);

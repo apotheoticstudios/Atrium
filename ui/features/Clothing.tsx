@@ -1816,13 +1816,15 @@ export function Clothing({
                 title="Mods that dress nobody"
                 about="They have a list of who wears what, but none of the clothes in it are here."
               >
-                <ul className="at-facts">
+                <ul className="at-facts problems">
                   {lost.map(({ name, title = name, needs, found = [] }) => (
                     <li key={name}>
-                      <span className="t-body">{title}</span>
-                      <span className="t-small muted">
-                        {needs.length ? whereIs(needs, found) : 'No mod that is on has them'}
-                      </span>
+                      <div>
+                        <span className="t-body">{title}</span>
+                        <span className="t-small muted">
+                          {needs.length ? whereIs(needs, found) : 'No mod that is on has them'}
+                        </span>
+                      </div>
                     </li>
                   ))}
                 </ul>

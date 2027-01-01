@@ -72,7 +72,7 @@ impl Meshes {
 }
 
 /// The outfit builder names a mesh without what stands for thin and heavy people.
-fn key(mesh: &str) -> String {
+pub fn key(mesh: &str) -> String {
     let mesh = below_meshes(mesh);
     let mesh = mesh.strip_suffix(".nif").unwrap_or(&mesh);
     let name = ["_0", "_1"].iter().find_map(|end| mesh.strip_suffix(end));

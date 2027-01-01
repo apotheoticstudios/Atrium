@@ -103,6 +103,10 @@ fn main() {
             fs::write(colours, "{}").unwrap();
             write(&active, &args[3], Path::new(&args[4]))
         }
+        "names" => {
+            let mesh = |name: &&str| (format!("meshes\\{}", name.to_lowercase()), json!("Gown"));
+            active.iter().map(mesh).collect()
+        }
         "why" => {
             let id = adult(&args[3]);
             // Its own file counts like those of other mods.

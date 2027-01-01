@@ -198,6 +198,7 @@ Files: `src/file.rs` the bytes, `src/order.rs` the load order, `src/record.rs` t
 
 ```
 cargo run -p atrium-clothing -- choices <Data folder> <plugins.txt>
+cargo run -p atrium-clothing -- names   <Data folder> <plugins.txt>
 cargo run -p atrium-clothing -- plan    <Data folder> <plugins.txt> <rules.json>
 cargo run -p atrium-clothing -- write   <Data folder> <plugins.txt> <rules.json> <output folder>
 cargo run -p atrium-clothing -- why     <Data folder> <plugins.txt> <NPC>
@@ -207,7 +208,7 @@ cargo run -p atrium-clothing -- model   <Data folder> <plugins.txt> <men|women> 
 cargo run -p atrium-clothing -- played  <po3_SpellPerkItemDistributor.log>
 ```
 
-All print JSON, for a page in Atrium. `choices` lists what a rule can name: groups of people, mods with something to wear, outfits with their pieces, single pieces and weapons with their `place`, factions, races, NPCs, plugins. `plan` changes nothing
+All print JSON, for a page in Atrium. `names` is for the outfit builder: what the things of each mesh are called in the game, such as `"meshes\\armor\\iron": "Iron Mail"`, without `_0`, `_1` and `.nif`. `choices` lists what a rule can name: groups of people, mods with something to wear, outfits with their pieces, single pieces and weapons with their `place`, factions, races, NPCs, plugins. `plan` changes nothing
 and says who gets what (`npcs`), who keeps what they have and why (`not`), how many of a group only change because the game makes them from others (`as_picked`), what is wrong with rules and plugins (`problems`), each piece of what they get (`looks`), and how many are left out as
 children (`left_out`). `write` does the same and writes the files for SPID into the output folder, which becomes a mod. The rules, from top to bottom:
 
@@ -262,7 +263,7 @@ children (`left_out`). `write` does the same and writes the files for SPID into 
 - **`groups` are names for people that everybody knows**, such as "Guards", "Priests" or "Townspeople", so nobody has to look for factions. They are in `src/groups.rs`. New towns of mods belong to the townspeople if their faction is called like those of the game.
   `groups` in `choices` has those that are in this game, with the number of NPCs, each only in the first one that fits. The more special ones come first, and rules should stand in this order, because an innkeeper is also one of the townspeople. A rule for the townspeople alone also needs `"except": { "groups": [...] }` with those before them.
 - **`outfits` and `sleep_outfits` can name a whole mod**: all its outfits that have something for the body. It has the same chance as one single outfit in the list, or a mod with 300 of them would win nearly always.
-  `mods` in `choices` says for each mod how many `outfits` and single `pieces` it has, if there is something for the body among the pieces (`has_body`), if men get nothing of it (`only_women`), and how many people wear something of it already or may (`worn`), also because of the rules of others. With 0 there, a mod is installed but nobody ever wears its clothes.
+  `mods` in `choices` says for each mod how many `outfits` and single `pieces` it has, if there is something for the body among the pieces (`has_body`), if men get nothing of it (`only_women`), and how many people wear something of it already or may (`worn`), also because of the rules of others. With 0 there, a mod is installed but nobody ever wears its clothes. `unreadable` is there if the name of its file has special letters: SPID cannot read it, and Skyrim reads it differently in our plugin, so nobody gets its clothes.
   `idle` in `choices` has the files for SPID of other mods that dress nobody, because all outfits in them are not there. `needs` are the plugins with those outfits, if the file says which ones. The window shows them on the page Your mods, and Atrium adds `found`: the mod in the library that has each of these plugins, and if it is on.
 - **`mods` with `kinds` lets the tool choose by itself.** `"*"` is all mods with clothes that nobody wears yet, so a new mod needs no new rule. The first type in the list that the mods have counts. Without `kinds`, everybody stays with the type of clothes that they wear now, only from these mods. Outfits and single pieces both count, as with `outfits` and `combine`.
   `everyone` in `choices` has ready rules for all 19 groups. The window uses them for a group with a choice of its own.
