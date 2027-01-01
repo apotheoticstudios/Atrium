@@ -15,7 +15,8 @@
       "title": "Atrium",
       "width": 1280, "height": 820, "minWidth": 880, "minHeight": 620,
       "center": true, "preventOverflow": true,
-      "backgroundColor": "#141619", "dragDropEnabled": true
+      "backgroundColor": "#141619", "dragDropEnabled": true,
+      "browserAcceleratorKeys": false
     }],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data: asset: https://staticdelivery.nexusmods.com https://images.nexusmods.com https://media.nexusmods.com; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"

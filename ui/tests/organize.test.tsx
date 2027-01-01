@@ -293,3 +293,33 @@ test('Conflicts shows which mod wins the files that are inside archives', async 
   await press('Open Plugins')
   expect(query('nav a[href="#plugins"]').getAttribute('aria-current')).toBe('page')
 })
+
+test('Ctrl+F goes to the search of the page, or of the window in front of it', async () => {
+  await three()
+  await mount()
+  await visit('mods')
+  // Browse stays behind the other pages, with its own search.
+  const behind = document.createElement('div')
+  behind.hidden = true
+  behind.innerHTML = '<input type="search">'
+  document.body.prepend(behind)
+  const find = () => key(document.activeElement!, 'f', { ctrlKey: true })
+  // The page behind a window is out of reach.
+  await menuOf('Snow')
+  await press('New section above')
+  const name = field('Name')
+  await act(async () => name.focus())
+  await find()
+  expect(document.activeElement).toBe(name)
+  await press('Cancel')
+
+  await find()
+  const search = query<HTMLInputElement>('.at-modlist [type=search]')
+  expect(document.activeElement).toBe(search)
+  await type(search, 'Oak')
+  await act(async () => query('nav a').focus())
+  await find()
+  // Whoever types now looks for something else.
+  expect([search.selectionStart, search.selectionEnd]).toEqual([0, 3])
+  behind.remove()
+})

@@ -654,7 +654,7 @@ export function ModSettings({
     setRefused(new Map())
   }
   const shortcut = useRef((_: KeyboardEvent) => {})
-  // As everywhere: Ctrl+F searches, Ctrl+S saves, and Ctrl+Z takes back one change after the other.
+  // Ctrl+S saves, and Ctrl+Z takes back one change after the other.
   shortcut.current = (e) => {
     const at = document.activeElement as HTMLElement
     const isOver = at.closest('dialog:not(.at-bench)')
@@ -662,17 +662,12 @@ export function ModSettings({
     const key = e.key.toLowerCase()
     // A text that somebody types has its own.
     if (key === 'z' && at.matches('input:not([type=range], [type=color])')) return
-    if (!['f', 's', 'z'].includes(key)) return
+    if (!['s', 'z'].includes(key)) return
     e.preventDefault()
-    const bench = document.querySelector('.at-bench')!
-    if (key === 'f') {
-      const search = bench.querySelector<HTMLInputElement>('nav [type=search]')
-      search?.focus()
-      search?.select()
-    } else if (key === 's') {
+    if (key === 's') {
       // What is typed counts when the field is left.
       flushSync(() => at.blur())
-      bench.querySelector<HTMLButtonElement>('footer .primary')?.click()
+      document.querySelector<HTMLButtonElement>('.at-bench footer .primary')?.click()
       at.focus({ preventScroll: true })
     } else {
       const last = state ? undefined : past.current.pop()

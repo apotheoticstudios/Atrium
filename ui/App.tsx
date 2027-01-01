@@ -933,6 +933,23 @@ export function App(props: AppProps) {
     return () => document.removeEventListener('keydown', press)
   }, [page])
 
+  // Ctrl+F goes to the search of what is open, since the one of the browser is off.
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => {
+      const searches =
+        (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f'
+      if (!searches || e.defaultPrevented) return
+      e.preventDefault()
+      const top = [...document.querySelectorAll('dialog')].at(-1) ?? document
+      const all = top.querySelectorAll<HTMLInputElement>('[type=search]')
+      const search = [...all].find((one) => !one.closest('[hidden]'))
+      search?.focus()
+      search?.select()
+    }
+    document.addEventListener('keydown', press)
+    return () => document.removeEventListener('keydown', press)
+  }, [])
+
   // A button that is off while it works loses the focus, and gets it back afterwards.
   useEffect(() => {
     let last: Element | null = null
