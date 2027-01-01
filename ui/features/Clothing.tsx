@@ -343,12 +343,13 @@ export function Clothing({
     return all
   }
   const gives = (mod: ClothingMod) => closets.get(mod.name)!.counts.size > 0
-  const isNew = (mod: ClothingMod) => !mod.worn || !!all.also?.includes(mod.name)
+  const isNew = ({ name, worn, not_for_adults }: ClothingMod) =>
+    !not_for_adults && (!worn || !!all.also?.includes(name))
   const fresh = mods.filter((mod) => isNew(mod) && gives(mod))
   const unworn = fresh.filter((mod) => !mod.worn).length
   const used = mods.filter(({ name }) => clothes[name] !== null)
   /** Mods that dress some people by themselves. All others can have their clothes too. */
-  const partly = used.filter((mod) => mod.worn > 0 && gives(mod))
+  const partly = used.filter((mod) => mod.worn > 0 && !mod.not_for_adults && gives(mod))
   const closed = partly.filter((mod) => !isNew(mod))
   const setAlso = (some: ClothingMod[], on: boolean) => {
     const names = some.map(({ name }) => name)
@@ -1815,7 +1816,7 @@ export function Clothing({
           own(one)
         ) : mod ? (
           <>
-            {mod.worn > 0 && gives(mod) && clothes[mod.name] !== null && (
+            {partly.includes(mod) && (
               <Part
                 title="For all others too"
                 about={`The mod itself gives its clothes to ${people(mod.worn)}. If this is on, all others can get them too.`}
@@ -1987,7 +1988,7 @@ export function Clothing({
     const isAsked = ({ kind }: Shown) => !takes(types, kind!.split('/')[0]!, kind!)
     const isCounted = dressed > 0 && !looking
     /** All others get nothing of it. */
-    const isOnly = isCounted && !worn && !isNew(mod)
+    const isOnly = isCounted && !worn && partly.includes(mod) && !isNew(mod)
     const more = [
       skimpy && `${skimpy.toLocaleString('en-US')} skimpy`,
       modern && `${modern.toLocaleString('en-US')} modern`,
@@ -2001,13 +2002,15 @@ export function Clothing({
             <Icon name="people" />
             {worn
               ? `For ${people(worn)}`
-              : isOnly
-                ? `Only ${people(mod.worn)} may wear it, because of the mod itself`
-                : owners.length && !owners.includes(undefined)
-                  ? `Made for ${list(owners.map(String))}, who wear something else`
-                  : outfits.length && outfits.every(isAsked)
-                    ? 'Nobody gets it until you choose it'
-                    : 'Nobody gets it'}
+              : mod.not_for_adults
+                ? 'Made for children or very small people, so nobody else gets it'
+                : isOnly
+                  ? `Only ${people(mod.worn)} may wear it, because of the mod itself`
+                  : owners.length && !owners.includes(undefined)
+                    ? `Made for ${list(owners.map(String))}, who wear something else`
+                    : outfits.length && outfits.every(isAsked)
+                      ? 'Nobody gets it until you choose it'
+                      : 'Nobody gets it'}
           </span>
         )}
         {amounts(mod).map(([kind, name, n]) => (

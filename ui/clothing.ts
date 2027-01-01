@@ -72,6 +72,8 @@ export type ClothingMod = {
   game: boolean
   /** How many people wear something of it without these rules. */
   worn: number
+  /** Somebody who may be a child, or is very small, wears something of it, so nobody else gets it. */
+  not_for_adults?: boolean
   /** What it has of each type, also gloves and hats. */
   clothes: Record<Kind, Garment[]>
   /** Why others have no type. Nobody gets these by themselves. */

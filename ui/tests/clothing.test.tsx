@@ -1078,7 +1078,10 @@ test('clothes can be turned around in 3D, and without it the picture stays', asy
 
 test('clothes that some people wear already can be for all others too', async () => {
   const [shop] = SHOP.mods
-  const sent = await made(() => ({ ...SHOP, mods: [{ ...shop!, worn: 2 }] }))
+  // What a child wears is never for others.
+  const small = { ...shop!, name: 'Small.esp', worn: 1, not_for_adults: true }
+  const mods = [{ ...shop!, worn: 2 }, small]
+  const sent = await made(() => ({ ...SHOP, mods }))
   expect(text('.at-bench')).toContain('All others can too.')
   await press('Dress everyone')
   await looked()

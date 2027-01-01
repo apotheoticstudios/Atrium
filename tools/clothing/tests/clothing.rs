@@ -4028,16 +4028,31 @@ fn a_rule_of_ones_own_beside_everyone_changes_nobody_else() {
 fn a_mod_that_somebody_wears_can_be_for_all_others_too() {
     let folder = city_with("also", &[]);
     let rules = everyone(&folder);
-    let wearers = |also: Value| {
+    let wearers = |folder: &Folder, also: Value| {
         let rules = json!({"rules": rules, "also": also});
-        let all = looks(&run(&folder, "plan", Some(rules)).unwrap());
+        let all = looks(&run(folder, "plan", Some(rules)).unwrap());
         let all = all.into_iter().filter(|look| look.2 == ["Set"]);
         all.map(|look| look.0).collect::<Vec<_>>()
     };
-    assert_eq!(wearers(json!([])), [""; 0]);
+    assert_eq!(wearers(&folder, json!([])), [""; 0]);
     // One that is gone does no harm.
     let both = json!(["used.esp", "Gone.esp"]);
-    assert_eq!(wearers(both), ["Farmer", "Porter"]);
+    assert_eq!(wearers(&folder, both.clone()), ["Farmer", "Porter"]);
+
+    // Never if a child has something of it.
+    let own = 0x0200_0000;
+    let kid = Made::new(LIGHT, &["Skyrim.esm", "Used.esp"]);
+    let kid = kid.npc(own | 0xB90, "Kid", CHILD, &[link("DOFT", 0x0100_0E00)]);
+    let folder = city_with("also-child", &[("Kid.esp", kid.bytes())]);
+    assert_eq!(wearers(&folder, both), [""; 0]);
+    let choices = run(&folder, "choices", None).unwrap();
+    let mods = choices["mods"].as_array().unwrap();
+    let used = mods.iter().find(|one| one["name"] == "Used.esp").unwrap();
+    assert_eq!(
+        (&used["worn"], &used["not_for_adults"]),
+        (&json!(1), &json!(true))
+    );
+    assert_eq!(mods[0]["not_for_adults"], Value::Null);
 }
 
 #[test]

@@ -409,25 +409,31 @@ impl<'a> Survey<'a> {
             Some((seen, worn))
         });
         let (people, worn): (Vec<_>, Vec<_>) = seen.into_iter().flatten().unzip();
-        // Nobody else gets what a mod made for somebody who may be a child, or is very small.
-        let theirs = game.left_out().flat_map(|one| one.things);
-        let theirs = theirs.flat_map(|id| choices::homes(game, id));
-        // A mod whose only people are like that made all its clothes for them.
-        let home = |id| game.home(id).map(|plugin| &*plugin.name);
-        let of_adults: HashSet<_> = game.adults().filter_map(|npc| home(npc.id)).collect();
-        let alone = game.left_out().filter_map(|one| home(one.id));
-        let theirs = theirs.chain(alone.filter(|name| !of_adults.contains(name)));
         Self {
             people,
-            worn: worn.into_iter().flatten().chain(theirs).collect(),
+            worn: worn.into_iter().flatten().collect(),
         }
     }
 }
 
+/// The plugins with something that somebody wears who may be a child, or is very small. Nobody else
+/// gets what was made for them, whatever the user says about the mods that count as new.
+pub fn not_for_adults(game: &Game) -> HashSet<&str> {
+    let theirs = game.left_out().flat_map(|one| one.things);
+    let theirs = theirs.flat_map(|id| choices::homes(game, id));
+    // A mod whose only people are like that made all its clothes for them.
+    let home = |id| game.home(id).map(|plugin| &*plugin.name);
+    let of_adults: HashSet<_> = game.adults().filter_map(|npc| home(npc.id)).collect();
+    let alone = game.left_out().filter_map(|one| home(one.id));
+    let alone = alone.filter(|name| !of_adults.contains(name));
+    theirs.chain(alone).collect()
+}
+
 /// The mods with clothes of which nobody wears anything, not even because of the rules of others.
-/// What is in `also` counts in any case.
+/// What is in `also` counts too, but never what is not for adults.
 fn unworn(game: &Game, survey: &Survey, kinds: &Kinds, also: &[String]) -> Vec<String> {
     let names = game.plugins.iter().map(|plugin| &plugin.name);
+    let not_for_adults = not_for_adults(game);
     let has_clothes = |stock: &Stock| {
         let mut all = [&stock.outfits, &stock.bodies, &stock.parts].into_iter();
         all.any(|things| !things.is_empty())
@@ -435,6 +441,7 @@ fn unworn(game: &Game, survey: &Survey, kinds: &Kinds, also: &[String]) -> Vec<S
     names
         .filter(|name| !OF_THE_GAME.iter().any(|one| same(one, name)))
         .filter(|name| kinds.stock(name).is_some_and(has_clothes))
+        .filter(|name| !not_for_adults.contains(&***name))
         .filter(|name| !survey.worn.contains(&***name) || also.iter().any(|one| same(one, name)))
         .cloned()
         .collect()

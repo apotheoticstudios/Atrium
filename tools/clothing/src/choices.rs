@@ -1,6 +1,6 @@
 //! What the user can choose from: people, and what they can wear.
 use crate::combine::{BODY, PLUGIN, is_ours, to_combine};
-use crate::everyone::{everyone, for_town};
+use crate::everyone::{everyone, for_town, not_for_adults};
 use crate::groups::{GROUPS, TOWNS};
 use crate::kinds::{For, Kind, Kinds, OF_THE_GAME, is_clothes, is_for_people};
 use crate::person::{Adults, Person, same, several_records};
@@ -144,6 +144,10 @@ struct Mod {
     common: BTreeMap<Kind, usize>,
     /// How many things are no clothes, such as bodies, hair and what mods need for their work.
     left_out: usize,
+    /// Somebody who may be a child, or is very small, wears something of it. Nobody else gets it by
+    /// itself.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    not_for_adults: bool,
     /// Nobody can get its clothes, because neither SPID nor our plugin can name it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unreadable: bool,
@@ -440,6 +444,7 @@ fn mods(
     worn: &HashMap<&str, usize>,
 ) -> Vec<Mod> {
     let races: Vec<_> = races.keys().filter_map(|id| game.race(*id)).collect();
+    let not_for_adults = not_for_adults(game);
     // Not for horses and dogs.
     let mut pieces: HashMap<&str, Vec<&Armor>> = HashMap::new();
     for armor in game.armors() {
@@ -533,6 +538,7 @@ fn mods(
             has_body,
             only_women: !pieces.is_empty() && decide.all(|armor| only_women(armor)),
             worn: worn.get(name).copied().unwrap_or(0),
+            not_for_adults: !is_own && not_for_adults.contains(name),
             clothes,
             unsorted,
             creatures: names(&mut stock.creatures.iter()),
