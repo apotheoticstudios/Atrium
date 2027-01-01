@@ -3,15 +3,17 @@
 use crate::{
     check, clothing,
     deployment::free,
+    folders,
     helper::Helper,
+    journal::retry,
     library, logs,
     path_key::{fold, plain_path},
-    preview::{at_top, data_path, Analysis, Winners},
+    preview::{self, at_top, data_path, Analysis, Winners},
     priority,
     profile_data::{self, Group},
     read_rows,
     runs::{is_clutter, made_from, Gathered, Made, MADE},
-    unpack::{self, threads, Room},
+    unpack::{self, threads},
     update, Failure, Progress, Result, Row, Store, Target,
 };
 use rusqlite::params;
@@ -200,12 +202,10 @@ impl Store {
         let made = earlier.map(|id| self.0.query_row(sql, [id], |r| r.get(0)));
         let made: Option<Option<i64>> = made.transpose()?;
         all.rest.insert("earlier".into(), json!(made.flatten()));
-        // The library has each file once, and the folder has those of the last build again.
-        let sql = "SELECT TOTAL(bytes)+(SELECT TOTAL(bytes) FROM variant_files WHERE variant_id=?2)
-            FROM (SELECT DISTINCT f.digest,f.bytes FROM variant_files f JOIN archives a USING(variant_id)
-                WHERE a.filename=?1)";
-        let args = params![made_from(SUBJECT), ready.on];
-        let bytes: f64 = self.0.query_row(sql, args, |r| r.get(0))?;
+        // The library has each file once, and the folder has the same ones, see `share_outfits`.
+        let sql = "SELECT TOTAL(bytes) FROM (SELECT DISTINCT f.digest,f.bytes
+            FROM variant_files f JOIN archives a USING(variant_id) WHERE a.filename=?1)";
+        let bytes: f64 = self.0.query_row(sql, [made_from(SUBJECT)], |r| r.get(0))?;
         all.rest.insert("bytes".into(), json!(bytes as u64));
         all.rest
             .insert("hidden".into(), json!(self.hidden(target, &ready)?));
@@ -352,7 +352,10 @@ impl Store {
 
     /// Says what the next `keep_outfits` is made of.
     pub(crate) fn note_outfits(&self, target: &Target, list: &str, reads: &str) -> Result<()> {
-        fs::write(self.outfits_folder(target)?.join(LIST), list)?;
+        let file = self.outfits_folder(target)?.join(LIST);
+        // The library can have the last one.
+        gone(fs::remove_file(&file))?;
+        fs::write(file, list)?;
         self.saw(&target.id, &update::OWN[0], Some(reads), None)
     }
 
@@ -386,6 +389,7 @@ impl Store {
                 }
             }
         }
+        preview::recall(&self.2);
         let kept = self.keep_files(target, SUBJECT, files, &mut progress)?;
         if let Some(last) = last.filter(|last| built && Some(&**last) != kept.on()) {
             fs::write(folder.join(BEFORE), last)?;
@@ -394,12 +398,77 @@ impl Store {
         let sql = "UPDATE seen SET variant_id=?3 WHERE profile_id=?1 AND kind=?2";
         let args = params![target.id, update::OWN[0].kind, kept.on()];
         self.0.execute(sql, args)?;
+        // The outfits are safe, so a problem here only means that they take up space twice, or old
+        // ones for longer.
+        let id = kept.on().unwrap_or_default();
+        if let Err(failure) = self.share_outfits(&folder, id, &mut progress) {
+            logs::error(format!("Outfits: {}", failure.message));
+        }
+        preview::remember(&self.2);
         drop(guard);
-        // The outfits are safe, so a problem here only means that old ones take up space for longer.
         if let Err(failure) = self.tidy_outfits() {
             logs::error(format!("Old outfits: {}", failure.message));
         }
         Ok(kept)
+    }
+
+    /// The files of a version, in the library and in the folder. The last one says whether both can
+    /// be one file: what an archive has too is also linked into the game, where programs write.
+    fn files_of(&self, folder: &Path, id: &str) -> Result<Vec<(PathBuf, PathBuf, bool)>> {
+        let sql = "SELECT digest,display_path FROM variant_files WHERE variant_id=?1";
+        let mut find = self.0.prepare(sql)?;
+        let all = find.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        // Hundreds of them can hold the same.
+        let mut known = HashMap::new();
+        let all = all.map(|file| {
+            let (digest, path): (String, String) = file?;
+            let blob = library::object(&self.1, &digest, false)?;
+            let shared = match known.get(&digest) {
+                Some(shared) => *shared,
+                None => !self.is_restorable(&digest)?,
+            };
+            known.insert(digest, shared);
+            Ok((blob, folder.join(path), shared))
+        });
+        all.collect()
+    }
+
+    /// Has the library and the folder of the program hold the files of this version only once. Both
+    /// programs make new files and never write into these, and a mark keeps all others from it.
+    fn share_outfits(
+        &self,
+        folder: &Path,
+        id: &str,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<()> {
+        let mut all = self.files_of(folder, id)?;
+        all.retain(|(_, _, shared)| *shared);
+        let share = |(blob, file, _): &(PathBuf, PathBuf, bool)| -> std::io::Result<()> {
+            if preview::is_linked(blob, file) {
+                if !blob.metadata()?.permissions().readonly() {
+                    folders::mark(blob)?;
+                }
+                return Ok(());
+            }
+            // With this ending it never gets into a mod.
+            let mut beside = file.clone().into_os_string();
+            beside.push(".tmp");
+            let _ = fs::remove_file(&beside);
+            preview::keeping(blob, || {
+                folders::add_name(blob, beside.as_ref(), true)?;
+                // Windows does not put it in the place of one with the mark.
+                retry(|| fs::remove_file(file))?;
+                retry(|| fs::rename(&beside, file))
+            })
+        };
+        // One that stays a copy, since something uses it or has too many names, stops no other.
+        let share = |one: &_| Ok(share(one).err());
+        let failed = threads::look(&all, share, "Indexing files", progress)?;
+        failed
+            .into_iter()
+            .flatten()
+            .next()
+            .map_or(Ok(()), |error| Err(error.into()))
     }
 
     /// Puts the build before the last one back, and says what the user had decided for it. Its files
@@ -417,23 +486,10 @@ impl Store {
         let id = self.build_before(&folder, on)?.ok_or(NO_EARLIER)?;
         let record = fs::read(record(&folder, &id))?;
         let guard = library::wait(&self.1, &mut progress)?;
-        let files = {
-            let sql = "SELECT digest,display_path,bytes FROM variant_files WHERE variant_id=?1";
-            let mut find = self.0.prepare(sql)?;
-            let all = find.query_map([&id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?))
-            })?;
-            all.collect::<rusqlite::Result<Vec<(_, _, u64)>>>()?
-        };
-        let mut copies = Vec::new();
-        for (digest, path, _) in &files {
-            let blob = library::object(&self.1, digest, false)?;
-            if !blob.is_file() {
-                return Err(NO_EARLIER);
-            }
-            copies.push((blob, folder.join(path)));
+        let files = self.files_of(&folder, &id)?;
+        if !files.iter().all(|(blob, ..)| blob.is_file()) {
+            return Err(NO_EARLIER);
         }
-        let _room = Room::new(&folder, files.iter().map(|(_, _, bytes)| bytes).sum())?;
         leave(&folder)?;
         // If this ends too early, nobody knows what is in the folder, and a build makes it all again.
         gone(fs::remove_file(folder.join(RECORD)))?;
@@ -443,13 +499,16 @@ impl Store {
                 fs::remove_dir_all(entry.path())?;
             }
         }
-        let copy = |(blob, file): &(PathBuf, PathBuf)| {
+        let bring = |(blob, file, shared): &(PathBuf, PathBuf, bool)| {
             fs::create_dir_all(file.parent().unwrap_or(&folder))?;
-            // BodySlide has to write into it later, so it gets nothing else from the library.
-            std::io::copy(&mut File::open(blob)?, &mut File::create(file)?)?;
+            gone(fs::remove_file(file))?;
+            // Not every drive can give a file two names.
+            if !shared || folders::add_name(blob, file, true).is_err() {
+                std::io::copy(&mut File::open(blob)?, &mut File::create_new(file)?)?;
+            }
             Ok(())
         };
-        threads::look(&copies, copy, "Copying files", &mut progress)?;
+        threads::look(&files, bring, "Copying files", &mut progress)?;
         drop(guard);
         fs::write(folder.join(RECORD), record)?;
         // The user wants these, whatever has changed since then.
@@ -532,6 +591,7 @@ impl Store {
                 time: crate::events::now(),
                 asked: false,
                 game: false,
+                stays: subject == SUBJECT,
             };
             let done = self.make_version(from, files, Some(target), progress)?;
             kept.made = match last {
@@ -755,6 +815,8 @@ mod tests {
         },
         Action,
     };
+
+    use sha2::{Digest, Sha256};
 
     const IRON: &str = "meshes/iron/robe_1.nif";
     const SILK: &str = "meshes/silk/robe_1.nif";
@@ -1002,6 +1064,86 @@ mod tests {
         assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], false);
     }
 
+    /// How many files of the last build the library and the folder share, and how many there are. All
+    /// files of the library still have to be what their names say.
+    fn shared(world: &World) -> (usize, usize) {
+        for blob in fs::read_dir(world.store.1.join("blobs")).unwrap() {
+            let blob = blob.unwrap();
+            let digest = unpack::hex(Sha256::new_with_prefix(fs::read(blob.path()).unwrap()));
+            assert_eq!(blob.file_name().to_string_lossy(), digest);
+        }
+        let folder = world.store.outfits_folder(&world.target()).unwrap();
+        let (_, last) = world
+            .store
+            .last_made(&world.rows, SUBJECT)
+            .unwrap()
+            .unwrap();
+        let files = world.store.files_of(&folder, &last.variant_id).unwrap();
+        let same = files.iter().filter(|(blob, file, _)| {
+            let marked = fs::metadata(blob).unwrap().permissions().readonly();
+            preview::is_linked(blob, file) && marked
+        });
+        (same.count(), files.len())
+    }
+
+    #[test]
+    fn a_build_takes_its_space_once_and_the_library_stays_as_it_is() {
+        let mut world = world();
+        build(&world, &["Mine"]).unwrap();
+        keep(&mut world);
+        // Two meshes and the list.
+        assert_eq!(shared(&world), (3, 3));
+        // In the game they are others, since programs write there.
+        deploy(&mut world);
+        fs::write(data(&world).join(IRON), "by a program").unwrap();
+        assert_eq!(shared(&world), (3, 3));
+        fs::write(data(&world).join(IRON), "Mine: iron").unwrap();
+
+        // The folder of an older Atrium has copies. They go without a build too, and nothing changes.
+        let folder = world.store.outfits_folder(&world.target()).unwrap();
+        let apart = |world: &World| {
+            for file in [IRON, SILK, LIST].map(|file| folder.join(file)) {
+                let own = fs::read(&file).unwrap();
+                fs::remove_file(&file).unwrap();
+                fs::write(file, own).unwrap();
+            }
+            assert_eq!(shared(world), (0, 3));
+        };
+        apart(&world);
+        assert_eq!(keep(&mut world).made, Made::Same);
+        assert_eq!(shared(&world), (3, 3));
+        // What a stop in the middle left is no file of the mod.
+        apart(&world);
+        fs::write(folder.join(format!("{IRON}.tmp")), "half").unwrap();
+        assert_eq!(keep(&mut world).made, Made::Same);
+        assert_eq!(shared(&world), (3, 3));
+        assert!(!folder.join(format!("{IRON}.tmp")).exists());
+
+        // Everything that writes there leaves the library alone.
+        build(&world, &["Other"]).unwrap();
+        keep(&mut world);
+        assert_eq!(shared(&world), (3, 3));
+        back(&mut world).unwrap();
+        assert_eq!(shared(&world), (3, 3));
+        let target = world.target();
+        world.store.note_outfits(&target, "{}", "").unwrap();
+        assert_eq!(shared(&world), (2, 3));
+        back(&mut world).unwrap();
+        assert_eq!(shared(&world), (3, 3));
+        assert_eq!(
+            fs::read_dir(world.store.1.join("staging")).unwrap().count(),
+            0
+        );
+
+        // An archive has this one too. Then programs in the game write into the file of the library,
+        // which comes back from the archive, but the folder would not.
+        world.add("Third", &[(IRON, b"Third: iron")]);
+        deploy(&mut world);
+        build(&world, &["Third"]).unwrap();
+        keep(&mut world);
+        assert_eq!(shared(&world), (2, 3));
+    }
+
     #[test]
     fn going_back_can_be_stopped() {
         let mut world = world();
@@ -1054,9 +1196,9 @@ mod tests {
             [true, false, true, false]
         );
         deploy(&mut world);
-        // The folder has the last one too.
+        // Three of them, and the folder has the same files as the last one.
         let all = bytes(&ask(&world, &["D"]).unwrap());
-        assert!(one > 0 && all > one && all < 4 * one, "{one} {all}");
+        assert!(one > 0 && all > one && all < 3 * one, "{one} {all}");
 
         // A mod that somebody made of them by hand is no build.
         let mesh = world.dir.path().join("by hand.nif");

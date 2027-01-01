@@ -4,12 +4,12 @@ use super::watch::{since_1970, Folder};
 use crate::{
     deployment::is_reserved,
     events::{now, Event, Happened},
-    journal::retry,
+    journal::{hand_over, retry},
     launcher::{is_regular, kind_of},
     library::{self, ImportResult, Metadata, NewFile, NewVersion},
     logs, mutate,
     path_key::fold,
-    preview::{data_path, real_directory},
+    preview::{self, data_path, real_directory},
     priority, read_rows, select,
     unpack::{self, hex, threads},
     Action, Failure, Progress, Result, Row, Store, Target,
@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -71,6 +72,29 @@ pub(crate) struct Gathered {
     pub asked: bool,
     /// They are in the folder of the game.
     pub game: bool,
+    /// Nobody ever writes into them, only new ones in their places. So the library can have the same
+    /// files under other names, where a copy would take the space again.
+    pub stays: bool,
+}
+
+/// What a file holds, and whether the library has this very one. If not, it also gets a name in the
+/// staging folder. `None` if it has to be copied, since some drives cannot do that.
+fn name_in(stage: &Path, library: &Path, source: &Path) -> Option<(String, bool)> {
+    let digest = preview::digest(source)?;
+    if preview::is_linked(source, &library::object(library, &digest, false).ok()?) {
+        return Some((digest, true));
+    }
+    let name = || {
+        // Windows passes nothing on to the drive without the right to write.
+        hand_over(&File::options().write(true).open(source)?)?;
+        fs::hard_link(source, stage.join(&digest))
+    };
+    match preview::keeping(source, name) {
+        // Another file holds the same.
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
+        done => done.ok()?,
+    }
+    Some((digest, false))
 }
 
 /// Milliseconds that the clock for files can be behind on Windows.
@@ -360,6 +384,7 @@ impl Store {
             time: run.ended.unwrap_or(now()),
             asked: false,
             game: false,
+            stays: false,
         };
         self.make_version(from, files, Some(target), progress)
     }
@@ -437,6 +462,7 @@ impl Store {
             time: run.ended.unwrap_or(now()),
             asked: wanted.is_some(),
             game: from.is_none(),
+            stays: false,
         };
         self.make_version(from, files, target, progress)
     }
@@ -454,19 +480,26 @@ impl Store {
         let asked = files.keys().filter(|_| from.asked).cloned();
         let asked: HashSet<_> = asked.collect();
         let stage = library::stage(&self.1)?;
+        let root = self.1.clone();
         let files: Vec<_> = files.into_iter().collect();
         let copy = |(_, (_, source, spelled, _)): &(_, (_, PathBuf, String, _))| {
             let mut input = File::open(source)?;
             let bytes = input.metadata()?.len();
+            let named = from.stays.then(|| name_in(stage.path(), &root, source));
+            if let Some((digest, there)) = named.flatten() {
+                return Ok((digest, bytes, there));
+            }
             let digest = unpack::unpack(&mut input, bytes, stage.path())
                 .map_err(|failure| failure.about(spelled))?;
-            Ok((digest, bytes))
+            Ok((digest, bytes, false))
         };
         // A tool can make 10,000 files, and each of them waits for the drive and a virus scanner.
         let copied = threads::look(&files, copy, "Copying files", progress)?;
         let (mut new, mut placed) = (Vec::new(), Vec::new());
         let mut hash = Sha256::new();
-        for ((key, (path, _, spelled, added)), (digest, bytes)) in files.into_iter().zip(copied) {
+        for ((key, (path, _, spelled, added)), (digest, bytes, there)) in
+            files.into_iter().zip(copied)
+        {
             hash.update(format!("{key}\n{digest}\n"));
             placed.push((spelled, digest.clone(), added));
             new.push(NewFile {
@@ -474,12 +507,12 @@ impl Store {
                 path,
                 digest,
                 bytes,
+                there,
             });
         }
         let digest = hex(hash);
         let bytes = new.iter().map(|file| file.bytes).sum();
         let id = format!("{MADE}{digest}");
-        let root = self.1.clone();
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;

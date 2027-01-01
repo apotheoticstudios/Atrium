@@ -574,6 +574,7 @@ impl Store {
             asked: true,
             // The files that are there stay the user's own, so other profiles keep them.
             game: false,
+            stays: false,
         };
         let done = self.make_version(from, files, Some(target), progress);
         if let Ok(done) = &done {
@@ -1964,6 +1965,7 @@ mod tests {
             time: now(),
             asked: false,
             game: false,
+            stays: false,
         };
         let path = own.list.to_owned();
         let mut files = BTreeMap::from([(fold(&path), (path.clone(), file.clone(), path, false))]);

@@ -444,6 +444,8 @@ pub(super) struct NewFile {
     pub path: String,
     pub digest: String,
     pub bytes: u64,
+    /// The library has this very file, which was looked at just now.
+    pub there: bool,
 }
 impl NewVersion {
     /// Adds the version and moves its files from the second folder into the library, with a copy of
@@ -478,7 +480,8 @@ impl NewVersion {
                 crate::events::now()
             ],
         )?;
-        let files = self.files.iter().map(|file| (&*file.digest, file.bytes));
+        let files = self.files.iter().filter(|file| !file.there);
+        let files = files.map(|file| (&*file.digest, file.bytes));
         let mut moves = blobs(root, from, files)?;
         moves.extend(archive.map(|(from, to)| Staged {
             from,
@@ -973,6 +976,7 @@ impl Store {
                 path,
                 digest: ready.digests[&at].clone(),
                 bytes: bytes(&at),
+                there: false,
             })
             .collect();
         let website = package.info.website.as_deref();

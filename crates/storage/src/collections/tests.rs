@@ -1638,6 +1638,7 @@ fn an_export_says_what_a_tool_made_on_this_computer() {
         time: 0,
         asked: false,
         game: false,
+        stays: false,
     };
     let mesh = "meshes/built.nif".to_owned();
     let files = BTreeMap::from([(mesh.clone(), (mesh.clone(), file, mesh, false))]);

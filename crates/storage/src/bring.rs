@@ -556,6 +556,7 @@ impl Store {
                 path: path.clone(),
                 digest,
                 bytes,
+                there: false,
             });
         }
         let digest = hex(hash);

@@ -193,7 +193,7 @@ fn make_way(root: &Path, to: &Path, seen: &mut HashSet<PathBuf>) -> io::Result<b
 }
 
 /// Gives a file of the library a second name.
-fn add_name(file: &Path, name: &Path, read_only: bool) -> io::Result<()> {
+pub(crate) fn add_name(file: &Path, name: &Path, read_only: bool) -> io::Result<()> {
     preview::keeping(file, || {
         if read_only {
             set_read_only(file)?;
@@ -201,7 +201,7 @@ fn add_name(file: &Path, name: &Path, read_only: bool) -> io::Result<()> {
         fs::hard_link(file, name)
     })
 }
-fn mark(file: &Path) -> io::Result<()> {
+pub(crate) fn mark(file: &Path) -> io::Result<()> {
     preview::keeping(file, || set_read_only(file))
 }
 fn set_read_only(file: &Path) -> io::Result<()> {
@@ -274,10 +274,12 @@ pub(crate) fn drop_links(library: &Path, lines: &str) -> io::Result<()> {
             rest.is_some_and(|rest| check_path(rest, false).is_some())
         });
         let link = library.join(place);
-        if !inside || !preview::is_linked(&home(library, file), &link) {
+        let home = home(library, file);
+        if !inside || !preview::is_linked(&home, &link) {
             continue;
         }
-        match retry(|| fs::remove_file(&link)) {
+        // Other versions can have this file too.
+        match preview::keeping(&home, || retry(|| fs::remove_file(&link))) {
             Err(error) if error.kind() != ErrorKind::NotFound => locked = Some(error),
             _ => folders.extend(link.parent().map(Path::to_owned)),
         }
@@ -311,7 +313,7 @@ impl Store {
     }
 
     /// Whether an archive in the library has a file with these contents.
-    fn is_restorable(&self, digest: &str) -> Result<bool> {
+    pub(crate) fn is_restorable(&self, digest: &str) -> Result<bool> {
         let sql = "SELECT DISTINCT a.digest FROM variant_files f
                    JOIN archives a ON a.variant_id=f.variant_id WHERE f.digest=?1";
         let mut find = self.0.prepare_cached(sql)?;
@@ -801,6 +803,7 @@ impl Store {
                 time: crate::events::now(),
                 asked: true,
                 game: false,
+                stays: false,
             };
             let made = self.make_version(from, files.collect(), Some(&keep.target), progress);
             if let Ok(made) = &made {
