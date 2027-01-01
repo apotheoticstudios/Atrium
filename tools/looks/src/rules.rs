@@ -124,13 +124,6 @@ pub enum Kept {
     Rule(usize),
 }
 
-impl Kept {
-    /// If the user wants it, so that settings for other mods do not count either.
-    pub fn is_wanted(self) -> bool {
-        matches!(self, Self::Never | Self::Rule(_))
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
@@ -270,6 +263,13 @@ impl Rules {
         let has_own = self.own_bodies.contains(&npc.id);
         let mut is_named = || rules.any(|(_, rule)| rule.is_for_single());
         (has_own && !is_named()).then_some(Kept::Body)
+    }
+
+    /// If nothing else counts for what the rules of this one leave open, also no settings for other
+    /// mods, since the user wants that.
+    pub fn ends(&self, game: &Game, npc: &Npc) -> bool {
+        lists(&self.people.never, &game.text_id(npc.id))
+            || self.about(game, npc).iter().any(|(_, rule)| rule.stay)
     }
 
     /// The rules for this one, with their places.

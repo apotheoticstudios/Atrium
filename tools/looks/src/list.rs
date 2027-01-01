@@ -207,12 +207,21 @@ pub fn make<'a, 'n>(
         };
         let (sex, people) = (sex(game, npc), people_of(game, npc));
         let kept = rules.kept(game, npc);
-        let never = kept.filter(|kept| kept.is_wanted());
-        let never = never.map(|kept| (Vec::new(), From::Kept(kept)));
+        let ends = rules.ends(game, npc);
         let fitting = rules.fitting(game, npc);
 
         // Each of these says what the NPC gets, and from where.
         let shape = sex.and_then(|sex| {
+            let ours = |source| {
+                let all = fitting.iter().filter(|(_, rule)| rule.source == source);
+                let mut all = all.map(|(at, _)| (&rows[*at].0[sex as usize], *at));
+                let found = all.find(|(found, _)| !found.is_empty());
+                found.map(|(found, at)| (found.clone(), From::Rule(at)))
+            };
+            let mine = ours(Source::User);
+            if ends && mine.is_none() {
+                return None;
+            }
             let known = |names: &[String]| (shapes_of(sex, names), From::Others);
             let is_there = |(found, _): &(Vec<_>, _)| !found.is_empty();
             let single = others.single(game, npc, sex);
@@ -226,12 +235,6 @@ pub fn make<'a, 'n>(
                 return Some((Vec::new(), From::BodyGen));
             }
             let group = || others.group(game, npc, sex).map(known).filter(is_there);
-            let ours = |source| {
-                let all = fitting.iter().filter(|(_, rule)| rule.source == source);
-                let mut all = all.map(|(at, _)| (&rows[*at].0[sex as usize], *at));
-                let found = all.find(|(found, _)| !found.is_empty());
-                found.map(|(found, at)| (found.clone(), From::Rule(at)))
-            };
             let by_chance = || {
                 let found = ours(Source::General)?;
                 let is_left_out = !rules.old && is_old(game, npc);
@@ -242,8 +245,7 @@ pub fn make<'a, 'n>(
                 })
             };
             let made_for = || ours(Source::MadeFor);
-            let mine = ours(Source::User).or_else(group);
-            mine.or_else(made_for).or_else(by_chance)
+            mine.or_else(group).or_else(made_for).or_else(by_chance)
         });
         let fits = |packs: &[usize]| -> Vec<_> {
             let packs = packs.iter().copied();
@@ -264,14 +266,17 @@ pub fn make<'a, 'n>(
             let mut all = all.map(|(at, _)| (fits(&rows[*at].1), From::Rule(*at)));
             all.find(|(found, _)| !found.is_empty())
         };
-        let skin = never.clone().or_else(|| theirs(&before));
-        let skin = skin.or_else(|| ours(Source::User));
-        let skin = skin.or_else(|| theirs(&after));
-        let skin = skin.or_else(|| ours(Source::MadeFor));
-        let skin = skin.or_else(|| ours(Source::General));
-        let skin = skin.or_else(|| wants_none.then(|| (Vec::new(), From::Keyword)));
+        let mine = ours(Source::User);
+        let skin = if ends && mine.is_none() {
+            None
+        } else {
+            let skin = theirs(&before).or(mine).or_else(|| theirs(&after));
+            let skin = skin.or_else(|| ours(Source::MadeFor));
+            let skin = skin.or_else(|| ours(Source::General));
+            skin.or_else(|| wants_none.then(|| (Vec::new(), From::Keyword)))
+        };
         let nothing = || (Vec::new(), kept.map_or(From::Nobody, From::Kept));
-        let (shape, from) = never.or(shape).unwrap_or_else(nothing);
+        let (shape, from) = shape.unwrap_or_else(nothing);
         let (skin, skin_from) = skin.unwrap_or_else(nothing);
         let shape_name = |at: usize| &*shapes[usize::from(sex == Some(Sex::Male))][at].0;
         let mut split = |from, look: usize, all: Vec<usize>, name: &dyn Fn(usize) -> &'n str| {

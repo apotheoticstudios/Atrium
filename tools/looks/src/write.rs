@@ -6,7 +6,7 @@
 use crate::kinds;
 use crate::others::{OBODY, OSKIN, OWN, Others};
 use crate::paints::{Paints, bodies_of};
-use crate::rules::{Kept, Rules, Sex, Source, is_old, is_person, lists, sex};
+use crate::rules::{Rules, Sex, Source, is_old, is_person, lists, sex};
 use crate::skins::{self, Skin, people_of};
 use crate::why::some;
 use crate::{check, presets};
@@ -141,17 +141,7 @@ pub fn make(
     let mut without_shape = left_out.clone();
     let mut without_skin = left_out.clone();
     for npc in people {
-        // Both give something by chance to whoever has no rule, and a rule of ours for OSkin NG
-        // does not name the NPCs.
-        let kept = rules.kept(game, npc);
-        let mut of_skins = rules.rules.iter().filter(|rule| !rule.skins.is_empty());
-        if kept.is_some_and(Kept::is_wanted) {
-            without_shape.push(npc.id);
-            without_skin.push(npc.id);
-            continue;
-        } else if kept.is_some() && of_skins.any(|rule| rule.is_for(game, npc)) {
-            without_skin.push(npc.id);
-        }
+        let ends = rules.ends(game, npc);
         let fitting = rules.fitting(game, npc).into_iter();
         let fitting: Vec<_> = fitting.map(|(at, _)| at).collect();
         let people = people_of(game, npc);
@@ -160,10 +150,27 @@ pub fn make(
         let skin = fitting
             .iter()
             .find(|at| rules.rules[**at].skins.iter().any(has_skin));
+        // Both give something by chance to whoever has no rule, and a rule of ours for OSkin NG
+        // does not name the NPCs, so it would also reach those whom it is not meant for.
+        let mut not_meant = rules.rules.iter().enumerate().filter(|(at, rule)| {
+            !rule.skins.is_empty() && !fitting.contains(at) && rule.is_for(game, npc)
+        });
         if let Some(at) = skin {
             skinned[*at].push(npc);
+        } else if ends || not_meant.next().is_some() {
+            without_skin.push(npc.id);
         }
-        let Some(sex) = sex(game, npc) else { continue };
+        let sex = sex(game, npc);
+        let names = |sex: Sex| {
+            let mut names = fitting.iter().map(|at| (&usable[*at][sex as usize], *at));
+            names.find(|(names, _)| !names.is_empty())
+        };
+        let names = sex.and_then(names);
+        if ends && names.is_none() {
+            without_shape.push(npc.id);
+            continue;
+        }
+        let Some(sex) = sex else { continue };
         if others.single(game, npc, sex).is_some() {
             continue;
         }
@@ -171,10 +178,7 @@ pub fn make(
             without_shape.push(npc.id);
             continue;
         }
-        let mut names = fitting.iter().map(|at| (&usable[*at][sex as usize], *at));
-        let Some((names, at)) = names.find(|(names, _)| !names.is_empty()) else {
-            continue;
-        };
+        let Some((names, at)) = names else { continue };
         let is_left_out = match rules.rules[at].source {
             Source::User => false,
             Source::MadeFor => others.group(game, npc, sex).is_some(),

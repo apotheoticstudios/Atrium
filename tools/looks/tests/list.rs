@@ -2496,6 +2496,14 @@ fn people_who_never_change_and_followers_are_left_out() {
     let all = look.split("\nplugin").next().unwrap();
     assert!(!all.contains("paints") && !all.contains("height"), "{list}");
     assert!(!said.contains("follow you"), "{said}");
+    // OSkin NG does not ask who can follow, so its file names her before the rule with a skin.
+    let oskin = fs::read_to_string(setup.output("OSkin")).unwrap();
+    let oskin: Value = serde_json::from_str(&oskin).unwrap();
+    let stay = &oskin["skinRules"]["Atrium: stay as they are"]["npcFormID"]["Skyrim.esm"];
+    assert!(
+        stay.as_array().unwrap().contains(&json!("000A11")),
+        "{oskin}"
+    );
     let (_, said, list) = setup.list(with(json!({ "followers": true })));
     assert!(gets(&list, "A11") && gets(&list, "A01"), "{list}");
     assert!(!said.contains("follow you"), "{said}");

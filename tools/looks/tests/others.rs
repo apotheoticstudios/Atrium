@@ -307,6 +307,20 @@ fn a_group_can_stay_as_it_is() {
     let by = "by the rule \"Town\"";
     assert_eq!(of(&npcs, "Karin"), ["Slim", "-", by]);
     assert_eq!(of(&npcs, "Jofrid")[..2], ["-", "-"]);
+    let first = &read("OSkin")["skinRules"]["Atrium: stay as they are"]["npcFormID"];
+    let karin = json!("000A14");
+    assert!(
+        first["Skyrim.esm"].as_array().unwrap().contains(&karin),
+        "{first}"
+    );
+    // Also if it has no shape, and another mod has one for all of her race.
+    let only_skin =
+        json!({ "name": "Town", "who": { "groups": ["Townspeople"] }, "skins": ["Fair"] });
+    let npcs = look(json!([only_skin, rest]));
+    let why = "no rule that fits has one";
+    assert_eq!(of(&npcs, "Karin"), ["-", "Fair", why]);
+    let left_out = &read("OBody")["blacklistedNpcsFormID"]["Skyrim.esm"];
+    assert!(left_out.as_array().unwrap().contains(&karin), "{left_out}");
 }
 
 /// For all adults that a rule could be about, whether they get something else or not.
