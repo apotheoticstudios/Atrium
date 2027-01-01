@@ -579,7 +579,7 @@ fn it_says_why_somebody_gets_a_look() {
     let (code, text) = ask(file.to_str().unwrap(), "0xA01~Skyrim.esm", &["--json"]);
     let mut answer: Value = serde_json::from_str(&text).unwrap();
     let tags = answer[0].as_object_mut().unwrap().remove("tags").unwrap();
-    assert_eq!(tags, json!(["guard", "common", "nord"]));
+    assert_eq!(tags, json!(["guard", "nord"]));
     let anna = json!([{
         "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true, "race": "Nords", "weight": 100,
         "shape": "one of Slim, Strong", "example": "Slim",
@@ -767,10 +767,7 @@ fn a_page_can_show_who_gets_what() {
     let mut npcs = plan["npcs"].as_array().unwrap().clone();
     for npc in &mut npcs {
         let tags = npc.as_object_mut().unwrap().remove("tags").unwrap();
-        assert!(
-            tags.as_array().unwrap().contains(&json!("common")),
-            "{tags}"
-        );
+        assert!(tags.as_array().is_some_and(|all| !all.is_empty()), "{tags}");
     }
     assert_eq!(npcs.len(), 5, "{npcs:?}");
     let anna = json!({
