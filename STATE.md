@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2027-01-01, at commit `7e4fd40`
+**Updated:** 2027-01-01, at commit `3907466`
 
 ## How to use this file
 
