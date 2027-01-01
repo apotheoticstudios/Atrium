@@ -3101,9 +3101,9 @@ fn choices_name_groups_and_mods() {
         "Outfit = Single|Bob|||||5\nItem = 0x810~Women.esp|Kim,Bob",
     );
     let choices = run(&folder, "choices", None).unwrap();
-    let group = |name, npcs| json!({"name": name, "npcs": npcs});
+    let group = |name, npcs| json!({"name": name, "npcs": npcs, "wears": "simple"});
     let expected = [
-        group("Jarls and stewards", 1),
+        json!({"name": "Jarls and stewards", "npcs": 1, "own": ["Jarls"], "wears": "simple"}),
         group("Bandits", 2),
         // One of the bandits is from there too.
         group("Townspeople", 1),
@@ -6927,6 +6927,9 @@ fn only_guards_are_guards() {
     let guards = groups.iter().find(|one| one["name"] == "Guards");
     // The two of the city and the one of Winterhold.
     assert_eq!(guards.unwrap()["npcs"], 3, "{groups:?}");
+    // What is made for these is theirs, and a soldier is somewhere else.
+    let own = json!(["guards", "guards of Winterhold"]);
+    assert_eq!(guards.unwrap()["own"], own, "{groups:?}");
     let who = json!({"groups": ["Guards"]});
     let plan = run(
         &folder,

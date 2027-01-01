@@ -70,6 +70,12 @@ impl From<Named> for Choice {
 struct Group {
     name: &'static str,
     npcs: usize,
+    /// As `Thing::owner`: those of whom most are in this group.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    own: BTreeSet<&'static str>,
+    /// What most of them wear now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wears: Option<Kind>,
 }
 
 /// Those who live in a town and its hold, with the rule for them.
@@ -176,8 +182,16 @@ struct Known<'a> {
     races: Vec<Id>,
     group: Option<&'static str>,
     town: Option<&'static str>,
+    /// Who of `OWNERS` this is, by their places. People of one race are in all groups.
+    own: Vec<usize>,
+    now: Option<Kind>,
     /// The plugins that its clothes come from.
     wears: BTreeSet<&'a str>,
+}
+
+/// What is there most often.
+fn most<T: Copy>(all: &BTreeMap<Option<T>, usize>) -> Option<T> {
+    *all.iter().max_by_key(|(_, npcs)| **npcs)?.0
 }
 
 /// The plugins that a thing and all that is in it come from.
@@ -218,6 +232,7 @@ pub fn wears<'a>(
 pub fn choices(game: &Game, others: &Others) -> Choices {
     let adults: Adults = game.adults().map(|npc| (npc.id, npc)).collect();
     let groups = Groups::new(game);
+    let kinds = Kinds::read(game, &BTreeMap::new());
     let homes_of = homes_of(game);
     let all: Vec<_> = game.adults().collect();
     let records = several_records(game, all.iter().copied());
@@ -229,7 +244,14 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
         let (group, town) = (groups.first(&person), groups.town(&person));
         let also = records.get(&npc.id).into_iter().flatten();
         let also = also.filter(|id| **id != npc.id);
+        let own = (0..OWNERS.len()).filter(|at| OWNERS[*at].races.is_empty());
+        let own = own.filter(|at| kinds.owners.has(For::Some(*at), &person));
         Some(Known {
+            own: own.collect(),
+            now: person
+                .outfit()
+                .and_then(|outfit| kinds.worn(outfit))
+                .map(Kind::of),
             wears: wears(game, &homes_of, &person, &given(game, others, &adults, npc)),
             home: game.home(npc.id).map(|home| &*home.name),
             factions: person.factions(),
@@ -257,6 +279,8 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
     let (mut factions, mut races) = (BTreeMap::new(), BTreeMap::new());
     let (mut plugins, mut npcs) = (BTreeMap::new(), Vec::new());
     let (mut in_group, mut worn) = (HashMap::new(), HashMap::new());
+    let mut owners: BTreeMap<_, BTreeMap<_, usize>> = BTreeMap::new();
+    let mut now: BTreeMap<_, BTreeMap<_, usize>> = BTreeMap::new();
     for known in known.into_iter().flatten() {
         for faction in known.factions {
             *factions.entry(faction).or_default() += 1;
@@ -266,6 +290,12 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
         }
         for name in known.group.into_iter().chain(known.town) {
             *in_group.entry(name).or_default() += 1;
+        }
+        let all = now.entry(known.group).or_default();
+        *all.entry(known.now).or_default() += 1;
+        for at in known.own {
+            let groups = owners.entry(at).or_default();
+            *groups.entry(known.group).or_default() += 1;
         }
         for home in known.wears {
             *worn.entry(home).or_default() += 1;
@@ -277,7 +307,15 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
     }
     let groups = GROUPS.iter().filter_map(|(name, _)| {
         let npcs = *in_group.get(name)?;
-        Some(Group { name, npcs })
+        let own = owners.iter().filter(|(_, all)| most(all) == Some(*name));
+        let own = own.map(|(at, _)| OWNERS[*at].name).collect();
+        let wears = now.get(&Some(*name)).and_then(most);
+        Some(Group {
+            name,
+            npcs,
+            own,
+            wears,
+        })
     });
     let groups = groups.collect();
     let towns = TOWNS.iter().filter_map(|(name, _)| {
@@ -285,7 +323,7 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
         Some(Town { npcs, rule })
     });
     let towns = towns.collect();
-    let mods = mods(game, &races, &worn);
+    let mods = mods(game, &kinds, &races, &worn);
     let outfits = game
         .outfits()
         .filter(|outfit| is_unfit(game, outfit).is_none() && !is_ours(game, outfit.id))
@@ -395,8 +433,12 @@ fn types() -> Types {
 }
 
 /// The mods with clothes that people can wear, in load order.
-fn mods(game: &Game, races: &BTreeMap<Id, usize>, worn: &HashMap<&str, usize>) -> Vec<Mod> {
-    let kinds = Kinds::read(game, &BTreeMap::new());
+fn mods(
+    game: &Game,
+    kinds: &Kinds,
+    races: &BTreeMap<Id, usize>,
+    worn: &HashMap<&str, usize>,
+) -> Vec<Mod> {
     let races: Vec<_> = races.keys().filter_map(|id| game.race(*id)).collect();
     // Not for horses and dogs.
     let mut pieces: HashMap<&str, Vec<&Armor>> = HashMap::new();

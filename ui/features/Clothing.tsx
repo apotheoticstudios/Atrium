@@ -639,12 +639,29 @@ export function Clothing({
   }
 
   const choice = { types, known, pictures, disabled: saving }
+  /** First what is made for those in these groups, or for somebody with this name, then what is of
+   * their usual type, and last what is made for others. */
+  const suits = (some: (string | null | undefined)[], name = '') => {
+    const theirs = is.groups.filter((one) => some.includes(one.name))
+    const own = theirs.flatMap((one) => one.own ?? [])
+    const kinds = usual.flatMap((one) => (some.includes(one.name) ? one.kinds : []))
+    kinds.push(...theirs.flatMap((one) => one.wears ?? []))
+    return (one: Own) =>
+      one.for || one.creature
+        ? own.includes(one.for!) || one.for === name
+          ? 0
+          : 3
+        : kinds.some((kind) => one.kind && isBelow(kind, one.kind))
+          ? 1
+          : 2
+  }
   /** Hats, gloves and so on, which go with the clothes that somebody chose. */
   const extras = (
     name: string,
     chosen: string[],
     many: boolean,
     woman: boolean | null | undefined,
+    rank: (one: Own) => number,
     press: (ids: string[]) => void,
     partly = false,
   ) =>
@@ -663,6 +680,7 @@ export function Clothing({
         chosen={chosen}
         first={{ value: '', name: 'None', picture: <Picture pictures={pictures} /> }}
         bare={() => false}
+        rank={rank}
         woman={woman}
         many
         press={(id) => {
@@ -680,6 +698,7 @@ export function Clothing({
     const { under, over } = parted(outfits)
     const many = size > 1
     const partly = !!theirs && guest!.ids.some((id) => !theirs.who.npcs!.includes(id))
+    const rank = suits(now.map(groupOf), rule.name)
     const gets = outfits.length ? [] : lines(now, false).flatMap(([, , , things = []]) => things)
     const [usual, ...others] = new Map(gets.map((one) => [one.name, one])).values()
     if (plan && !looking && !now.length && !outfits.length)
@@ -736,6 +755,7 @@ export function Clothing({
             picture: <Picture of={usual?.of} woman={woman} pictures={pictures} />,
           }}
           bare={bared}
+          rank={rank}
           woman={woman}
           many={many}
           press={(id) =>
@@ -745,7 +765,15 @@ export function Clothing({
             ])
           }
         />
-        {extras(rule.name, over, many, woman, (ids) => give(rule, [...under, ...ids]), partly)}
+        {extras(
+          rule.name,
+          over,
+          many,
+          woman,
+          rank,
+          (ids) => give(rule, [...under, ...ids]),
+          partly,
+        )}
       </>
     )
   }
@@ -1161,11 +1189,12 @@ export function Clothing({
               kinds
               all={single}
               bare={bared}
+              rank={suits([name])}
               chosen={under}
               many
               press={(id) => pick([...pressed(under, id, false), ...over])}
             />
-            {extras(name, over, true, undefined, (ids) => pick([...under, ...ids]))}
+            {extras(name, over, true, undefined, suits([name]), (ids) => pick([...under, ...ids]))}
           </>
         ) : (
           rule && (

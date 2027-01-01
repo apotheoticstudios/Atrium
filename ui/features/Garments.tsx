@@ -280,6 +280,7 @@ export function Pick({
   all,
   known,
   bare,
+  rank = () => 0,
   chosen,
   first,
   woman,
@@ -298,6 +299,9 @@ export function Pick({
   known: Own[][]
   /** What covers too little, so that nobody gets it by chance. */
   bare: (id: string) => boolean
+  /** What suits them comes first, with the smallest number. It may not depend on what they get, or
+   * the clothes would change places under the mouse. */
+  rank?: (one: Own) => number
   chosen: string[]
   /** What stands before the clothes. */
   first?: Tile
@@ -349,11 +353,21 @@ export function Pick({
     .filter((id) => !all.some((one) => one.id === id))
     .map((id) => [id, known.flat().find((one) => one.id === id)] as const)
   const tiles = [...others.flatMap(([, one]) => (one && !one.left ? [one] : [])), ...all]
+    .sort((a, b) => rank(a) - rank(b))
     .filter((one) => !sort || isOf(one) || chosen.includes(one.id))
     .map((one) => {
       const { id, name, from, kind, place, creature } = one
       const is = pictures.all.get(id)
+      const only =
+        is?.why && !is.why.startsWith('has no mesh for')
+          ? ''
+          : woman === false && is?.women && !is.men
+            ? 'women'
+            : woman && is?.men && !is.women
+              ? 'men'
+              : ''
       const about = [
+        only && `Only for ${only}`,
         creature && 'Made for creatures, so it can look broken',
         bare(id) && 'Too revealing',
         one.for && `Made for ${one.for}`,
@@ -366,14 +380,7 @@ export function Pick({
         words: [name, kind && kindName(types, kind), place && PLACES[place]?.[0]].join(' '),
         picture: <Picture of={id} woman={woman} icon={iconOf(kind, place)} pictures={pictures} />,
         turn: turnOf(pictures, { of: id, name: nameOf(name), woman }),
-        off:
-          is?.why && !is.why.startsWith('has no mesh for')
-            ? undefined
-            : woman === false && is?.women && !is.men
-              ? 'It is only made for women'
-              : woman && is?.men && !is.women
-                ? 'It is only made for men'
-                : undefined,
+        off: only && `It is only made for ${only}`,
       }
     })
   const gone = others.flatMap(([id, one]) =>

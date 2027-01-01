@@ -156,7 +156,14 @@ export type Clothing = {
   towns?: { npcs: number; rule: ClothingRule }[]
   types: ClothingTypes
   /** In the same order. Whoever is in several is in the first one. */
-  groups: { name: string; npcs: number }[]
+  groups: {
+    name: string
+    npcs: number
+    /** What `for` of a garment calls them. */
+    own?: string[]
+    /** What most of them wear now. */
+    wears?: Kind
+  }[]
   mods: ClothingMod[]
   /** Files of mods that dress nobody, because the clothes in them are not there. `needs` are the
    * plugins with these, if the file says it. `title` is the mod that the file is from. */

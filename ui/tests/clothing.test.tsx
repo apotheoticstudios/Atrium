@@ -1075,6 +1075,34 @@ test('clothes can be turned around in 3D, and without it the picture stays', asy
   HTMLCanvasElement.prototype.getContext = getContext
 })
 
+test('what suits them comes first, and last what is made for others', async () => {
+  const [shop] = SHOP.mods
+  const light = [
+    { id: '0xA~Shop.esp', name: 'Elven Armor', for: 'Hilde' },
+    { id: '0xB~Shop.esp', name: 'Fur Armor' },
+    { id: '0xC~Shop.esp', name: 'Hold Armor', for: 'guards of Whiterun' },
+    { id: '0xD~Shop.esp', name: 'Thalmor Armor', for: 'the Thalmor' },
+  ]
+  const mods = [{ ...shop!, clothes: { light, fine: shop!.clothes.fine! }, unsorted: {} }]
+  const groups = SHOP.groups.map((one) => ({ ...one, own: ['guards of Whiterun'], wears: 'fine' }))
+  await made(() => ({ ...SHOP, mods, groups }))
+  await press('Dress everyone')
+  await open('Guards')
+  await choose('Clothes for Guards', 'Specific outfits')
+  const names = (label: string) =>
+    [...labelled(label).querySelectorAll('.name')].map(({ textContent }) => textContent)
+  const fine = ['Silk Dress', 'Velvet Coat', 'Silk Dress Set']
+  const all = names('Outfits for Guards')
+  expect(all[0]).toBe('Hold Armor')
+  expect(all.slice(1, -3).every((name) => fine.includes(name!))).toBe(true)
+  expect(all.slice(-3)).toEqual(['Fur Armor', 'Elven Armor', 'Thalmor Armor'])
+  // What is made for one person is first for that person.
+  await looked()
+  await press('Hilde')
+  await press('Choose clothes: Hilde')
+  expect(names('Clothes for Hilde')[1]).toBe('Elven Armor')
+})
+
 test('the keyboard stays on clothes when their picture arrives', async () => {
   let arrive = () => {}
   const wait = new Promise<void>((done) => (arrive = done))
@@ -1265,6 +1293,7 @@ test('one person can get exactly one outfit, by its picture', async () => {
   await press('Choose clothes: Olaf')
   await until(() => isOff(tile('Clothes for Olaf', 'Silk Dress')))
   expect(tile('Clothes for Olaf', 'Silk Dress').dataset.hint).toBe('It is only made for women')
+  expect(tile('Clothes for Olaf', 'Silk Dress').textContent).toContain('Only for women. ')
   await open('Guards')
   await press('Lydia')
   await press('Choose clothes: Lydia')
