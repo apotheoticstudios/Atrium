@@ -26,11 +26,13 @@ const LEAST: f32 = 25.;
 /// Puts the skin of a new outfit back below its cloth, where that is possible. Says how much of the
 /// body still comes through, in square centimetres, or 0 if that is nothing to talk about any more,
 /// and where most of it was, such as "321 chest". `None` if all was well, or if this cannot tell.
-pub fn mend(
+/// `change` is what moved, if that is known already.
+pub fn mend<'a>(
     project: &Project,
     build: &Build,
-    set: &Set,
+    set: &'a Set,
     output: &Path,
+    change: Option<Change<'a>>,
 ) -> io::Result<Option<String>> {
     let source = project.shapes(set).filter(|file| file.is_file());
     let Some(file) = source.map(fs::read).transpose()? else {
@@ -42,7 +44,8 @@ pub fn mend(
     if !places.iter().any(|place| place.skin == Some(true)) {
         return Ok(None);
     }
-    let (change, values, none) = (Change::of(project, set)?, values(build)?, HashMap::new());
+    let change = change.map_or_else(|| Change::of(project, set), Ok)?;
+    let (values, none) = (values(build)?, HashMap::new());
     let mut worst: Option<(f32, f32, &str)> = None;
     let bodies = if set.weights { &[0, 1][..] } else { &[1] };
     for (heavy, mesh) in bodies.iter().zip(set.meshes()) {
@@ -50,7 +53,12 @@ pub fn mend(
         let shapes = seen.map(|place| {
             let (mut own, mut before) = (place.points(&file), place.points(&file));
             let gone = change.apply(&place.name, *heavy, &values, &mut own);
-            change.apply(&place.name, *heavy, &none, &mut before);
+            match change.made.get(&place.name) {
+                Some(made) => before.clone_from(&made[*heavy]),
+                None => {
+                    change.apply(&place.name, *heavy, &none, &mut before);
+                }
+            }
             let on_body = |points: &[Point]| points.iter().map(|at| place.on_body(*at)).collect();
             let mut triangles = place.triangles(&file);
             triangles.retain(|corners| corners.iter().all(|at| gone.get(*at) == Some(&false)));
@@ -241,7 +249,7 @@ fn part([side, front, height]: Point) -> &'static str {
 }
 
 /// Where the skin looks at each point, and how many square centimetres belong to it.
-fn ways(points: &[Point], triangles: &[[usize; 3]]) -> Vec<(Point, f32)> {
+pub fn ways(points: &[Point], triangles: &[[usize; 3]]) -> Vec<(Point, f32)> {
     let mut all = vec![([0.; 3], 0.); points.len()];
     for corners in triangles {
         let [a, b, c] = corners.map(|at| points[at]);
@@ -261,7 +269,7 @@ fn ways(points: &[Point], triangles: &[[usize; 3]]) -> Vec<(Point, f32)> {
 }
 
 /// The triangles of the cloth, and which of them are in each cell, in the order of the cells.
-struct Grid(Vec<[Point; 3]>, Vec<(u32, u32)>);
+pub struct Grid(Vec<[Point; 3]>, Vec<(u32, u32)>);
 
 impl Grid {
     const CELL: f32 = 2.;
@@ -286,7 +294,7 @@ impl Grid {
     }
 
     /// The cells around these points, as rows from the first to the last. `None` for a damaged mesh.
-    fn around(points: &[Point]) -> Option<impl Iterator<Item = (u32, u32)> + use<>> {
+    pub fn around(points: &[Point]) -> Option<impl Iterator<Item = (u32, u32)> + use<>> {
         let is_near = |point: &Point| point.iter().all(|at| at.abs() < Self::END);
         let all = |i: usize| points.iter().map(move |point| point[i]);
         let [x, y, z] = [0, 1, 2].map(|i| {
@@ -334,7 +342,7 @@ fn meets(from: Point, way: Point, [a, b, c]: &[Point; 3]) -> Option<f32> {
         .filter(|far| *far >= 0.)
 }
 
-fn less(a: Point, b: Point) -> Point {
+pub fn less(a: Point, b: Point) -> Point {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
@@ -346,7 +354,7 @@ fn cross(a: Point, b: Point) -> Point {
     ]
 }
 
-fn dot(a: Point, b: Point) -> f32 {
+pub fn dot(a: Point, b: Point) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 

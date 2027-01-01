@@ -5,6 +5,7 @@ mod archives;
 mod blocks;
 mod bodies;
 mod causes;
+mod fit;
 /// Both tools draw a shape in the same way.
 #[allow(dead_code)]
 #[path = "../../looks/src/form.rs"]
@@ -28,7 +29,7 @@ mod xml;
 
 use bodies::Sex;
 use causes::Cause;
-use plan::{Answers, Automatic, Build, Doubt, Named, Plan, no_files, plan, types};
+use plan::{Answers, Automatic, Build, Doubt, Named, Plan, plan, types};
 use project::{Mod, Project, Set};
 use state::{State, Status};
 use std::collections::{HashMap, HashSet};
@@ -64,7 +65,9 @@ nothing if it cannot tell. The mesh is named as for --leave.
   --bodyslide <program> Another BodySlide than the one in the Data folder
   --json                Writes one JSON object, for a page in Atrium
   --beneath <file>      Names the files of the mods below the meshes of the last build, if these are
-                        in the Data folder. Each line has a mesh, a tab, and the file or nothing
+                        in the Data folder. Each line has a mesh, a tab, and the file or nothing.
+                        With it, clothes without files for BodySlide that were made for the body get
+                        its shape too
   --mods <file>         Names the mods. Each line has a file in the Data folder, a tab, and the mod.
                         A mod that comes later wins over those before it
   --free <bytes>        How much space the drive has. Without enough for the build and for a copy of
@@ -210,18 +213,21 @@ fn beneath(file: &Path) -> io::Result<HashMap<String, Option<PathBuf>>> {
         .collect())
 }
 
-/// What `--mods` names.
-fn mods(file: &Path) -> io::Result<HashMap<String, Mod>> {
+/// What `--mods` names, and which of the files are meshes.
+fn mods(file: &Path) -> io::Result<(HashMap<String, Mod>, Vec<String>)> {
     let text = fs::read_to_string(file)?;
     let mut places = HashMap::new();
+    let mut meshes = Vec::new();
     let lines = text.lines().filter_map(|line| line.split_once('\t'));
     let own = lines.map(|(file, name)| {
         let next = places.len();
         let place = *places.entry(name).or_insert(next);
         let name = name.to_owned();
-        (file.to_lowercase(), Mod { place, name })
+        let key = file.to_lowercase();
+        meshes.extend((key.starts_with("meshes/")).then(|| file.replace('/', "\\")));
+        (key, Mod { place, name })
     });
-    Ok(own.collect())
+    Ok((own.collect(), meshes))
 }
 
 fn run(input: Input) -> Result<u8, String> {
@@ -235,9 +241,11 @@ fn run(input: Input) -> Result<u8, String> {
     let mut project = Project::read(&folder).map_err(|e| e.to_string())?;
     if let Some(file) = &input.beneath {
         project.beneath = beneath(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        project.knows_meshes = true;
     }
     if let Some(file) = &input.mods {
-        project.mods = mods(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let mods = mods(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        (project.mods, project.meshes) = mods;
     }
     if project.sets.is_empty() {
         return Err(format!("There are no slider sets in {}.", folder.display()));
@@ -264,6 +272,10 @@ fn run(input: Input) -> Result<u8, String> {
     plan.guessed.retain(|doubt| !is_hat(doubt));
     no_change(&mut plan);
     parts::take_off(&mut plan, &input.off);
+    let fitted = input.output.as_deref();
+    let fitted = fitted.map(|folder| fit::add(&project, &mut plan, &answers.leave, folder));
+    // The others without files for BodySlide.
+    let no_files = fitted.transpose().map_err(|e| e.to_string())?;
     if let Some((mesh, file)) = &input.shape {
         let mut all = plan.builds.iter().flat_map(|build| {
             let sets = build.sets.iter();
@@ -320,10 +332,9 @@ fn run(input: Input) -> Result<u8, String> {
         Built { failed, ran } = built.map_err(|e| e.to_string())?;
         let builds = plan.builds.iter();
         let shapes = builds.map(|b| format!("{}={}", b.body.name, b.automatic.name));
-        let without = no_files(&project, &plan).map_err(|e| e.to_string())?;
-        let notes = (Some(without), shapes.collect());
-        if (&state.no_files, &state.automatic) != (&notes.0, &notes.1) {
-            (state.no_files, state.automatic) = notes;
+        let shapes = shapes.collect();
+        if state.automatic != shapes {
+            state.automatic = shapes;
             state.write().map_err(|e| e.to_string())?;
         }
         if !failed.is_empty() {
@@ -347,8 +358,6 @@ fn run(input: Input) -> Result<u8, String> {
     let lost = state_now.map_or(Vec::new(), |state| {
         lost(&plan, state, &project, &input.data)
     });
-    let known = state.as_ref().and_then(|s| s.no_files.as_ref());
-    let keep = known.map(|all| project.still_without(all));
     let faults = project.faults().map_err(|e| e.to_string())?;
     if let Some(state) = state.as_ref().filter(|_| !input.build) {
         // If BodySlide built nothing at all, they are not given up, but it said why.
@@ -378,7 +387,7 @@ fn run(input: Input) -> Result<u8, String> {
                 &causes,
                 &faults,
                 &lost,
-                keep
+                no_files
             )
         );
     } else {
@@ -392,7 +401,7 @@ fn run(input: Input) -> Result<u8, String> {
         }
         list(
             "Not built, the mod has no files for BodySlide. These do not follow the body",
-            &keep.unwrap_or_default(),
+            &no_files.unwrap_or_default(),
         );
         if let Some(state) = state.filter(|_| !input.build) {
             let not = if needed(&plan, &state) { "" } else { "not " };
@@ -411,10 +420,16 @@ fn doubt(name: &str, why: &str) -> Doubt {
 }
 
 /// Puts skin that comes through the clothes back below them.
-fn mend(project: &Project, build: &Build, set: &Set, state: &State) -> Option<(String, String)> {
+fn mend<'a>(
+    project: &Project,
+    build: &Build,
+    set: &'a Set,
+    state: &State,
+    change: Option<shape::Change<'a>>,
+) -> Option<(String, String)> {
     // The body itself is not worn.
     let is_worn = !plan::is_body(set);
-    let through = is_worn.then(|| through::mend(project, build, set, state.folder()));
+    let through = is_worn.then(|| through::mend(project, build, set, state.folder(), change));
     // The meshes are fine without this, so a fault here is no fault of the build.
     Some((set.key(), through?.ok()??))
 }
@@ -698,7 +713,7 @@ fn build<'a>(
                 return None;
             }
             let own = make::make(project, build, set, &values, state.folder());
-            let own = own.map(|own| own.then(|| mend(project, build, set, state)));
+            let own = own.map(|own| own.map(|own| mend(project, build, set, state, Some(own))));
             if matches!(own, Ok(Some(_))) {
                 progress.show(made.fetch_add(1, Ordering::Relaxed) + 1);
             }
@@ -714,6 +729,11 @@ fn build<'a>(
                     state.through.extend(through);
                 }
                 Some(Err(why)) => full = Some(why),
+                // BodySlide does not know it.
+                None if set.fit.is_some() && !STOPPED.load(Ordering::Relaxed) => {
+                    give_up(build, set, state);
+                    missing.push(set);
+                }
                 None => others.push(set),
             }
         }
@@ -808,7 +828,7 @@ fn build<'a>(
             .collect();
         let whole = sets.iter().zip(&built).filter(|(_, built)| **built);
         let whole: Vec<_> = whole.map(|(set, _)| *set).collect();
-        let through = project::in_parallel(&whole, |set| mend(project, build, set, state));
+        let through = project::in_parallel(&whole, |set| mend(project, build, set, state, None));
         // If it wrote nothing at all, the fault is not in the sets, so they stay new.
         let works = finished && built.contains(&true);
         for (set, built_now) in sets.iter().zip(&built) {
@@ -1078,6 +1098,7 @@ fn as_json(
         let parts = json::map(parts.map(|(zap, name)| (zap, text(&name))));
         fields.extend((parts != "{}").then_some(("parts", parts)));
         // For a picture, as many mods have no mesh before the first build.
+        fields.extend(set.fit.is_some().then(|| ("fitted", "true".into())));
         let shape = Some(set).filter(|set| !project.has_mesh(set));
         let shape = shape.and_then(|set| project.starts_from(set));
         fields.extend(shape.map(|file| ("shape", text(&file))));

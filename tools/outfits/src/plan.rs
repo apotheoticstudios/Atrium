@@ -2,7 +2,6 @@
 use crate::bodies::{self, Body, Sex};
 use crate::project::{Preset, Project, Set, Slider};
 use std::collections::{BTreeMap, HashSet};
-use std::io;
 
 // Here, since `looks` uses this file too.
 #[path = "types.rs"]
@@ -338,21 +337,6 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
         });
     }
     plan
-}
-
-/// Clothing that BodySlide cannot build, because its mod has no files for it. It keeps its shape.
-pub fn no_files(project: &Project, plan: &Plan) -> io::Result<Vec<String>> {
-    // UBE only wears what is in its own folder.
-    let others = plan.builds.iter().map(|b| b.body);
-    let others: Vec<_> = others.filter(|b| !b.name.starts_with("UBE")).collect();
-    let has = |sex| others.iter().any(|b| b.sex == sex);
-    let mut all = project.without_sets()?;
-    all.retain(|(mesh, names)| {
-        // In small letters, or the bone "SkirtFBone01" would say that it is for women.
-        let sex = sex(&format!("{mesh} {}", names.to_lowercase()));
-        !bodies::is_for_children(&format!("{mesh} {names}")) && sex.is_none_or(has)
-    });
-    Ok(all.into_iter().map(|(mesh, _)| mesh).collect())
 }
 
 fn mod_of(project: &Project, set: &Set) -> Option<String> {

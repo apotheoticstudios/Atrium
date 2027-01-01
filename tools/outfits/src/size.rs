@@ -35,6 +35,14 @@ pub enum Kind {
 pub type Sliders = Vec<(String, Slider)>;
 
 impl Slider {
+    /// The same one for something else.
+    pub fn with(&self, moves: Moves) -> Self {
+        Self {
+            moves: Arc::new(moves),
+            ..*self
+        }
+    }
+
     /// How much of it there is, between somebody slim and somebody heavy.
     fn share(&self, values: [f32; 2]) -> f32 {
         let share = f32::midpoint(values[0], values[1]) / 100.;
@@ -114,7 +122,7 @@ pub fn values(build: &Build) -> io::Result<HashMap<String, Values>> {
 }
 
 /// The sliders that each preset in a file moves.
-fn presets(file: &Path) -> io::Result<HashMap<String, HashMap<String, Values>>> {
+pub fn presets(file: &Path) -> io::Result<HashMap<String, HashMap<String, Values>>> {
     let mut all = HashMap::new();
     let mut now = None;
     for tag in tags(&text(file)?).filter(|tag| !tag.end) {

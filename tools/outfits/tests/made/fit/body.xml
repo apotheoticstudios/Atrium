@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SliderPresets>
+    <Preset name="Made" set="CBBE 3BA Body">
+        <SetSlider name="Waist" size="both" value="40"/>
+        <SetSlider name="Hips" size="big" value="60"/>
+    </Preset>
+    <Preset name="Mine" set="CBBE 3BA Body">
+        <SetSlider name="Waist" size="both" value="100"/>
+        <SetSlider name="Hips" size="both" value="30"/>
+    </Preset>
+</SliderPresets>

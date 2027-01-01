@@ -543,10 +543,11 @@ impl Store {
         let policy = priority::read(&self.0, &target.id)?;
         let order = priority::resolve(&self.0, &rows, &policy.rules)?;
         let winners = Winners::read(&self.0, &self.1, &order.order, &policy)?;
-        // Data has the meshes of the last build where the program looks for those of the mods.
+        // Data has the meshes of the last build, or those with patches, where the program looks for
+        // those of the mods.
         let below: HashMap<_, _> = winners.files().map(|(key, p)| (key, &p.digest)).collect();
         let mut list = String::new();
-        if let Some(on) = &on {
+        for on in ours.iter().flatten() {
             let blobs = plain(&self.1.join("blobs"));
             let sql = "SELECT path_key FROM variant_files WHERE variant_id=?1 ORDER BY path_key";
             let mut find = self.0.prepare(sql)?;
@@ -562,15 +563,17 @@ impl Store {
         fs::write(&beneath, list)?;
         let place = |id: &String| order.order.iter().position(|row| row.variant_id == *id);
         let named = winners.files();
-        let named = named.filter(|(key, _)| NAMED.iter().any(|folder| key.starts_with(folder)));
-        let named = named.map(|(key, file)| (place(&file.variant_id), key.to_owned()));
+        let named = named
+            .filter(|(key, _)| NAMED.iter().any(|folder| key.starts_with(folder)) || is_worn(key));
+        let named =
+            named.map(|(key, file)| (place(&file.variant_id), file.path.clone(), key.to_owned()));
         let mut named: Vec<_> = named.collect();
         named.sort();
         let owners = winners.owners();
         let mut list = String::new();
-        for (_, key) in named {
+        for (_, path, key) in named {
             let owner = owners[&key].replace(char::is_control, " ");
-            let _ = writeln!(list, "{key}\t{owner}");
+            let _ = writeln!(list, "{path}\t{owner}");
         }
         let mods = tempfile::NamedTempFile::new()?.into_temp_path();
         fs::write(&mods, list)?;
@@ -675,6 +678,11 @@ fn how_far(file: &Path) -> Option<(u64, u64)> {
     let text = fs::read_to_string(file).ok()?;
     let (done, all) = text.split_once(' ')?;
     Some((done.parse().ok()?, all.parse().ok()?))
+}
+
+/// Whether a file can be something that somebody wears, by its key.
+fn is_worn(key: &str) -> bool {
+    key.starts_with("meshes/") && key.ends_with("_1.nif") && !key.contains("/facegendata/")
 }
 
 /// BodySlide does not know the long form of a path on Windows.
@@ -1175,7 +1183,14 @@ mod tests {
         let mut world = world();
         let presets = "CalienteTools/BodySlide/SliderPresets";
         let mine = format!("{presets}/Mine.xml");
-        let files: [(&str, &[u8]); 2] = [(&mine, b"mine"), ("textures/a.dds", b"other")];
+        let files: [(&str, &[u8]); 5] = [
+            (&mine, b"mine"),
+            ("textures/a.dds", b"other"),
+            // These can be clothes without files for BodySlide.
+            ("Meshes/Old/Coat_1.nif", b"coat"),
+            ("Meshes/Old/Coat_0.nif", b"coat"),
+            ("Meshes/FaceGenData/a_1.nif", b"face"),
+        ];
         world.add("Mine", &files);
         world.add(
             "Iron again",
@@ -1185,21 +1200,27 @@ mod tests {
         let mods = |world: &World| {
             let all = ask(world, &["Mine"]).unwrap();
             let lines = all["mods given"].as_str().unwrap().lines();
-            let line = |line: &str| line.split_once("bodyslide/").unwrap().1.to_owned();
+            let line = |line: &str| {
+                line.trim_start_matches("CalienteTools/BodySlide/")
+                    .to_owned()
+            };
+            // The finished meshes of these mods, which have files for BodySlide.
+            let lines = lines.filter(|line| !line.contains("/robe_1.nif\t"));
             lines.map(line).collect::<Vec<_>>()
         };
         let (silk, mine) = (
-            "slidersets/silk.osp\tShapes 1",
-            "sliderpresets/mine.xml\tMine 1",
+            "SliderSets/silk.osp\tShapes 1",
+            "SliderPresets/Mine.xml\tMine 1",
         );
-        let iron = "slidersets/iron.osp\tIron again 1";
-        assert_eq!(mods(&world), [silk, mine, iron]);
+        let coat = "Meshes/Old/Coat_1.nif\tMine 1";
+        let iron = "SliderSets/iron.osp\tIron again 1";
+        assert_eq!(mods(&world), [silk, mine, coat, iron]);
         world.rows.rotate_right(1);
         world.save();
         deploy(&mut world);
         // Now the first mod with these outfits wins again.
-        let iron = "slidersets/iron.osp\tShapes 1";
-        assert_eq!(mods(&world), [iron, silk, mine]);
+        let iron = "SliderSets/iron.osp\tShapes 1";
+        assert_eq!(mods(&world), [iron, silk, mine, coat]);
 
         let own = Answers {
             sets: vec!["Iron 3BA".into()],

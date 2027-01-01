@@ -85,6 +85,8 @@ export type Outfits = {
     part?: Part
     /** Only if it has to be built. */
     why?: Why
+    /** It has no files for BodySlide, but it was made for the body, so Atrium fits it itself. */
+    fitted?: boolean
     /** The mesh that it starts from, for a picture, if there is none that is finished. */
     shape?: string
     /** What can be taken off, if there is anything: the name in BodySlide, and one to read. */
@@ -92,7 +94,7 @@ export type Outfits = {
   }[]
   /** Built meshes that are not in the game, since this mod wins. The meshes are in small letters. */
   hidden?: Record<string, string>
-  /** Meshes that have none for BodySlide at all. Null before the first build. */
+  /** Meshes that have none for BodySlide and were not made for the body. Null if that is not known. */
   noFiles: string[] | null
   /** The mods that these kinds of meshes are from, as far as Atrium knows. */
   mods: Record<string, string>

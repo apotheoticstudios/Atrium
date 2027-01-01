@@ -26,7 +26,7 @@ What the user decided is in one file at the top of the tool's own mod: `Atrium o
 }
 ```
 
-`bodies`, `presets`, `sets`, `prefer` and `leave` are the answers of the user, and all can be empty. The last three are only there if something was chosen. `without` are meshes that only have files for another body, `noFiles` those that have none. Both are from the last build, or from the last
+`bodies`, `presets`, `sets`, `prefer` and `leave` are the answers of the user, and all can be empty. The last three are only there if something was chosen. `without` are meshes that only have files for another body, `noFiles` those that have none and do not follow the body. Both are from the last build, or from the last
 Update that had nothing to build.
 
 **In the code:** `list_of` in `update.rs` finds the list of a tool, `OWN` has the three tools with their files. Problems knows these files (`is_list`), so a mod with nothing else in it is fine.

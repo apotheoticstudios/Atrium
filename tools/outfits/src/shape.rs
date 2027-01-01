@@ -2,6 +2,7 @@
 //! BodySlide moves them to, and what it cuts off is gone.
 //! shortcut: it keeps the normals of the mesh before, so its light is a little off. Compute them if
 //! somebody can see that.
+use crate::fit;
 use crate::mesh::Point;
 use crate::nif::{Rest, head_in};
 use crate::plan::Build;
@@ -24,16 +25,29 @@ pub fn shaped(project: &Project, build: &Build, set: &Set) -> io::Result<Option<
 
 /// What the sliders do with the points of an outfit.
 pub struct Change<'a> {
-    set: &'a Set,
-    shapes: HashMap<String, Sliders>,
+    pub set: &'a Set,
+    pub shapes: HashMap<String, Sliders>,
     /// By the names in the mesh.
     pub names: BTreeMap<String, String>,
+    /// Where the points of a slim and of a heavy one are before that, if not where the file has them.
+    pub starts: HashMap<String, [Vec<Point>; 2]>,
+    /// The same for how the mod has them, if that is not where they are without a preset.
+    pub made: HashMap<String, [Vec<Point>; 2]>,
 }
 
 impl<'a> Change<'a> {
     pub fn of(project: &Project, set: &'a Set) -> io::Result<Self> {
+        if let Some(fit) = &set.fit {
+            return fit::change(project, set, fit);
+        }
         let (shapes, names) = sliders(project, set)?;
-        Ok(Self { set, shapes, names })
+        Ok(Self {
+            set,
+            shapes,
+            names,
+            starts: HashMap::new(),
+            made: HashMap::new(),
+        })
     }
 
     /// Moves the points of a shape in the mesh, and says which of them are cut off. Without a value,
@@ -45,6 +59,10 @@ impl<'a> Change<'a> {
         values: &HashMap<String, Values>,
         points: &mut [Point],
     ) -> Vec<bool> {
+        let start = self.starts.get(shape).map(|own| &own[heavy]);
+        if let Some(start) = start.filter(|own| own.len() == points.len()) {
+            points.copy_from_slice(start);
+        }
         for (name, slider) in self.sliders(shape) {
             if slider.kind == Kind::Shape {
                 slider.shift(points, slider.on(heavy, values.get(name)));
@@ -98,11 +116,20 @@ impl Place {
         points.map(point).collect()
     }
 
+    pub fn count(&self) -> usize {
+        self.points.2
+    }
+
+    /// How far a point in the file moves if `on_body` sees it move this far.
+    pub fn in_file(&self, far: Point) -> Point {
+        self.against.map_or(far, |[turn @ .., _, _, _, scale]| {
+            [0, 3, 6].map(|n| (0..3).map(|i| turn[n + i] * far[i]).sum::<f32>() * scale)
+        })
+    }
+
     /// Moves a point in the file this far, as `on_body` sees it.
     pub fn shift(&self, file: &mut [u8], at: usize, far: Point) {
-        let own = self.against.map_or(far, |[turn @ .., _, _, _, scale]| {
-            [0, 3, 6].map(|n| (0..3).map(|i| turn[n + i] * far[i]).sum::<f32>() * scale)
-        });
+        let own = self.in_file(far);
         let (first, size, _) = self.points;
         let place = &mut file[first + at * size..][..12];
         let old = point(place);

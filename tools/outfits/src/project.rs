@@ -4,6 +4,7 @@ use crate::xml::{Tag, encode, tags};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 use std::{fs, io, iter, thread};
@@ -61,6 +62,22 @@ pub struct Set {
     pub keeps: bool,
     /// Only BodySlide knows how to make it.
     pub odd: bool,
+    /// It has no files for BodySlide, but it was made for the body.
+    pub fit: Option<Fit>,
+}
+
+/// Finished clothes that go along with a body, see `fit.rs`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fit {
+    /// The files of their mod, for a slim and for a heavy body.
+    pub meshes: [PathBuf; 2],
+    /// Which of its shapes the body has in each of them.
+    pub worn: [usize; 2],
+    pub body: Arc<Set>,
+    /// These give the body its other shapes.
+    pub presets: Arc<Vec<Preset>>,
+    /// Changes with the body and its shapes.
+    pub print: u64,
 }
 
 /// How the light of a shape is made.
@@ -96,6 +113,45 @@ pub struct Slider {
 pub const NO_MORPHS: &str = "Failed to create TRI file to '";
 
 impl Set {
+    /// Clothes with the sliders of the body that they were made for.
+    pub fn fitted(project: &Project, mesh: &str, fit: Fit, print: u64) -> Self {
+        let morphs = project.of_mod(&format!("{mesh}.tri"));
+        let body = &*fit.body;
+        let worn = fit.worn.map(|own| own.to_string());
+        Self {
+            // No other set has a name like this.
+            name: mesh.split_once('\\').map_or(mesh, |(_, own)| own).into(),
+            file: String::new(),
+            path: project.in_data(&format!("{mesh}_1.nif")),
+            output: mesh.into(),
+            weights: true,
+            // Their mod can have another kind of file with this name.
+            morphs: body.morphs && !morphs.is_some_and(|file| file.exists()),
+            groups: Vec::new(),
+            inside: Vec::new(),
+            sliders: body
+                .sliders
+                .iter()
+                .filter(|own| own.shapes)
+                .cloned()
+                .collect(),
+            stiff: false,
+            print: mix(fit.print, &[&print.to_string(), &worn[0], &worn[1]]),
+            source: String::new(),
+            folders: Vec::new(),
+            moves: Vec::new(),
+            base: None,
+            zaps: Vec::new(),
+            off: Vec::new(),
+            at: 0,
+            renamed: false,
+            light: HashMap::new(),
+            keeps: false,
+            odd: false,
+            fit: Some(fit),
+        }
+    }
+
     /// Windows does not care about upper and lower case, and neither does BodySlide.
     pub fn key(&self) -> String {
         self.output.to_lowercase()
@@ -167,6 +223,10 @@ pub struct Project {
     pub beneath: HashMap<String, Option<PathBuf>>,
     /// The mod of each file for BodySlide, by its path in the Data folder in small letters with `/`.
     pub mods: HashMap<String, Mod>,
+    /// Files in the Data folder that can be clothes. If there are none, a search finds them.
+    pub meshes: Vec<String>,
+    /// `beneath` is complete. Without that, a mesh in the Data folder can be from the last build.
+    pub knows_meshes: bool,
     /// FSMP is there, which moves cloth and hair.
     pub physics: bool,
 }
@@ -356,12 +416,24 @@ impl Project {
     /// The mod that a file is from, if that is known.
     pub fn owner(&self, file: &Path) -> Option<&Mod> {
         let inside = file.strip_prefix(self.folder.parent()?.parent()?).ok()?;
-        let key = inside.to_string_lossy().replace('\\', "/").to_lowercase();
-        self.mods.get(&key)
+        self.owner_of(&inside.to_string_lossy())
+    }
+
+    /// The same by the path in the Data folder.
+    pub fn owner_of(&self, file: &str) -> Option<&Mod> {
+        self.mods.get(&file.replace('\\', "/").to_lowercase())
+    }
+
+    fn in_data(&self, file: &str) -> PathBuf {
+        let data = self.folder.parent().and_then(Path::parent);
+        data.unwrap_or(&self.folder).join(local(file))
     }
 
     /// The mesh that BodySlide starts from.
     pub fn shapes(&self, set: &Set) -> Option<PathBuf> {
+        if let Some(fit) = &set.fit {
+            return Some(fit.meshes[1].clone());
+        }
         let folder = self
             .folder
             .join("ShapeData")
@@ -407,7 +479,7 @@ impl Project {
     pub fn of_mod(&self, mesh: &str) -> Option<PathBuf> {
         match self.beneath.get(&mesh.to_lowercase()) {
             Some(file) => file.clone(),
-            None => Some(self.folder.parent()?.parent()?.join(local(mesh))),
+            None => Some(self.in_data(mesh)),
         }
     }
 
@@ -429,36 +501,19 @@ impl Project {
         clear.then_some(set)
     }
 
-    /// Meshes in the Data folder that cover the body, but have no set and no morphs of their own.
-    /// With their names. Nothing makes these follow the body.
-    pub fn without_sets(&self) -> io::Result<Vec<(String, String)>> {
-        let known: HashSet<_> = self.sets.iter().map(Set::key).collect();
+    /// The meshes in the Data folder that somebody can wear, as a set names them.
+    pub fn worn(&self) -> io::Result<Vec<String>> {
+        let data = self.folder.parent().and_then(Path::parent);
         let mut all = Vec::new();
-        if let Some(data) = self.folder.parent().and_then(Path::parent) {
-            worn(&data.join("meshes"), "meshes", &mut |file, output| {
-                if known.contains(&output.to_lowercase()) {
-                    return;
-                }
-                let names = nif::names(&file).unwrap_or_default();
-                let hips = names.iter().any(|name| name.starts_with(b"NPC Pelvis"));
-                // Gloves, boots and hoods only have the bones of their own place.
-                if hips && !names.contains(&b"BODYTRI"[..]) {
-                    let names: Vec<_> = names.iter().map(|n| String::from_utf8_lossy(n)).collect();
-                    all.push((output, names.join(" ")));
-                }
-            })?;
+        if self.meshes.is_empty()
+            && let Some(data) = data
+        {
+            worn(&data.join("meshes"), "meshes", &mut |mesh| all.push(mesh))?;
         }
+        let known = self.meshes.iter().filter_map(|mesh| worn_name(mesh));
+        all.extend(known.map(str::to_owned));
         all.sort();
         Ok(all)
-    }
-
-    /// Which of the meshes that had no set at the last build are still there without one.
-    pub fn still_without(&self, meshes: &[String]) -> Vec<String> {
-        let known: HashSet<_> = self.sets.iter().map(Set::key).collect();
-        let data = self.folder.parent().and_then(Path::parent);
-        let there = |mesh: &str| data.is_some_and(|d| d.join(local(mesh) + "_1.nif").exists());
-        let still = |mesh: &&String| !known.contains(&mesh.to_lowercase()) && there(mesh);
-        meshes.iter().filter(still).cloned().collect()
     }
 
     /// What BodySlide's log says about sets that it could not build, the last word on each.
@@ -865,6 +920,7 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
                     light: HashMap::new(),
                     keeps: false,
                     odd: is_old || tag.name != "SliderSet",
+                    fit: None,
                 });
             }
             ("OutputPath", false) => folder = tag.text(),
@@ -1041,8 +1097,16 @@ pub fn text(file: &Path) -> io::Result<String> {
     }
 }
 
-/// Finds what is worn: these meshes have one file for thin and one for heavy.
-fn worn(folder: &Path, name: &str, found: &mut impl FnMut(PathBuf, String)) -> io::Result<()> {
+/// The name for a mesh that somebody wears. These have one file for thin and one for heavy.
+fn worn_name(file: &str) -> Option<&str> {
+    let lower = file.to_ascii_lowercase();
+    let name = lower.rsplit('\\').next()?;
+    // Only the arms of what the player wears.
+    let is_worn = name.ends_with("_1.nif") && !name.contains("1st") && stays_inside(file);
+    is_worn.then(|| &file[..file.len() - "_1.nif".len()])
+}
+
+fn worn(folder: &Path, name: &str, found: &mut impl FnMut(String)) -> io::Result<()> {
     let about = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", folder.display()));
     let entries = match fs::read_dir(folder) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -1051,16 +1115,14 @@ fn worn(folder: &Path, name: &str, found: &mut impl FnMut(PathBuf, String)) -> i
     for entry in entries {
         let entry = entry.map_err(about)?;
         let own = entry.file_name().to_string_lossy().into_owned();
-        let lower = own.to_lowercase();
+        let path = format!("{name}\\{own}");
         if entry.file_type().map_err(about)?.is_dir() {
             // Only faces, but often more files than everything else together.
-            if lower != "facegendata" {
-                worn(&entry.path(), &format!("{name}\\{own}"), found)?;
+            if !own.eq_ignore_ascii_case("facegendata") {
+                worn(&entry.path(), &path, found)?;
             }
-        // Only the arms of what the player wears.
-        } else if lower.ends_with("_1.nif") && !lower.contains("1st") {
-            let own = &own[..own.len() - "_1.nif".len()];
-            found(entry.path(), format!("{name}\\{own}"));
+        } else if let Some(mesh) = worn_name(&path) {
+            found(mesh.to_owned());
         }
     }
     Ok(())

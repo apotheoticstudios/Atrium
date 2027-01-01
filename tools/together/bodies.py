@@ -146,6 +146,25 @@ def files_of(mod, name, sex, sliders, presets):
             own + 'Body.osd': osd(moves), path + '_0.nif': plain, path + '_1.nif': plain, path + '.tri': tri(moves)}
 
 
+def worn(name, sex, values, wide=0):
+    """Finished clothes from a mod without files for BodySlide: a cloth around the trunk and the legs, and the skin of a
+    body in this shape. With `wide`, it is a body that nobody has here."""
+    points, triangles, _ = body(sex, values)
+    skin = [((x * (1 + wide), y * (1 + wide), z), (n % ROUND / ROUND, 1 - z / 120)) for n, (x, y, z) in enumerate(points)]
+    # Each ring of the cloth is around one of the body.
+    cloth, count = [], sum(int((table[-1][0] - table[0][0]) / 2) + 1 for table in (TRUNK[sex], LEG, LEG)) * ROUND
+    for n in range(0, count, ROUND):
+        ring = [place for place, _ in skin[n:n + ROUND]]
+        middle = [sum(place[i] for place in ring) / ROUND for i in (0, 1)]
+        for k, (x, y, z) in enumerate(ring):
+            far = math.hypot(x - middle[0], y - middle[1])
+            out = [(x - middle[0]) / far * .8, (y - middle[1]) / far * .8]
+            cloth.append(((x + out[0], y + out[1], z), (k / ROUND, 1 - z / 120)))
+    around = [corners for corners in triangles if max(corners) < count and skin[corners[0]][0][2] > 20]
+    return nif([('Skin', skin, triangles, f'textures\\actors\\character\\{sex}\\{sex}body_1.dds', True), (name, cloth, around, 'textures\\clothes\\coat.dds', False)],
+               ['NPC Pelvis [Pelv]', 'NPC Spine [Spn0]'])
+
+
 def program():
     """The file `BodySlide.exe`, which starts `build` below."""
     return f'#!/usr/bin/env python3\nimport sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, {json.dumps(HERE)})\nimport bodies\nbodies.build()\n'.encode()

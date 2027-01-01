@@ -3055,8 +3055,9 @@ fn names_clothing_that_has_no_files_for_bodyslide() {
     );
     data.write("Meshes/Robe/Broken_1.nif", "Gamebryo");
 
-    // Reading all meshes takes a while, so only a build does it, and it notes them.
-    assert!(data.json().contains("\"noFiles\":null"));
+    // Without a folder for its notes, it does not look at all meshes.
+    let (_, text) = data.run("plan", &["--json"]);
+    assert!(text.contains("\"noFiles\":null"));
     let women = ["Meshes\\\\Robe\\\\Long", "Meshes\\\\Robe\\\\Rich"];
     let found = |women: &[&str]| {
         let (_, text, _) = data.build(&[], &["--json"]);

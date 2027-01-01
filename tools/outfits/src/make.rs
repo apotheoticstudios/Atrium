@@ -12,14 +12,14 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::{fs, io};
 
-/// Builds a set into this folder. `false` if BodySlide has to do it.
-pub fn make(
+/// Builds a set into this folder, and says what moved in it. `None` if BodySlide has to do it.
+pub fn make<'a>(
     project: &Project,
     build: &Build,
-    set: &Set,
+    set: &'a Set,
     values: &HashMap<String, Values>,
     output: &Path,
-) -> io::Result<bool> {
+) -> io::Result<Option<Change<'a>>> {
     let is_odd = set.odd || build.extended || project.extended.contains(&set.name);
     let source = project.shapes(set).filter(|_| !is_odd);
     let source = source.and_then(|file| fs::read(file).ok());
@@ -29,10 +29,10 @@ pub fn make(
     let is_other = !old.is_empty() && !old.starts_with(b"PIRT");
     let change = Change::of(project, set).ok();
     let (Some(source), Some(change), false) = (source, change, is_other) else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(all) = files(&source, set, &change, values, morphs) else {
-        return Ok(false);
+        return Ok(None);
     };
     for (name, own) in all {
         let file = output.join(local(&name));
@@ -42,7 +42,31 @@ pub fn make(
             io::Error::other(why)
         })?;
     }
-    Ok(true)
+    Ok(Some(change))
+}
+
+/// Whether this can make something from a finished mesh. BodySlide could not help with one of these.
+pub fn can(file: &[u8]) -> bool {
+    let check = || {
+        let mut nif = Nif::read(file)?;
+        let mut shapes = nif.shapes()?;
+        nif.link_morphs(&shapes, "")?;
+        for shape in &mut shapes {
+            let is_name = shape.name.is_ascii() && (1..=255).contains(&shape.name.len());
+            let locked = nif.is_in_texture(shape)?;
+            is_name.then(|| {
+                light(
+                    shape,
+                    Light {
+                        locked,
+                        smooth: true,
+                    },
+                )
+            })??;
+        }
+        Some(())
+    };
+    check().is_some()
 }
 
 fn files(

@@ -30,8 +30,6 @@ struct Line {
 pub struct State {
     folder: PathBuf,
     lines: BTreeMap<String, Line>,
-    /// Meshes that no set makes. A search for them takes long, so the last build notes them.
-    pub no_files: Option<Vec<String>>,
     /// The presets that were chosen without the user, such as `3BA=Mine`. A new mod with another one
     /// does not change the shape of everybody.
     pub automatic: Vec<String>,
@@ -50,7 +48,6 @@ pub struct State {
 const LOST: &str = "lost: ";
 const PHYSICS: &str = "physics: ";
 const THROUGH: &str = "through: ";
-const NO_FILES: &str = "no files: ";
 const AUTOMATIC: &str = "automatic: ";
 const SHAPE: &str = "shape: ";
 
@@ -58,17 +55,12 @@ impl State {
     pub fn read(folder: &Path) -> io::Result<Self> {
         let text = text(&folder.join(FILE))?;
         let mut lines = BTreeMap::new();
-        let mut no_files = None;
         let mut automatic = Vec::new();
         let mut lost = BTreeMap::new();
         let mut physics = BTreeMap::new();
         let mut through = BTreeMap::new();
         let mut shapes = BTreeMap::new();
         for line in text.strip_prefix(HEAD).unwrap_or_default().lines() {
-            if let Some(mesh) = line.strip_prefix(NO_FILES) {
-                let all = no_files.get_or_insert_with(Vec::new);
-                all.extend((!mesh.is_empty()).then(|| mesh.to_owned()));
-            }
             automatic.extend(line.strip_prefix(AUTOMATIC).map(str::to_owned));
             for (what, all) in [
                 (LOST, &mut lost),
@@ -103,7 +95,6 @@ impl State {
         Ok(Self {
             folder: folder.to_owned(),
             lines,
-            no_files,
             automatic,
             lost,
             physics,
@@ -241,14 +232,6 @@ impl State {
             for (mesh, is) in all {
                 text += &format!("{what}{is}\t{mesh}\n");
             }
-        }
-        // An empty one says that there are none.
-        for mesh in self
-            .no_files
-            .iter()
-            .flat_map(|all| [""].into_iter().chain(all.iter().map(String::as_str)))
-        {
-            text += &format!("{NO_FILES}{mesh}\n");
         }
         fs::create_dir_all(&self.folder)?;
         // Whole or not at all, also if the computer goes off now.

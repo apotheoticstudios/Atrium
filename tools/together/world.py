@@ -287,6 +287,9 @@ mods = [
     ('Noble Wardrobe for 3BA', {TOOL + 'SliderSets/Noble 3BA.osp': slider_sets('', [(f'{name} 3BA{version}', mesh(name) + 'f', mesh(name + version)) for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')]),
                                 PHYSICS + mesh('Velvet Coat (HDT)') + '.xml': b'<system/>',
                                 **shapes([name + version for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')])}),
+    # None of these has files for BodySlide. The first two were made for the body that is here, and the last one was not.
+    ('Harvest Clothes', {f'meshes/harvest/{file}_{weight}.nif': bodies.worn(file, 'female', shape, wide) for weight in (0, 1)
+                         for file, shape, wide in (('HarvestDress', {'Waist': 70, 'Hips': 60, 'Arms': 100}, 0), ('MillersApron', {'Hips': 10}, 0), ('OldRobe', {}, .07))}),
     # Its hood and its pouches can be taken off. Its skirt too, but Atrium does not offer that.
     ('Travel Clothes for 3BA', {TOOL + 'SliderSets/Travel 3BA.osp': slider_sets('travel', [(f'{name} 3BA', mesh(name), mesh(name)) for name in TRAVEL], zaps=(*AWAY, 'No Skirt')),
                                 **shapes(TRAVEL)}),

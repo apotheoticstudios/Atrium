@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SliderSetInfo version="1">
+    <SliderSet name="CBBE 3BA Body">
+        <DataFolder>fit</DataFolder>
+        <SourceFile>body.nif</SourceFile>
+        <OutputPath>meshes\actors\character\character assets</OutputPath>
+        <OutputFile GenWeights="true">femalebody</OutputFile>
+        <Shape target="Body">Body</Shape>
+        <Slider name="Waist" invert="false" small="0" big="0">
+            <Data name="BodyWaist" target="Body">body.osd\BodyWaist</Data>
+        </Slider>
+        <Slider name="Hips" invert="false" small="0" big="0">
+            <Data name="BodyHips" target="Body">body.osd\BodyHips</Data>
+        </Slider>
+    </SliderSet>
+</SliderSetInfo>

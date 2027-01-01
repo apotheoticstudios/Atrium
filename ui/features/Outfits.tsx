@@ -26,6 +26,8 @@ function grouped<T>(all: T[], of: (one: T) => string) {
 }
 /** A name for a mesh without files for BodySlide, from the one of its file. */
 const titled = (mesh: string) => capital(nameOf(fileName(mesh).replace(/(_[01])?(\.nif)?$/i, '')))
+/** An outfit that Atrium fitted without files for BodySlide has its path for a name. */
+const shown = (set: string) => (set.includes('\\') ? titled(set) : set)
 /** Whose body it is, from its folder. */
 const personOf = (mesh: string) => {
   const folders = mesh.split(/[\\/]/).slice(0, -1)
@@ -299,7 +301,7 @@ export function Outfits({
   /** Those of all mods, enabled or not. */
   const all = [...(pieces as Piece[]), ...left]
     .map((one) => ({ ...one, mod: one.mod ?? plan.mods[one.mesh] ?? null }))
-    .sort((a, b) => a.set.localeCompare(b.set))
+    .sort((a, b) => shown(a.set).localeCompare(shown(b.set)))
   // Without the body, no clothes fit and no skin does.
   const canChange = (one: Piece) => !one.fixed && (!BODY.test(one.mesh) || isGone(one))
   const hiddenBy = ({ mesh }: Piece) => plan.hidden?.[mesh.toLowerCase()]
@@ -323,12 +325,12 @@ export function Outfits({
       return gap.size > 0
         ? `The body may show through at the ${gap.where}`
         : `Up to date. A gap at the ${gap.where} was closed`
-    return capital(doubts.get(key) ?? 'Up to date')
+    return capital(doubts.get(key) ?? (one.fitted ? FITTED : 'Up to date'))
   }
   const lineOf = (one: Piece, mod?: string | null): Line => ({
-    ...{ key: one.mesh, name: one.set, of: one.mesh },
+    ...{ key: one.mesh, name: shown(one.set), of: one.mesh },
     more: [mod, BODY.test(one.mesh) && 'Body mesh', stateOf(one)].filter(Boolean).join('. '),
-    aside: canChange(one) && toggle(one.set, [one]),
+    aside: canChange(one) && toggle(shown(one.set), [one]),
   })
   const ownBodies = plan.noFiles?.filter((mesh) => OWN_BODY.test(mesh)) ?? []
   const noFiles = plan.noFiles?.filter((mesh) => !OWN_BODY.test(mesh)) ?? []
@@ -546,7 +548,7 @@ export function Outfits({
         lines: all
           .filter((one) => hiddenBy(one) && built.has(one.mesh.toLowerCase()) && !isGone(one))
           .map((one) => ({
-            ...{ key: one.mesh, of: one.mesh, name: one.set },
+            ...{ key: one.mesh, of: one.mesh, name: shown(one.set) },
             more: `Overridden by ${hiddenBy(one)}`,
           })),
       },
@@ -556,7 +558,7 @@ export function Outfits({
         about:
           'With the shape you chose, the body may show through these outfits, and Atrium could not fix it. The worst come first. Another shape or version may fit better.',
         lines: poor.map(({ set, mesh, size, where }) => ({
-          ...{ key: mesh, of: mesh, name: set },
+          ...{ key: mesh, of: mesh, name: shown(set) },
           more: `${size < 60 ? 'A small spot' : size < 200 ? 'An area like a hand' : 'A large area'} at the ${where}`,
         })),
       },
@@ -573,7 +575,8 @@ export function Outfits({
       {
         title: 'No BodySlide files',
         icon: 'pin',
-        about: 'These outfits come without BodySlide files, so they ignore the shape you choose.',
+        about:
+          'These outfits come without BodySlide files and were not made for your body, so they ignore the shape you choose.',
         lines: byMod(plan, noFiles),
       },
       {
@@ -756,7 +759,11 @@ export function Outfits({
             {list.act}
             {list.parts?.map(({ why, fix, sets }) => (
               <Part key={why} title={why} about={fix}>
-                <Lines label={why} wanted={wanted} all={sets.map((name) => ({ name }))} />
+                <Lines
+                  label={why}
+                  wanted={wanted}
+                  all={sets.map((set) => ({ name: shown(set) }))}
+                />
               </Part>
             ))}
             <Lines
@@ -922,11 +929,14 @@ const mine = ({ sets = [] }: Choice, all: string[]) => all.find((set) => sets.in
 const GENERAL = 'General'
 const ALL = 'All outfits'
 const LEFT = 'Disabled'
+/** For one that has no files for BodySlide, so that somebody looks here first if it is odd. */
+const FITTED = 'Up to date. Fitted without BodySlide files'
 /** One that is built, or that is disabled. */
 type Piece = Omit<Plan['left'][number], 'sets' | 'bare'> & {
   set: string
   bare?: boolean
   why?: Why
+  fitted?: boolean
   /** What was to look at when somebody disabled it there. */
   doubt?: string
   /** Why nothing can be built for it. */
@@ -1109,7 +1119,7 @@ function Mods({
   const text = wanted.trim().toLowerCase()
   const words = text.split(/\s+/)
   const has = (one: Piece) => {
-    const about = [one.mod, one.set, one.part, one.fixed && one.mesh, stateOf(one)]
+    const about = [one.mod, one.set, shown(one.set), one.part, one.fixed && one.mesh, stateOf(one)]
     const all = about.filter(Boolean).join('\n').toLowerCase()
     return words.every((word) => all.includes(word))
   }

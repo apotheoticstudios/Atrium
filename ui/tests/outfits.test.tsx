@@ -704,6 +704,22 @@ test('the search shows what it finds in all mods, and the program can write a me
   expect(text('.at-pane')).toContain('No matches.')
 })
 
+test('an outfit that Atrium fitted without BodySlide files has a name, and can be disabled', async () => {
+  const mesh = 'meshes\\harvest\\HarvestDress'
+  const one = { set: 'harvest\\HarvestDress', mesh, mod: 'Harvest', body: '3BA', fitted: true }
+  const through = [{ set: one.set, mesh, size: 90, where: 'hips' as const }]
+  await show({ ...PLAN, pieces: [one] })
+  const [, ...all] = await lines('All outfits')
+  const name = 'Harvest Dress'
+  expect(all).toEqual([[name, 'Up to date. Fitted without BodySlide files', 'Enabled']])
+  await show({ ...PLAN, guessed: [], pieces: [one], through }, false)
+  expect(await lines('Poor fit')).toEqual([[name, 'An area like a hand at the hips']])
+  const { sent } = await show({ ...PLAN, pieces: [one] }, false)
+  await go('All outfits')
+  await flip(name)
+  expect(sent.at(-1)!.answers!.leave).toEqual([mesh])
+})
+
 test('each outfit says in one sentence how it is, and why a build is needed', async () => {
   const piece = (set: string, why?: Why, part?: Part) => ({
     ...{ set, mesh: `Meshes\\${set}`, mod: 'Robes', body: '3BA' },
