@@ -1468,7 +1468,13 @@ test('whoever has no shapes or skins yet can install a body, or look for some', 
     await go(page)
     expect([page, ...offered()]).toEqual([page, 'CBBE 3BA', 'HIMBO'])
   }
+  // They do not go away with the first thing that works without them.
   await go('General')
+  await press('Different heights')
+  await looked()
+  expect(offered()).toEqual(['CBBE 3BA', 'HIMBO'])
+  await press('Different heights')
+  await until(() => !!button('Browse mods'))
   // There is nothing that they could get.
   expect(button('Shapes for old people')).toBeUndefined()
   await press('Browse mods')

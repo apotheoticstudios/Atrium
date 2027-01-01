@@ -1435,7 +1435,7 @@ export function Looks({
                 all look the same. Children and people with a skin of their own stay as they are.
               </p>
             )}
-            {zero && bodies}
+            {!everybody && bodies}
             <Problems {...{ plan, open, supply }} disabled={saving} />
             {failed && last}
             {everybody && (
