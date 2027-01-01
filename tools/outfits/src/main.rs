@@ -1230,7 +1230,7 @@ fn show(project: &Project, plan: &Plan, state: Option<&State>) {
         &project.twice,
     );
     list(
-        "Not built, the name cannot be read or the mesh would be outside of the output folder",
+        "Not built, the file or the name cannot be read, or the mesh would be outside of the output folder",
         &project.unreadable,
     );
 }

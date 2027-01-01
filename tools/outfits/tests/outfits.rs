@@ -2770,6 +2770,36 @@ fn a_mesh_from_a_moment_ago_is_not_a_new_one() {
 }
 
 #[test]
+fn a_file_without_its_end_is_named_and_not_half_built() {
+    let (data, all) = with_clothing("cut");
+    let sets = [
+        set("Fur 3BA", "meshes\\fur", "robe"),
+        set("Wool 3BA", "meshes\\wool", "robe"),
+    ];
+    data.sets("Coats", &sets);
+    let (_, text, _) = data.build(&all, &[]);
+    assert!(
+        text.contains("5 sets") && !text.contains("Coats.osp"),
+        "{text}"
+    );
+    for cut in [
+        &format!("<SliderSetInfo version=\"1\">{}", sets.concat()),
+        "",
+    ] {
+        data.body_slide("SliderSets/Coats.osp", cut);
+        let (_, text, _) = data.build(&all, &[]);
+        assert!(
+            text.contains("3 sets") && text.contains("Coats.osp"),
+            "{text}"
+        );
+    }
+    // One in which the user deleted all of them is whole.
+    data.sets("Coats", &[]);
+    let (_, text, _) = data.build(&all, &[]);
+    assert!(!text.contains("Coats.osp"), "{text}");
+}
+
+#[test]
 fn body_slide_never_gets_a_damaged_mesh() {
     let (data, all) = with_clothing("damaged");
     let source = "</DataFolder><SourceFile>robe.nif</SourceFile>";

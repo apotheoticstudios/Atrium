@@ -414,7 +414,7 @@ test('the page says what does not fit, and names the mods', async () => {
   expect(await lines('Failed')).toEqual([
     ['Oak Nude', 'Unsupported body'],
     ['Twin', 'Another outfit has the same name, and BodySlide only reads one of them'],
-    ['Odd', 'Damaged file'],
+    ['Odd', 'Damaged file. Download its mod again'],
   ])
   expect(await lines('Incompatible')).toEqual([['Cape', 'cape']])
   expect(await lines('No BodySlide files')).toEqual([['Odd'], ['Old Robes 1.0', '2 pieces']])

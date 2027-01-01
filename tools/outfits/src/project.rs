@@ -211,7 +211,7 @@ pub struct Project {
     /// another one.
     pub twice: Vec<String>,
     /// Sets that cannot be named in a group file, because their file is not UTF-8, and those that
-    /// would write outside of the output folder.
+    /// would write outside of the output folder. Also whole files that lack their end.
     pub unreadable: Vec<String>,
     /// Sets that get more sliders from an add-on.
     pub extended: Vec<String>,
@@ -315,8 +315,13 @@ impl Project {
         let mut all = [files(&folder, "osp")?, files(&folder, "xml")?].concat();
         // Left from a build that was stopped.
         all.retain(|file| !file.starts_with(folder.join(OWN_SETS)));
-        for sets in in_parallel(&all, |file| sets_in(file)) {
-            for (mut set, is_add_on) in sets? {
+        for (file, sets) in all.iter().zip(in_parallel(&all, |file| sets_in(file))) {
+            let Some(sets) = sets? else {
+                let name = file.file_name().unwrap_or_default();
+                self.unreadable.push(name.to_string_lossy().into_owned());
+                continue;
+            };
+            for (mut set, is_add_on) in sets {
                 if set.name.contains('\u{fffd}') || !stays_inside(&set.output) {
                     self.unreadable.push(set.name);
                     continue;
@@ -876,7 +881,19 @@ fn is_set(tag: &Tag, what: &str, usual: bool) -> bool {
 }
 
 /// The sets in one file, and whether each one only adds something to another set.
-fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
+/// Nothing if the end of the file is missing. BodySlide does not read such a file either.
+fn sets_in(file: &Path) -> io::Result<Option<Vec<(Set, bool)>>> {
+    let text = text(file)?;
+    let has_sets = text.contains("<SliderSet ");
+    let needs = ["<SliderSetInfo", "</SliderSetInfo"][usize::from(has_sets)];
+    // Other files can be there too, but these are always for outfits.
+    if file
+        .extension()
+        .is_some_and(|end| end.eq_ignore_ascii_case("osp"))
+        && !text.contains(needs)
+    {
+        return Ok(None);
+    }
     let mut all = Vec::new();
     let stem = file
         .file_stem()
@@ -886,7 +903,7 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
     let (mut set, mut folder) = (None::<Set>, String::new());
     // The first versions of BodySlide had other names for the same.
     let mut is_old = true;
-    for tag in tags(&text(file)?) {
+    for tag in tags(&text) {
         if let Some(set) = set.as_mut().filter(|_| !tag.end) {
             set.print = mix(set.print, &tag.raw());
         }
@@ -1024,7 +1041,7 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
             _ => (),
         }
     }
-    Ok(all)
+    Ok(Some(all))
 }
 
 /// Does the same for all of them, and gives the answers in their order.

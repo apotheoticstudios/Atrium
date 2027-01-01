@@ -558,7 +558,10 @@ export function Outfits({
             name,
             more: 'Another outfit has the same name, and BodySlide only reads one of them',
           })),
-          ...plan.unreadable.map((name) => ({ name, more: 'Damaged file' })),
+          ...plan.unreadable.map((name) => ({
+            name,
+            more: 'Damaged file. Download its mod again',
+          })),
         ],
       },
       {
