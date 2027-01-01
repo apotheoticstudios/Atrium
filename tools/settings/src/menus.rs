@@ -288,6 +288,7 @@ impl Menus {
         json::read(data, first, only, &mut menus);
         dmenu::read(data, first, only, &mut menus)?;
         plugins::without_starts(&mut menus.mods);
+        plugins::without_menus(&mut menus.mods);
         saves::read(data, first, only, &texts, &mut menus);
         Ok(menus)
     }

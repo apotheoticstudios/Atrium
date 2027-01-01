@@ -2144,6 +2144,32 @@ fn what_a_mod_starts_with_can_be_in_a_second_file() {
 }
 
 #[test]
+fn what_the_menu_of_a_plugin_has_too_is_only_in_the_menu() {
+    let data = Data::new("with-menu");
+    for file in ["config.json", "settings.ini"] {
+        let file = format!("MCM/Config/Lamp/{file}");
+        data.write(&file, data.text(&file).replace("fSize", "fLampSize"));
+    }
+    let file = "[Main]\nOn=true\nWick=3\n[Look]\nShape=5\n[Other]\nlamp_size=1\nStyle=Old\n";
+    data.write("SKSE/Plugins/Lamp.ini", file);
+    let in_file = || {
+        let list = data.list();
+        let mods = list["mods"].as_array().unwrap();
+        let lamp = mods.iter().find(|one| one["name"] == "Lamp.ini").unwrap();
+        assert_eq!(lamp["title"], "Lamp: more");
+        let all = lamp["pages"][0]["settings"].as_array().unwrap().iter();
+        all.map(|one| one["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // The menu has another shape, but nobody changed it, so that of the file still counts. A style
+    // can be anything.
+    assert_eq!(in_file(), ["Wick:Main", "Shape:Look", "Style:Other"]);
+    data.run("set", &["Lamp", "iShape:Look", "1"]).unwrap();
+    assert_eq!(in_file(), ["Wick:Main", "Style:Other"]);
+    assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), file);
+}
+
+#[test]
 fn pages_of_dmenu_are_shown_and_only_their_ini_changes() {
     let data = Data::new("dmenu");
     let _ = fs::remove_dir_all(data.0.join("MCM"));

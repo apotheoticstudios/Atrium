@@ -436,6 +436,15 @@ fn own_name(id: &str) -> &str {
     name.rsplit('/').next().unwrap_or_default()
 }
 
+/// The words of a name without the letter for its kind, which only some files have.
+pub fn bare_name(id: &str) -> String {
+    let name = words(own_name(id));
+    match &name[..] {
+        [kind, rest @ ..] if kind.len() == 1 && !rest.is_empty() => rest.join(" "),
+        all => all.join(" "),
+    }
+}
+
 /// Whether this only says how a plugin reads its file, such as `Version` or `iConfigVersion`. With
 /// another number there, it can throw the whole file away.
 pub fn is_mark(id: &str) -> bool {

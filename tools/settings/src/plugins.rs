@@ -206,6 +206,65 @@ pub fn without_starts(mods: &mut Vec<Mod>) {
     });
 }
 
+/// A plugin reads what its menu in the game saved after its own file, as Wayfarer and Inventory
+/// Renamer say. So what both have is only in the menu, unless the file has another value and nobody
+/// changed the menu: then the file still counts. The rest of the file is called `Lamp: more`.
+pub fn without_menus(mods: &mut Vec<Mod>) {
+    fn all(one: &Mod, place: Place) -> impl Iterator<Item = &Setting> {
+        let all = one.pages.iter().flat_map(|page| &page.settings);
+        all.filter(move |setting| setting.place == place)
+    }
+    let section = |id: &str| id.split_once(':').unwrap_or_default().1.to_lowercase();
+    let number = |value: &Value| match value {
+        Value::Bool(on) => Some(f64::from(u8::from(*on))),
+        value => value.as_f64(),
+    };
+    let is_same = |a: &Value, b: &Value| match (number(a), number(b)) {
+        (Some(a), Some(b)) => (a - b).abs() < 1e-5,
+        _ => a == b,
+    };
+    let (mut hidden, mut titles) = (HashSet::new(), HashMap::new());
+    for file in mods.iter().filter(|one| one.file.is_none()) {
+        let name = file.name.rsplit_once('.').unwrap_or_default().0;
+        let menu = mods.iter().find(|one| {
+            one.name.eq_ignore_ascii_case(name) && all(one, Place::File).next().is_some()
+        });
+        let Some(menu) = menu else { continue };
+        titles.insert(file.name.clone(), format!("{}: more", menu.title));
+        for setting in all(file, Place::Plugin) {
+            let bare = comments::bare_name(&setting.id);
+            let is_named = |one: &&Setting| comments::bare_name(&one.id) == bare;
+            let in_menu: Vec<_> = all(menu, Place::File).filter(is_named).collect();
+            let is_beside = |one: &&&Setting| section(&one.id) == section(&setting.id);
+            // `UiScale` is in another section there, but `Enabled` alone can be anything.
+            let is_only = in_menu.len() == 1
+                && bare.contains(' ')
+                && all(file, Place::Plugin).filter(is_named).count() == 1;
+            let here = in_menu.iter().find(is_beside);
+            let here = here.or_else(|| in_menu.first().filter(|_| is_only));
+            let wins = here.is_some_and(|one| {
+                is_same(&one.value, &setting.value)
+                    || !one.default.is_null() && !is_same(&one.value, &one.default)
+            });
+            if wins {
+                hidden.insert((file.name.clone(), setting.id.clone()));
+            }
+        }
+    }
+    mods.retain_mut(|one| {
+        let Some(title) = titles.remove(&one.name) else {
+            return true;
+        };
+        one.title = title;
+        for page in &mut one.pages {
+            let is_hidden = |id: &String| hidden.contains(&(one.name.clone(), id.clone()));
+            page.settings.retain(|setting| !is_hidden(&setting.id));
+        }
+        // A damaged one has none.
+        one.damaged.is_some() || one.pages.iter().any(|page| !page.settings.is_empty())
+    });
+}
+
 /// Puts the file of the mod in the place of a damaged one, which stays beside it. Without one, the
 /// plugin starts with what its mod brought in another file.
 pub fn repair(data: &Path, first: Option<&Path>, name: &str) -> Result<(), String> {
