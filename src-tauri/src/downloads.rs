@@ -1,9 +1,10 @@
 //! Downloads, links, updates and collections from Nexus Mods. `nexus` has the account and Browse.
 //! Requests run on worker threads and never while the library is locked.
 use super::{
-    beside, browse, collections, database, db,
+    beside, browse, collections, db,
     imports::offer,
     launcher::open_local,
+    library,
     nexus::{needs, NEEDS_AT_ONCE},
     progress, work,
 };
@@ -15,7 +16,7 @@ use atrium_storage::{
     collections::{Load, LoadState, Problem, Wanted},
     nexus::{from_address, origin, Source, GAME},
     sums::Sums,
-    Failure, Store,
+    Failure,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -192,12 +193,6 @@ pub fn suggestion(archive: &Path) -> Option<Suggestion> {
         version: origin.version,
         author: String::new(),
     })
-}
-
-/// Waits for the library, unlike `db`. Only for a moment's work that must not get lost.
-fn library(app: &AppHandle) -> Result<MutexGuard<'_, Store>, Failure> {
-    let store = database(app)?.lock();
-    Ok(store.unwrap_or_else(PoisonError::into_inner))
 }
 
 fn nexus(app: &AppHandle) -> Result<&Nexus, Failure> {

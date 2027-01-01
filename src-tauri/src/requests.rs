@@ -3,7 +3,7 @@
 use super::{
     acquire, beside, browse, database, db, dialog,
     launcher::{confirm, open_local, starting},
-    places, reporter, work,
+    library, places, reporter, work,
 };
 use atrium_run::Start;
 use atrium_storage::{
@@ -74,10 +74,11 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
         let progress = reporter(&CANCEL, |progress| {
             let _ = app.emit("request-progress", progress);
         });
-        // A build reads the files of a deployment for minutes, and nothing else has to wait.
+        // A build reads the files of a deployment for minutes, and nothing else has to wait. It
+        // waits itself for the checks that the page starts after every deployment.
         let _deployed = request
             .builds()
-            .then(|| db(&app).map(|_library| starting()))
+            .then(|| library(&app).map(|_library| starting()))
             .transpose()?;
         let looks = matches!(request, Request::LookAtManager);
         let moves = matches!(request, Request::MoveLibrary);

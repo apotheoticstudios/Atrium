@@ -139,6 +139,11 @@ fn acquire<T>(store: &Mutex<T>) -> Result<MutexGuard<'_, T>, Failure> {
 fn db(app: &AppHandle) -> Result<MutexGuard<'_, Store>, Failure> {
     acquire(database(app)?)
 }
+/// Waits for the library, unlike `db`. Only for a moment's work that must not get lost.
+fn library(app: &AppHandle) -> Result<MutexGuard<'_, Store>, Failure> {
+    let store = database(app)?.lock();
+    Ok(store.unwrap_or_else(PoisonError::into_inner))
+}
 /// Does what the page asked for on a worker thread. What fails or takes long goes into the log.
 async fn work<T: Send + 'static>(
     what: impl std::fmt::Display + Send + 'static,
@@ -244,9 +249,7 @@ async fn inspect_profile(app: AppHandle, request: Inspect) -> Result<Report<Summ
         profile,
         move |app| {
             // The page starts these checks by itself, so they wait for a comparison to finish.
-            let store = database(app)?.lock();
-            let store = store.unwrap_or_else(PoisonError::into_inner);
-            inspect(app, store, request, None)
+            inspect(app, library(app)?, request, None)
         },
     )
     .await
