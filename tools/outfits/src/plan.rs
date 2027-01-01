@@ -1,6 +1,6 @@
 //! Chooses the set for each mesh and the preset for each body.
 use crate::bodies::{self, Body, Sex};
-use crate::project::{Preset, Project, Set, Slider};
+use crate::project::{Preset, Project, Set, Slider, Via};
 use std::collections::{BTreeMap, HashSet};
 
 // Here, since `looks` uses this file too.
@@ -311,7 +311,11 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
             why: why.into(),
             mesh: Some(set.output.clone()),
         }));
-        chosen[best.1.1].push(set.clone());
+        let mut set = set.clone();
+        if best.1.0 >= VIA {
+            set.via = via(&set, &wanted, &sliders).map(|(_, via)| via);
+        }
+        chosen[best.1.1].push(set);
     }
 
     for (body, sets) in wanted.into_iter().zip(chosen) {
@@ -562,9 +566,61 @@ fn shared(set: &Set, own: &HashSet<&str>) -> Option<usize> {
 pub const UNSURE: &str = "its files do not say which body it is for";
 
 /// Behind every set that names its body.
-const UNKNOWN: usize = usize::MAX;
+const UNKNOWN: usize = VIA - 1;
 /// It names none either, but its sliders tell.
 const BY_SLIDERS: usize = UNKNOWN - 1;
+
+/// A shape that the bodies for women have in common, and the sliders for it in the two families, CBBE
+/// and UNP. With these, the skin of 3BA and the one of BHUNP are 1.4 mm apart on average, for somebody
+/// slim and for somebody heavy.
+const COMMON: [(&str, &[&str]); 2] = [
+    ("CBBE", &["7B Lower", "7B Upper"]),
+    ("UNP", &["7B Bombshell High"]),
+];
+/// The bodies with this shape. Others can have sliders with these names too, but other bones.
+const RELATED: [&str; 4] = ["CBBE", "3BA", "BHUNP", "UNP"];
+/// Made for another one of these bodies. Anything that was made for the own one is better. And without
+/// these sliders it is the next number.
+const VIA: usize = usize::MAX - 1;
+
+/// Which sliders give something the shape that all these bodies have, and the family that has them. An
+/// outfit only has those that move it.
+pub fn common(has: impl Fn(&str) -> bool) -> Option<(&'static str, &'static [&'static str])> {
+    let mut all = COMMON.into_iter();
+    all.find(|(_, sliders)| sliders.iter().any(|name| has(name)))
+}
+
+/// The way to one of the wanted bodies, for a set that was made for another.
+fn via(set: &Set, wanted: &[&'static Body], sliders: &[HashSet<&str>]) -> Option<(usize, Via)> {
+    let bodies = bodies_of(set);
+    let is_related = |body: &&Body| RELATED.contains(&body.name);
+    // Hands and feet are parts of a body too.
+    let is_body = is_body(set) || set.key().contains("\\character assets");
+    if set.odd || set.stiff || is_body || !bodies.iter().all(is_related) {
+        return None;
+    }
+    let own = set.sliders.iter().filter(|own| own.shapes);
+    let own: HashSet<_> = own.map(|own| &*own.name).collect();
+    let named = bodies.first().map(|body| (body.name, &[][..]));
+    let way = common(|name| own.contains(name)).or(named)?;
+    let mut all = wanted.iter().zip(sliders);
+    let at = all.position(|(body, own)| {
+        // If no name says for whom it is, its sliders do.
+        let other = common(|name| own.contains(name));
+        is_related(body) && other.is_some_and(|other| !bodies.is_empty() || other != way)
+    });
+    let via = Via {
+        from: bodies.first().map_or(way.0, |body| body.name),
+        sliders: way.1,
+        fit: None,
+    };
+    Some((at?, via))
+}
+
+/// How well a set fits that was made for another body.
+fn by_way((at, via): (usize, Via)) -> (usize, usize) {
+    (VIA + usize::from(via.sliders.is_empty()), at)
+}
 
 /// How well a set fits, 0 is best, and for which of the wanted bodies. `None` if it fits none.
 fn rank(
@@ -577,6 +633,9 @@ fn rank(
     if bodies.is_empty() {
         if is_creature(set) {
             return (!wanted.is_empty()).then_some((0, 0));
+        }
+        if let Some(way) = via(set, wanted, sliders) {
+            return Some(by_way(way));
         }
         let most = |sex| {
             let own = wanted
@@ -611,6 +670,7 @@ fn rank(
         .enumerate()
         .filter_map(|(at, body)| Some((fits(body)?, at)))
         .min()
+        .or_else(|| via(set, wanted, sliders).map(by_way))
 }
 
 /// The body itself, then those whose clothing it can use.

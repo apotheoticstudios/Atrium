@@ -8,19 +8,22 @@ use crate::nif::{Rest, head_in};
 use crate::plan::Build;
 use crate::project::{Project, Set};
 use crate::size::{Kind, Slider, Sliders, Values, sliders, values};
+use crate::via;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::{fs, io};
 
 /// For a heavy body, as in all pictures. `None` if this cannot tell how it will look.
 pub fn shaped(project: &Project, build: &Build, set: &Set) -> io::Result<Option<Vec<u8>>> {
-    let source = project.shapes(set).filter(|file| file.is_file());
-    let Some(mut file) = source.map(fs::read).transpose()? else {
-        return Ok(None);
-    };
-    let (change, values) = (Change::of(project, set)?, values(build)?);
-    let change = |shape: &str, points: &mut [Point]| change.apply(shape, 1, &values, points);
-    Ok(reshape(&mut file, change).map(|()| file))
+    via::with(project, set, |set| {
+        let source = project.shapes(set).filter(|file| file.is_file());
+        let Some(mut file) = source.map(fs::read).transpose()? else {
+            return Ok(None);
+        };
+        let (change, values) = (Change::of(project, set)?, values(build)?);
+        let change = |shape: &str, points: &mut [Point]| change.apply(shape, 1, &values, points);
+        Ok(reshape(&mut file, change).map(|()| file))
+    })
 }
 
 /// What the sliders do with the points of an outfit.
@@ -145,7 +148,10 @@ impl Place {
         let corners: Vec<_> = corners
             .map(|at| usize::from(u16::from_le_bytes(*at)))
             .collect();
-        corners.as_chunks().0.to_vec()
+        // Those of a damaged mesh can name a point that is not there.
+        let all = corners.as_chunks().0.iter();
+        let all = all.filter(|corners| corners.iter().all(|at| *at < self.count()));
+        all.copied().collect()
     }
 
     /// Where a point is on somebody. Each shape of a mesh can start from another place.

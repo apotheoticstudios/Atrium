@@ -2,7 +2,7 @@
 //! writes its morphs. How is taken from BodySlide and its library nifly (github.com/ousnius, GPL-3.0,
 //! read at ab89954 and 47993ec), so that both make the same. An outfit with anything that this does
 //! not know is left to BodySlide.
-use crate::blocks::{NORMAL, Nif, PLACE, Shape, TANGENT, TEXTURE};
+use crate::blocks::{NORMAL, Nif, PLACE, Shape, TANGENT, TEXTURE, to_half};
 use crate::mesh::{Point, from_half};
 use crate::plan::Build;
 use crate::project::{Light, Project, Set, local};
@@ -69,7 +69,8 @@ pub fn can(file: &[u8]) -> bool {
     check().is_some()
 }
 
-fn files(
+/// Its files by their names, as they are written.
+pub fn files(
     file: &[u8],
     set: &Set,
     change: &Change,
@@ -97,9 +98,7 @@ fn files(
             let shape = &mut shapes[*at];
             let mut points = places(shape);
             let gone = change.apply(name, *heavy, values, &mut points);
-            for (own, point) in shape.each_mut::<12>(PLACE).zip(points) {
-                own.copy_from_slice(point.map(f32::to_le_bytes).as_flattened());
-            }
+            shape.place(points);
             let mut points = on_texture(shape);
             for (name, slider) in change.sliders(name) {
                 if slider.kind == Kind::Texture {
@@ -158,21 +157,6 @@ fn on_texture(shape: &Shape) -> Vec<[f32; 2]> {
     let all = shape.each::<4>(TEXTURE);
     all.map(|[a, b, c, d]| [half([*a, *b]), half([*c, *d])])
         .collect()
-}
-
-/// A number of 16 bits, the closest one. If two are, the even one.
-fn to_half(number: f32) -> u16 {
-    let sign = if number.is_sign_negative() { 0x8000 } else { 0 };
-    let size = number.abs();
-    if size.is_nan() {
-        return sign | 0x7fff;
-    }
-    // Below this, all numbers have the same distance.
-    let power = (size.to_bits() >> 23) as i32 - 127;
-    let step = 2_f32.powi(power.max(-14) - 10);
-    let steps = (size / step).round_ties_even() as u32;
-    let base = (power.max(-14) + 14) as u32 * 1024;
-    sign | base.saturating_add(steps).min(0x7c00) as u16
 }
 
 fn minus(a: Point, b: Point) -> Point {

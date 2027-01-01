@@ -87,6 +87,8 @@ export type Outfits = {
     why?: Why
     /** It has no files for BodySlide, but it was made for the body, so Atrium fits it itself. */
     fitted?: boolean
+    /** It only has files for this other body, so Atrium brings it from there to the own one. */
+    via?: string
     /** The mesh that it starts from, for a picture, if there is none that is finished. */
     shape?: string
     /** What can be taken off, if there is anything: the name in BodySlide, and one to read. */

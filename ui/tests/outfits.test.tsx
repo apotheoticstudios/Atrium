@@ -751,6 +751,20 @@ test('an outfit that Atrium fitted without BodySlide files has a name, and can b
   expect(sent.at(-1)!.answers!.leave).toEqual([mesh])
 })
 
+test('an outfit for another body says so', async () => {
+  const mesh = 'meshes\\harbor\\SailorDress'
+  const one = { set: 'Sailor Dress BHUNP', mesh, mod: 'Harbor', body: '3BA', via: 'BHUNP' }
+  const other = { set: 'Tunic', mesh: 'meshes\\tunic', mod: 'Harbor', body: '3BA' }
+  await show({ ...PLAN, guessed: [], pieces: [one, other] })
+  const [, ...all] = await lines('All outfits')
+  expect(all.map(([, more]) => more)).toEqual([
+    'Up to date. Made for BHUNP, fitted to your body',
+    'Up to date',
+  ])
+  await show({ ...PLAN, guessed: [], pieces: [{ ...one, why: 'new' as const }, other] }, false)
+  expect((await lines('All outfits'))[1]![1]).toBe('To build. New since the last build')
+})
+
 test('an outfit is found by its name in the game', async () => {
   const piece = (set: string) => {
     return { set, mesh: `Meshes\\${set}`, mod: 'Robes', body: '3BA' }

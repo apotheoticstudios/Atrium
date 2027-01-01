@@ -334,7 +334,8 @@ export function Outfits({
     // The build itself is not in the game, whatever each outfit says.
     if ((needed && !changed) || !built.has(key)) return ''
     if (hiddenBy(one)) return `Overridden by ${hiddenBy(one)}`
-    const fine = one.fitted ? FITTED : 'Up to date'
+    const from = one.via && `. Made for ${one.via}, fitted to your body`
+    const fine = one.fitted ? FITTED : `Up to date${from ?? ''}`
     const gap = gaps.get(key)
     if (gap && !doubts.has(key))
       return gap.size > 0
@@ -600,7 +601,7 @@ export function Outfits({
         title: 'Incompatible',
         icon: 'people',
         about:
-          'These outfits have no version for your body, so they may show gaps at the neck, hands or feet. Check their mod pages for a version that fits.',
+          'These outfits have no version for your body, and Atrium cannot fit them to it, so they may show gaps at the neck, hands or feet. Check their mod pages for a version that fits.',
         lines: byMod(
           plan,
           plan.without.map(({ mesh }) => mesh),
@@ -972,6 +973,7 @@ type Piece = Omit<Plan['left'][number], 'sets' | 'bare'> & {
   bare?: boolean
   why?: Why
   fitted?: boolean
+  via?: string
   /** What was to look at when somebody disabled it there. */
   doubt?: string
   /** Why nothing can be built for it. */

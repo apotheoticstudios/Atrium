@@ -25,6 +25,7 @@ mod shape;
 mod size;
 mod state;
 mod through;
+mod via;
 mod xml;
 
 use bodies::Sex;
@@ -441,7 +442,6 @@ fn give_up(build: &Build, set: &Set, state: &mut State) {
     state.note(build, set, Some(false));
 }
 
-/// Notes a mesh that was built, and compares it with the one of the mod.
 /// Says so if neither the body nor the chosen shape has a slider of an outfit.
 fn no_change(plan: &mut Plan) {
     let moved = |set: &Set| {
@@ -469,6 +469,7 @@ fn no_change(plan: &mut Plan) {
     }
 }
 
+/// Notes a mesh that was built, and compares it with the one of the mod.
 fn note(project: &Project, build: &Build, set: &Set, state: &mut State) {
     state.note(build, set, Some(true));
     let mesh = set.meshes().pop().unwrap_or_default();
@@ -714,8 +715,10 @@ fn build<'a>(
             if STOPPED.load(Ordering::Relaxed) {
                 return None;
             }
-            let own = make::make(project, build, set, &values, state.folder());
-            let own = own.map(|own| own.map(|own| mend(project, build, set, state, Some(own))));
+            let own = via::with(project, set, |set| {
+                let own = make::make(project, build, set, &values, state.folder())?;
+                Ok(own.map(|own| mend(project, build, set, state, Some(own))))
+            });
             if matches!(own, Ok(Some(_))) {
                 progress.show(made.fetch_add(1, Ordering::Relaxed) + 1);
             }
@@ -732,7 +735,9 @@ fn build<'a>(
                 }
                 Some(Err(why)) => full = Some(why),
                 // BodySlide does not know it.
-                None if set.fit.is_some() && !STOPPED.load(Ordering::Relaxed) => {
+                None if (set.fit.is_some() || set.via.is_some())
+                    && !STOPPED.load(Ordering::Relaxed) =>
+                {
                     give_up(build, set, state);
                     missing.push(set);
                 }
@@ -1101,6 +1106,7 @@ fn as_json(
         fields.extend((parts != "{}").then_some(("parts", parts)));
         // For a picture, as many mods have no mesh before the first build.
         fields.extend(set.fit.is_some().then(|| ("fitted", "true".into())));
+        fields.extend(set.via.as_ref().map(|via| ("via", text(via.from))));
         let shape = Some(set).filter(|set| !project.has_mesh(set));
         let shape = shape.and_then(|set| project.starts_from(set));
         fields.extend(shape.map(|file| ("shape", text(&file))));

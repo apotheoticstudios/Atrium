@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SliderSetInfo version="1">
+    <SliderSet name="BHUNP Dress">
+        <DataFolder>fit</DataFolder>
+        <SourceFile>other.nif</SourceFile>
+        <OutputPath>meshes\via</OutputPath>
+        <OutputFile GenWeights="true">dress</OutputFile>
+        <Shape target="BaseShape">BaseShape</Shape>
+        <Shape target="Dress">Dress</Shape>
+        <Slider name="7B Bombshell High" invert="false" small="0" big="0"><Data name="BaseShape7B Bombshell High" target="BaseShape">skin.osd\BaseShape7B Bombshell High</Data><Data name="Dress7B Bombshell High" target="Dress">other.osd\Dress7B Bombshell High</Data></Slider>
+    </SliderSet>
+    <SliderSet name="BHUNP Thin Dress">
+        <DataFolder>fit</DataFolder>
+        <SourceFile>other.nif</SourceFile>
+        <OutputPath>meshes\via</OutputPath>
+        <OutputFile GenWeights="true">thin</OutputFile>
+        <Shape target="BaseShape">BaseShape</Shape>
+        <Shape target="Dress">Dress</Shape>
+        <Slider name="7B Bombshell High" invert="false" small="0" big="0"><Data name="BaseShape7B Bombshell High" target="BaseShape">body of bhunp.osd\BaseShape7B Bombshell High</Data><Data name="Dress7B Bombshell High" target="Dress">other.osd\Dress7B Bombshell High</Data></Slider>
+    </SliderSet>
+    <SliderSet name="BHUNP Gloves">
+        <DataFolder>fit</DataFolder>
+        <SourceFile>other.nif</SourceFile>
+        <OutputPath>meshes\via</OutputPath>
+        <OutputFile GenWeights="true">gloves</OutputFile>
+        <Shape target="BaseShape">BaseShape</Shape>
+        <Shape target="Dress">Dress</Shape>
+    </SliderSet>
+    <SliderSet name="BHUNP Robe">
+        <DataFolder>fit</DataFolder>
+        <SourceFile>other.nif</SourceFile>
+        <OutputPath>meshes\via</OutputPath>
+        <OutputFile GenWeights="true">robe</OutputFile>
+        <Shape target="BaseShape">BaseShape</Shape>
+        <Shape target="Dress">Dress</Shape>
+    </SliderSet>
+    <SliderSet name="BHUNP Child Dress">
+        <DataFolder>fit</DataFolder>
+        <SourceFile>other.nif</SourceFile>
+        <OutputPath>meshes\via</OutputPath>
+        <OutputFile GenWeights="true">childdress</OutputFile>
+        <Shape target="BaseShape">BaseShape</Shape>
+        <Shape target="Dress">Dress</Shape>
+        <Slider name="7B Bombshell High" invert="false" small="0" big="0"><Data name="BaseShape7B Bombshell High" target="BaseShape">skin.osd\BaseShape7B Bombshell High</Data><Data name="Dress7B Bombshell High" target="Dress">other.osd\Dress7B Bombshell High</Data></Slider>
+    </SliderSet>
+</SliderSetInfo>

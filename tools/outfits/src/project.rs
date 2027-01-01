@@ -64,6 +64,20 @@ pub struct Set {
     pub odd: bool,
     /// It has no files for BodySlide, but it was made for the body.
     pub fit: Option<Fit>,
+    /// It was made for another body.
+    pub via: Option<Via>,
+}
+
+/// The way from the body that an outfit was made for to another one, see `via.rs`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Via {
+    pub from: &'static str,
+    /// These sliders give it the shape that both bodies have. Gloves and boots can be without any: the
+    /// arms and legs of all these bodies are much the same.
+    pub sliders: &'static [&'static str],
+    /// How it goes along with the other body. Its meshes are only there while it is built. `None` if
+    /// that body is not built.
+    pub fit: Option<Fit>,
 }
 
 /// Finished clothes that go along with a body, see `fit.rs`.
@@ -78,6 +92,8 @@ pub struct Fit {
     pub presets: Arc<Vec<Preset>>,
     /// Changes with the body and its shapes.
     pub print: u64,
+    /// The shape with the skin of this body, in the place of another one.
+    pub skin: Option<String>,
 }
 
 /// How the light of a shape is made.
@@ -149,6 +165,7 @@ impl Set {
             keeps: false,
             odd: false,
             fit: Some(fit),
+            via: None,
         }
     }
 
@@ -938,6 +955,7 @@ fn sets_in(file: &Path) -> io::Result<Option<Vec<(Set, bool)>>> {
                     keeps: false,
                     odd: is_old || tag.name != "SliderSet",
                     fit: None,
+                    via: None,
                 });
             }
             ("OutputPath", false) => folder = tag.text(),

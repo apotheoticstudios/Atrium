@@ -39,6 +39,11 @@ pub fn causes(
                 format!("{of} has a damaged file."),
                 "Download it again and reinstall it.",
             )
+        } else if set.fit.is_some() || set.via.is_some() {
+            (
+                "Atrium could not fit these to your body.".into(),
+                "Check their mod pages for a version for your body.",
+            )
         } else if !body_slide {
             (
                 "Only BodySlide can build these.".into(),

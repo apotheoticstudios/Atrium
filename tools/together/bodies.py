@@ -17,7 +17,10 @@ SLIDERS = {'Waist': lambda part, up: part == 0 and math.exp(-((up - 86) / 9) ** 
            'Hips': lambda part, up: part < 2 and math.exp(-((up - 68) / 9) ** 2) * 5,
            'Arms': lambda part, up: part == 2 and 2,
            # To the shape of the body of the game itself, slim and heavy.
-           'VanillaSSELo': lambda part, up: part < 2 and -.8, 'VanillaSSEHi': lambda part, up: part < 2 and .8}
+           'VanillaSSELo': lambda part, up: part < 2 and -.8, 'VanillaSSEHi': lambda part, up: part < 2 and .8,
+           # To the shape that this body and the one of BHUNP have in common.
+           '7B Lower': lambda part, up: part < 2 and up < 86 and 1, '7B Upper': lambda part, up: part < 2 and up >= 86 and 1,
+           '7B Bombshell High': lambda part, up: part < 2 and 1.6}
 
 
 def between(table, up):
@@ -165,6 +168,23 @@ def worn(name, sex, values, wide=0):
     around = [corners for corners in triangles if max(corners) < count and skin[corners[0]][0][2] > 20]
     return nif([('Skin', skin, triangles, f'textures\\actors\\character\\{sex}\\{sex}body_1.dds', True), (name, cloth, around, 'textures\\clothes\\coat.dds', False)],
                ['NPC Pelvis [Pelv]', 'NPC Spine [Spn0]'])
+
+
+def for_bhunp(mod, names):
+    """Dresses with files for BodySlide, but only for women with another body."""
+    thin = {'7B Lower': 100, '7B Upper': 100, '7B Bombshell High': -100}
+    moves, shared = body('female', {})[2]['7B Bombshell High'], '7B Bombshell High'
+    sets, files = [], {}
+    for name in names:
+        file = name.replace(' ', '')
+        files[f'{TOOL}ShapeData/{mod}/{file}.nif'] = worn(file, 'female', thin)
+        data = ''.join(f'<Data name="{of}{shared}" target="{of}">{of}.osd\\{of}{shared}</Data>' for of in ('Skin', file))
+        sets.append(f'<SliderSet name="{name} BHUNP"><DataFolder>{mod}</DataFolder><SourceFile>{file}.nif</SourceFile><OutputPath>meshes\\harbor</OutputPath>'
+                    f'<OutputFile GenWeights="true">{file}</OutputFile><Slider name="{shared}" invert="false" small="0" big="0">{data}</Slider></SliderSet>')
+        for of in ('Skin', file):
+            # The cloth has no arms, and its points are in the same order.
+            files[f'{TOOL}ShapeData/{mod}/{of}.osd'] = osd({shared: moves}, of)
+    return {f'{TOOL}SliderSets/{mod}.osp': f'<SliderSetInfo version="1">{"".join(sets)}</SliderSetInfo>'.encode(), **files}
 
 
 def program():

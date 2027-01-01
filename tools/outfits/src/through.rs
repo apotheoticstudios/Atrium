@@ -208,10 +208,11 @@ fn found(shapes: &[Shape], Cloth(now, then): &Cloth) -> Vec<Spot> {
         let mut old_ways = None;
         for (at, (way, size)) in ways(&skin.after, &skin.triangles).iter().enumerate() {
             let (point, old) = (skin.after[at], skin.before[at]);
-            let Some(far) = now.hit(point, way.map(|to| -to), BELOW) else {
+            // The other side of a glove looks away from this side of the hand, and never covers it.
+            let Some(far) = now.hit(point, way.map(|to| -to), BELOW, true) else {
                 continue;
             };
-            if now.hit(point, *way, ABOVE).is_some() {
+            if now.hit(point, *way, ABOVE, false).is_some() {
                 continue;
             }
             // What its maker already left open is no news.
@@ -219,7 +220,7 @@ fn found(shapes: &[Shape], Cloth(now, then): &Cloth) -> Vec<Spot> {
             let old_ways = old_ways.get_or_insert_with(|| ways(&skin.before, &skin.triangles));
             let covered = then
                 .as_ref()
-                .map(|then| then.hit(old, old_ways[at].0, ABOVE));
+                .map(|then| then.hit(old, old_ways[at].0, ABOVE, false));
             if covered.flatten().is_some() {
                 spots.push(Spot {
                     shape,
@@ -278,7 +279,7 @@ impl Grid {
     /// Of a damaged mesh, one triangle could go through all of them.
     const MOST: usize = 3_000_000;
 
-    fn new(triangles: impl Iterator<Item = [Point; 3]>) -> Option<Self> {
+    pub fn new(triangles: impl Iterator<Item = [Point; 3]>) -> Option<Self> {
         let triangles: Vec<_> = triangles.collect();
         let mut all = Vec::with_capacity(triangles.len() * 2);
         for (at, triangle) in (0..).zip(&triangles) {
@@ -310,8 +311,15 @@ impl Grid {
         points.iter().all(is_near).then_some(rows)
     }
 
-    /// How far it is to the first triangle, if there is one on this way.
-    fn hit(&self, from: Point, way: Point, far: f32) -> Option<f32> {
+    /// Whether there is a triangle this near, on this way or the other way around.
+    pub fn is_beside(&self, from: Point, way: Point, far: f32) -> bool {
+        let mut ways = [way, way.map(|to| -to)].into_iter();
+        ways.any(|way| self.hit(from, way, far, false).is_some())
+    }
+
+    /// How far it is to the first triangle, if there is one on this way. `facing` leaves those out that
+    /// show their back.
+    fn hit(&self, from: Point, way: Point, far: f32, facing: bool) -> Option<f32> {
         let to = [0, 1, 2].map(|i| from[i] + way[i] * far);
         let near = Self::around(&[from, to])?.flat_map(|(first, last)| {
             let start = self.1.partition_point(|(cell, _)| *cell < first);
@@ -319,12 +327,15 @@ impl Grid {
             row.take_while(move |(cell, _)| *cell <= last)
         });
         let hits = near.filter_map(|(_, at)| meets(from, way, &self.0[*at as usize]));
+        let hits = hits.filter(|(_, faces)| *faces || !facing);
+        let hits = hits.map(|(far, _)| far);
         hits.filter(|at| *at <= far).min_by(f32::total_cmp)
     }
 }
 
-/// How far a line goes until it meets a triangle (Möller and Trumbore).
-fn meets(from: Point, way: Point, [a, b, c]: &[Point; 3]) -> Option<f32> {
+/// How far a line goes until it meets a triangle (Möller and Trumbore), and whether that looks at where
+/// the line comes from.
+fn meets(from: Point, way: Point, [a, b, c]: &[Point; 3]) -> Option<(f32, bool)> {
     let (one, other) = (less(*b, *a), less(*c, *a));
     let across = cross(way, other);
     let size = dot(one, across);
@@ -338,8 +349,8 @@ fn meets(from: Point, way: Point, [a, b, c]: &[Point; 3]) -> Option<f32> {
     let v = dot(way, down) / size;
     // Not a number if they never meet, and then nothing here is true.
     (v >= 0. && u + v <= 1.)
-        .then(|| dot(other, down) / size)
-        .filter(|far| *far >= 0.)
+        .then(|| (dot(other, down) / size, size > 0.))
+        .filter(|(far, _)| *far >= 0.)
 }
 
 pub fn less(a: Point, b: Point) -> Point {

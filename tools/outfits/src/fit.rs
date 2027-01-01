@@ -1,14 +1,15 @@
 //! Clothes without files for BodySlide, made for a body that is installed. Whoever makes such files
 //! lets the cloth go with the nearest skin of the body, and this does the same. For whom clothes were
 //! made is no guess: the skin that they bring along lies exactly on that body.
+use crate::blocks::{Nif, Shape};
 use crate::bodies;
 use crate::mesh::{Moves, Point};
-use crate::plan::{Build, Left, Plan, is_body, sex};
+use crate::plan::{Build, Left, Plan, common, is_body, sex};
 use crate::project::{Fit, Preset, Project, Set, in_parallel, mix, text};
 use crate::shape::{Change, Place, places};
 use crate::size::{Kind, Sliders, Values, presets};
 use crate::through::{Grid, dot, less, ways};
-use crate::{make, nif};
+use crate::{make, nif, parts};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -17,8 +18,9 @@ use std::{fs, io};
 
 /// To look at thousands of meshes takes a while, so this is kept.
 const FILE: &str = "Atrium clothes.txt";
+/// With another number, all of them are looked at and built again.
 const HEAD: &str =
-    "Atrium clothes 2. What the clothes without files for BodySlide are. Can be deleted.";
+    "Atrium clothes 3. What the clothes without files for BodySlide are. Can be deleted.";
 
 /// This near is the same skin, in units of 1.43 cm.
 const SAME: f32 = 0.06;
@@ -43,6 +45,12 @@ const PRESETS: usize = 16;
 const GAME: [&str; 2] = ["VanillaSSELo", "VanillaSSEHi"];
 const LIKE: f32 = 0.3;
 const NEARER: f32 = 0.15;
+
+/// The bones of an arm and its hand have one of these in their names.
+const ARM: [&str; 4] = ["upperarm", "forearm", "hand", "finger"];
+
+/// Skin that took the place of another one can be this much above cloth that was over the other.
+const ABOVE: f32 = 0.25;
 
 /// What a mesh is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +84,25 @@ pub fn add(
     let file = folder.join(FILE);
     let mut before = read(&text(&file).unwrap_or_default(), print);
     before.retain(|_, (_, _, what)| !matches!(what, What::Fits(at, _) if *at >= bodies.len()));
+    // Those for another body go along with the one of this build, or nothing can be done for them.
+    for (build, body) in plan.builds.iter_mut().zip(&bodies) {
+        for set in &mut build.sets {
+            if let (Some(via), Some(body)) = (&mut set.via, body) {
+                via.fit = Some(body.fit(Default::default(), [0; 2]));
+                set.print = mix(set.print, &[&body.print.to_string()]);
+            }
+        }
+        let is_lost = |set: &mut Set| {
+            set.via.as_ref().is_some_and(|via| {
+                let part = || parts::part(&set.output, &set.name);
+                via.fit.is_none() || via.sliders.is_empty() && matches!(part(), None | Some("body"))
+            })
+        };
+        for set in build.sets.extract_if(.., is_lost) {
+            plan.choices.retain(|choice| choice.mesh != set.output);
+            plan.without.push((set.output, vec![set.name]));
+        }
+    }
     let own_bodies = with_own_body(project, &all);
     let loaded: Vec<_> = bodies
         .iter()
@@ -119,13 +146,7 @@ pub fn add(
                 let ([Some(slim), Some(heavy)], Some(body)) = (files, &bodies[at]) else {
                     continue;
                 };
-                let fit = Fit {
-                    meshes: [slim, heavy],
-                    worn,
-                    body: body.set.clone(),
-                    presets: body.presets.clone(),
-                    print: body.print,
-                };
+                let fit = body.fit([slim, heavy], worn);
                 let set = Set::fitted(project, &mesh, fit, own);
                 if let Some(mesh) = leave.iter().find(|own| own.to_lowercase() == set.key()) {
                     let own = project.owner(&set.path).map(|own| own.name.clone());
@@ -255,14 +276,17 @@ fn look(
 }
 
 /// A finished mesh of a mod.
-struct Mesh {
-    file: Vec<u8>,
-    places: Vec<Place>,
+pub struct Mesh {
+    pub file: Vec<u8>,
+    pub places: Vec<Place>,
 }
 
 impl Mesh {
     fn read(file: &Path) -> Option<Self> {
-        let file = fs::read(file).ok()?;
+        Self::of(fs::read(file).ok()?)
+    }
+
+    pub fn of(file: Vec<u8>) -> Option<Self> {
         let places = places(&file)?;
         Some(Self { file, places })
     }
@@ -280,7 +304,7 @@ impl Mesh {
     }
 
     /// The points of a shape, as somebody wears it.
-    fn worn(&self, place: &Place) -> Vec<Point> {
+    pub fn worn(&self, place: &Place) -> Vec<Point> {
         let points = place.points(&self.file);
         points.into_iter().map(|at| place.on_body(at)).collect()
     }
@@ -305,7 +329,7 @@ impl Wearer {
                 && owner(&preset.file) == owner(&set.path)
         });
         let presets: Vec<_> = own.take(PRESETS).cloned().collect();
-        let mut print = set.print;
+        let mut print = mix(set.print, &[HEAD]);
         for preset in &presets {
             print = mix(print, &[&preset.name, &preset.print.to_string()]);
         }
@@ -321,10 +345,21 @@ impl Wearer {
     fn load(&self, project: &Project) -> Option<Arc<Body>> {
         body(project, &self.set, &self.presets, self.print)
     }
+
+    fn fit(&self, meshes: [PathBuf; 2], worn: [usize; 2]) -> Fit {
+        Fit {
+            meshes,
+            worn,
+            body: self.set.clone(),
+            presets: self.presets.clone(),
+            print: self.print,
+            skin: None,
+        }
+    }
 }
 
 /// A body takes as long to read as many outfits, and each of them needs it.
-fn body(project: &Project, set: &Set, presets: &[Preset], print: u64) -> Option<Arc<Body>> {
+pub fn body(project: &Project, set: &Set, presets: &[Preset], print: u64) -> Option<Arc<Body>> {
     static LOADED: Mutex<BTreeMap<u64, Option<Arc<Body>>>> = Mutex::new(BTreeMap::new());
     let mut loaded = LOADED.lock().ok()?;
     let own = loaded.entry(print);
@@ -332,17 +367,35 @@ fn body(project: &Project, set: &Set, presets: &[Preset], print: u64) -> Option<
         .clone()
 }
 
-struct Body {
+pub struct Body {
     /// As its files have it, before any slider moves it.
     bare: Vec<Point>,
     sliders: Sliders,
     /// The shapes that its mod has.
-    worn: Vec<Near>,
+    pub worn: Vec<Near>,
     /// Which of them the finished mesh of its mod has, for a slim and for a heavy body, and which one
     /// is `bare`.
     own: [Option<usize>; 3],
     /// Which of them is the body of the game, slim. The heavy one comes after it.
     game: Option<usize>,
+    /// The one that other bodies have too.
+    pub common: Option<Common>,
+    /// How much each point belongs to an arm.
+    arms: Option<Vec<f32>>,
+}
+
+/// The shape that a body has in common with others, as a mesh to take its skin from.
+pub struct Common {
+    pub mesh: Nif,
+    pub skin: Shape,
+    /// This one, and the one without any sliders.
+    pub shapes: [Form; 2],
+}
+
+pub struct Form {
+    /// Which of the shapes of the body it is.
+    pub at: usize,
+    pub surface: Grid,
 }
 
 impl Body {
@@ -378,6 +431,8 @@ impl Body {
         for values in &values {
             all.extend([0, 1].map(|heavy| Some(shaped(heavy, values))));
         }
+        let arms = Nif::read(&mesh.file).and_then(|nif| arms(&nif, &place.name));
+        let arms = arms.filter(|arms| arms.len() == bare.len());
         let (mut worn, mut own) = (Vec::<Near>::new(), [None; 3]);
         for (at, points) in all.into_iter().enumerate() {
             let Some(points) = points else {
@@ -406,6 +461,25 @@ impl Body {
                 worn.push(Near::new(shaped(heavy, &values), &triangles)?);
             }
         }
+        let way = common(|name| sliders.iter().any(|own| own.0 == name));
+        let common = way.and_then(|(_, way)| {
+            let values = way.iter().map(|name| ((*name).into(), [Some(100.); 2]));
+            let mut points = bare.clone();
+            change.apply(&place.name, 1, &values.collect(), &mut points);
+            let points = points.into_iter().map(|at| place.on_body(at)).collect();
+            let mesh = Nif::read(&mesh.file)?;
+            let mut shapes = mesh.shapes()?.into_iter();
+            let skin = shapes.find(|own| own.name == place.name.as_bytes())?;
+            worn.push(Near::new(points, &triangles)?);
+            let form = |at: usize| {
+                let all = triangles.iter();
+                let all = all.map(|corners| corners.map(|own| worn[at].points[own]));
+                let surface = Grid::new(all)?;
+                Some(Form { at, surface })
+            };
+            let shapes = [form(worn.len() - 1)?, form(own[2]?)?];
+            Some(Common { mesh, skin, shapes })
+        });
         let sliders = sliders
             .iter()
             .filter(|(_, slider)| slider.kind == Kind::Shape);
@@ -421,6 +495,8 @@ impl Body {
             worn,
             own,
             game,
+            common,
+            arms,
         })
     }
 
@@ -484,13 +560,37 @@ pub fn change<'a>(project: &Project, set: &'a Set, fit: &Fit) -> io::Result<Chan
     let [Some(slim), Some(heavy)] = worn else {
         return Err(io::Error::other("This shape of the body is not known."));
     };
+    // Beside the hip there is a hand, which does not go along with it.
+    let parts = body.arms.as_ref().map(|arms| {
+        let others = heavy.only(|at| arms[at] < 0.9);
+        [others, heavy.only(|at| arms[at] > 0.1)]
+    });
+    let nif = Nif::read(&meshes[1].file);
     let (mut shapes, mut starts, mut made) = (HashMap::new(), HashMap::new(), HashMap::new());
     let mut names = BTreeMap::new();
     for (at, place) in meshes[1].places.iter().enumerate() {
         // The same points of the body move it back and then to the new shape. So nothing changes for
         // somebody who has the shape that it was made in.
         let worn = meshes[1].worn(place);
-        let pulls: Vec<_> = worn.iter().map(|point| heavy.pull(*point)).collect();
+        let arms = nif.as_ref().and_then(|nif| arms(nif, &place.name));
+        let pull = |(at, point): (usize, &Point)| {
+            let arm = arms.as_ref().and_then(|arms| arms.get(at));
+            let Some((arm, [others, arms])) = arm.zip(parts.as_ref()) else {
+                return heavy.pull(*point);
+            };
+            if let Some(same) = heavy.same(*point) {
+                return vec![(same, 1.)];
+            }
+            let each = [(others, 1. - arm), (arms, *arm)].into_iter();
+            let each = each
+                .filter(|(_, part)| *part > 0.)
+                .flat_map(|(near, part)| {
+                    let all = near.pull(*point).into_iter();
+                    all.map(move |(at, share)| (at, share * part))
+                });
+            each.collect()
+        };
+        let pulls: Vec<_> = worn.iter().enumerate().map(pull).collect();
         let start = [0, 1].map(|at_heavy| {
             let (mesh, worn) = (&meshes[at_heavy], [slim, heavy][at_heavy]);
             let own = &mesh.places[at];
@@ -527,9 +627,17 @@ pub fn change<'a>(project: &Project, set: &'a Set, fit: &Fit) -> io::Result<Chan
         });
         shapes.insert(place.name.clone(), sliders.collect());
         starts.insert(place.name.clone(), start);
-        let as_made = meshes
-            .each_ref()
-            .map(|own| own.places[at].points(&own.file));
+        let as_made = meshes.each_ref().map(|own| {
+            let place = &own.places[at];
+            let mut points = place.points(&own.file);
+            if fit.skin.as_ref() == Some(&place.name) {
+                let ways = ways(&points, &place.triangles(&own.file));
+                for (point, (way, _)) in points.iter_mut().zip(ways) {
+                    (0..3).for_each(|i| point[i] -= way[i] * ABOVE);
+                }
+            }
+            points
+        });
         made.insert(place.name.clone(), as_made);
         names.insert(place.name.clone(), place.name.clone());
     }
@@ -542,17 +650,36 @@ pub fn change<'a>(project: &Project, set: &'a Set, fit: &Fit) -> io::Result<Chan
     })
 }
 
+/// How much of what moves each point of a shape is an arm with its hand, from 0 to 1. `None` if the
+/// mesh does not say it.
+fn arms(nif: &Nif, shape: &str) -> Option<Vec<f32>> {
+    let mut all = nif.shapes()?.into_iter();
+    let shape = all.find(|own| own.name == shape.as_bytes())?;
+    let bones = nif.bones(&shape)?.into_iter().map(|name| {
+        let name = String::from_utf8_lossy(name).to_lowercase();
+        ARM.iter().any(|own| name.contains(own))
+    });
+    let bones: Vec<_> = bones.collect();
+    let of = |pulls: Vec<(usize, f32)>| {
+        let sum = |all: &mut dyn Iterator<Item = &(usize, f32)>| all.map(|own| own.1).sum::<f32>();
+        let arm = sum(&mut pulls.iter().filter(|own| bones.get(own.0) == Some(&true)));
+        let all = sum(&mut pulls.iter());
+        if all > 0. { arm / all } else { 0. }
+    };
+    Some(nif.pulls(&shape)?.into_iter().map(of).collect())
+}
+
 /// The points of a body, where its skin looks at each, and which of them are in each cell, in the
 /// order of the cells.
-struct Near {
-    points: Vec<Point>,
-    ways: Vec<Point>,
+pub struct Near {
+    pub points: Vec<Point>,
+    pub ways: Vec<Point>,
     cells: Vec<(u32, u32)>,
 }
 
 impl Near {
     /// `None` for a damaged mesh.
-    fn new(points: Vec<Point>, triangles: &[[usize; 3]]) -> Option<Self> {
+    pub fn new(points: Vec<Point>, triangles: &[[usize; 3]]) -> Option<Self> {
         let cell = |point: &Point| Some(Grid::around(&[*point])?.next()?.0);
         let cells: Option<Vec<_>> = points.iter().map(cell).collect();
         let mut cells: Vec<_> = cells?.into_iter().zip(0..).collect();
@@ -566,7 +693,7 @@ impl Near {
     }
 
     /// The nearest points, and how far away they are. None that are further away than this.
-    fn nearest(&self, to: Point, count: usize, most: f32) -> Vec<(usize, f32)> {
+    pub fn nearest(&self, to: Point, count: usize, most: f32) -> Vec<(usize, f32)> {
         let mut far = 1_f32.min(most);
         loop {
             let ends = [-far, far].map(|far| to.map(|at| at + far));
@@ -594,12 +721,27 @@ impl Near {
         }
     }
 
+    /// The one at this place. Most of the skin in clothes has one.
+    fn same(&self, point: Point) -> Option<usize> {
+        let same = self.nearest(point, 1, 0.01).pop()?;
+        Some(same.0)
+    }
+
+    /// Without some of its points. The others keep their numbers.
+    fn only(&self, keep: impl Fn(usize) -> bool) -> Self {
+        let cells = self.cells.iter().filter(|(_, at)| keep(*at as usize));
+        Self {
+            points: self.points.clone(),
+            ways: self.ways.clone(),
+            cells: cells.copied().collect(),
+        }
+    }
+
     /// Which points take a point of the cloth along, and how much each of them counts. That never
     /// changes at once from one point of the cloth to the next, or it would get folds.
-    fn pull(&self, point: Point) -> Vec<(usize, f32)> {
-        // Most of the skin in clothes.
-        if let Some((same, _)) = self.nearest(point, 1, 0.01).first() {
-            return vec![(*same, 1.)];
+    pub fn pull(&self, point: Point) -> Vec<(usize, f32)> {
+        if let Some(same) = self.same(point) {
+            return vec![(same, 1.)];
         }
         let mut all = self.nearest(point, PULL + 1, FAR[1]);
         let Some((nearest, first)) = all.first().copied() else {
@@ -628,7 +770,7 @@ impl Near {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::make::make;
     use crate::plan::{Answers, plan};
@@ -637,10 +779,10 @@ mod tests {
 
     /// A tube as a body, and a wider one around it as a dress. Both files of the dress have the body
     /// in the shape "Made".
-    struct Data(PathBuf);
+    pub struct Data(pub PathBuf);
 
     impl Data {
-        fn new(test: &str) -> Self {
+        pub fn new(test: &str) -> Self {
             let data = Self(env::temp_dir().join(format!("atrium-{test}-{}", std::process::id())));
             let _ = fs::remove_dir_all(&data.0);
             let tool = "CalienteTools/BodySlide";
@@ -667,7 +809,7 @@ mod tests {
             data
         }
 
-        fn write(&self, file: &str, own: &[u8]) {
+        pub fn write(&self, file: &str, own: &[u8]) {
             let file = self.0.join(file);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, own).unwrap();
@@ -683,18 +825,18 @@ mod tests {
             }
         }
 
-        fn output(&self) -> PathBuf {
+        pub fn output(&self) -> PathBuf {
             self.0.join("output")
         }
 
-        fn read(&self) -> Project {
+        pub fn read(&self) -> Project {
             let mut project = Project::read(&self.0.join("CalienteTools/BodySlide")).unwrap();
             project.knows_meshes = true;
             project
         }
 
         /// The plan with the clothes, and which of them keep their shape.
-        fn plan(&self, project: &Project, leave: &[String]) -> (Plan, Vec<String>) {
+        pub fn plan(&self, project: &Project, leave: &[String]) -> (Plan, Vec<String>) {
             self.plan_as("Mine", project, leave)
         }
 
@@ -819,6 +961,48 @@ mod tests {
                 assert!(far < 0.001, "{far}");
             }
         }
+    }
+
+    #[test]
+    fn a_damaged_triangle_is_left_out() {
+        let mut file = include_bytes!("../tests/made/fit/body.nif").to_vec();
+        let count = places(&file).unwrap()[0].triangles(&file).len();
+        // The first one of this body, which is there twice.
+        let first = [0, 1, 16].map(u16::to_le_bytes);
+        let first = first.as_flattened();
+        let at: Vec<_> = (0..file.len() - 6)
+            .filter(|at| file[*at..].starts_with(first))
+            .collect();
+        at.iter().for_each(|at| file[*at..][..2].fill(0xff));
+        let mesh = Mesh::of(file).unwrap();
+        let place = &mesh.places[0];
+        let triangles = place.triangles(&mesh.file);
+        assert_eq!(triangles.len(), count - 1);
+        assert!(Near::new(mesh.worn(place), &triangles).is_some());
+    }
+
+    #[test]
+    fn a_hand_beside_the_hip_does_not_go_along_with_it() {
+        let data = Data::new("fit-hand");
+        // Its cloth hangs on the bone of an arm, and this body has none.
+        data.dress("old/dress", |file| {
+            let (bone, arm) = (b"NPC Pelvis [Pelv]", b"NPC L Forearm [L]");
+            let at = file.windows(bone.len()).position(|own| own == bone);
+            file[at.unwrap()..][..arm.len()].copy_from_slice(arm);
+        });
+        let project = data.read();
+        let (plan, _) = data.plan(&project, &[]);
+        let build = &plan.builds[0];
+        let values = values(build).unwrap();
+        let made = make(&project, build, &build.sets[1], &values, &data.output());
+        assert!(made.unwrap().is_some());
+        let read = |folder: &Path| {
+            let mesh = Mesh::read(&folder.join("meshes/old/dress_1.nif")).unwrap();
+            [0, 1].map(|at| mesh.worn(&mesh.places[at]))
+        };
+        let (old, new) = (read(&data.0), read(&data.output()));
+        assert!(far(&old[0], &new[0]) > 2.);
+        assert!(far(&old[1], &new[1]) < 0.001);
     }
 
     #[test]

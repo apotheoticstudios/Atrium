@@ -18,5 +18,11 @@
         <Slider name="VanillaSSEHi" invert="false" small="0" big="0">
             <Data name="BodyVanillaSSEHi" target="Body">body.osd\BodyVanillaSSEHi</Data>
         </Slider>
+        <Slider name="7B Lower" invert="false" small="0" big="0">
+            <Data name="Body7B Lower" target="Body">body.osd\Body7B Lower</Data>
+        </Slider>
+        <Slider name="7B Upper" invert="false" small="0" big="0">
+            <Data name="Body7B Upper" target="Body">body.osd\Body7B Upper</Data>
+        </Slider>
     </SliderSet>
 </SliderSetInfo>

@@ -50,6 +50,8 @@ The names of the sets tell which one is which, and for physics the mesh comes fi
 Only parts over the clothes can be left out, such as a hood, a belt or pouches, and only those that BodySlide itself offers. The words in `src/parts.rs` say which, and no option changes that. `--mods <file>` has a line for each file of BodySlide and each mesh that can be worn (`_1.nif`), the file in Data, a tab, and its mod. A later mod wins. With meshes in it, the builder does not search the folder for them.
 Clothes that no set makes can follow the body too, if their mesh has the skin of the installed body. The builder looks in which shape that skin is (the finished body, or a preset of its mod), moves the cloth back from there, and gives it the sliders of the body: each point goes along with the nearest skin. This needs an output folder and `--beneath`, or it could take its own meshes for those of the mod.
 In a test with public clothes that do have files for BodySlide, the result without these files was on average up to 1 mm off. Clothes for another body, clothes of a mod that brings a body of its own, and everything for children stay as they are, and `noFiles` names them. Gloves, boots and hats without skin of the body stay too. `Atrium clothes.txt` in the output folder keeps what was found out, so only new meshes are read again.
+Outfits that only have files for another body are brought to the own one, between CBBE, 3BA, UNP and BHUNP. `without` names those of all other bodies. CBBE and UNP have a shape in common, to about 1.4 mm: that of the sliders `7B Lower` and `7B Upper` in the one, and `7B Bombshell High` in the other. The builder makes the outfit in this shape with its own sliders, puts the skin of the installed body where it had some, and then treats it like finished clothes that fit (`src/via.rs`). Gloves and boots without these sliders are taken as they are, since arms and legs are much the same.
+In a test with public clothes that went from CBBE to BHUNP and back, the result was on average 1 to 3 mm off. Hands and feet in such an outfit stay those of the other body. The new skin moves with the bones of the one that was there, so it does not swing through cloth that hangs still, and at the neck, the wrists and the ankles it moves as the own body does. `via` in the JSON object names the body that an outfit is from.
 `--preset Mine` is for every body that has a preset with this name, and `--preset 3BA=Mine` only for 3BA.
 With OBody NG, AutoBody AE or our own engine `AtriumLooks.dll` neither counts: these add the shape in the game, so the mesh is built without one.
 A body without any preset is built without one too, and `guessed` says so.
@@ -86,7 +88,7 @@ morphs, and that could not be fitted. It is `null` without an output folder, bec
 - `src/json.rs`: writes JSON
 - `src/main.rs`: the command line, starting BodySlide, and the check of the result
 
-`tests/made` has a small mesh of bent plates that a script made, with sliders, and what the code of BodySlide itself makes of it. A test compares both. `tests/made/fit` has a tube as a body, and a wider one around it as a dress.
+`tests/made` has a small mesh of bent plates that a script made, with sliders, and what the code of BodySlide itself makes of it. A test compares both. `tests/made/fit` has a tube as a body, and a wider one around it as a dress. `other.osp` there has the same dress for another body, which is thinner and has other points.
 
 It uses no packages.
 

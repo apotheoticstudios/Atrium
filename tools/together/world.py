@@ -258,7 +258,7 @@ mods = [
     ('SkyPatcher', {'SKSE/Plugins/SkyPatcher.dll': b'made up'}),
     ('MCM Helper', {'SKSE/Plugins/MCMHelper.dll': b'made up'}),
     ('BodySlide', {TOOL + 'BodySlide.exe': bodies.program()}),
-    ('CBBE 3BA', bodies.files_of('3BA', 'CBBE 3BA Body', 'female', ['Waist', 'Arms', 'Hips', 'VanillaSSELo', 'VanillaSSEHi'], {
+    ('CBBE 3BA', bodies.files_of('3BA', 'CBBE 3BA Body', 'female', ['Waist', 'Arms', 'Hips', 'VanillaSSELo', 'VanillaSSEHi', '7B Lower', '7B Upper'], {
         'Slim': {'Waist': 0, 'Hips': 10, 'Arms': 0}, 'Strong': {'Waist': 70, 'Hips': 60, 'Arms': 100}, 'Tall and Slender': {'Waist': 5, 'Hips': 0, 'Arms': 20}})),
     ('HIMBO', bodies.files_of('HIMBO', 'HIMBO Body', 'male', ['Waist', 'Arms'], {'Farmhand': {'Waist': 90, 'Arms': 50}, 'Warrior': {'Waist': 20, 'Arms': 100}})),
     # The file for one of them is missing, so it cannot be built.
@@ -298,6 +298,8 @@ mods = [
     ('Harvest Clothes', {f'meshes/harvest/{file}_{weight}.nif': bodies.worn(file, 'female', shape, wide) for weight in (0, 1)
                          for file, shape, wide in (('HarvestDress', {'Waist': 70, 'Hips': 60, 'Arms': 100}, 0), ('MillersApron', {'Hips': 10}, 0),
                                                      ('MarketDress', {('VanillaSSELo', 'VanillaSSEHi')[weight]: 100}, .01), ('OldRobe', {}, .07))}),
+    # These only have files for another body.
+    ('Harbor Clothes', bodies.for_bhunp('Harbor', ['Sailor Dress', 'Netmaker Coat'])),
     # Its hood and its pouches can be taken off. Its skirt too, but Atrium does not offer that.
     ('Travel Clothes for 3BA', {TOOL + 'SliderSets/Travel 3BA.osp': slider_sets('travel', [(f'{name} 3BA', mesh(name), mesh(name)) for name in TRAVEL], zaps=(*AWAY, 'No Skirt')),
                                 **shapes(TRAVEL)}),
