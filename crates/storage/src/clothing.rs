@@ -66,6 +66,9 @@ pub struct Rules {
     rules: Vec<Value>,
     #[serde(default)]
     clothes: BTreeMap<String, Value>,
+    /// Mods whose clothes all others get too, although some people wear them already.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    also: Vec<String>,
     /// Only clothes that cover more of the body than they leave bare.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     covered: bool,

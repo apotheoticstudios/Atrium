@@ -33,6 +33,10 @@ pub struct Rules {
     /// nobody.
     #[serde(default)]
     pub clothes: Decided,
+    /// Mods that count as new, so that all others get their clothes too, although some people wear
+    /// them already.
+    #[serde(default)]
+    pub also: Vec<String>,
     #[serde(default)]
     pub people: People,
     /// A rule for mods or for all of them only takes clothes that cover more of the body than they

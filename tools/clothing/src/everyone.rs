@@ -12,7 +12,7 @@ use atrium_plugins::{Game, Id};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashSet};
 
-/// All mods with clothes that nobody wears yet.
+/// All mods with clothes that nobody wears yet, and those in `Rules::also`.
 const ALL: &str = "*";
 /// With fewer clothes of a style than this, a whole group would look the same.
 const ENOUGH: usize = 3;
@@ -106,9 +106,9 @@ pub fn expand(
     let takes_all = |rule: &Rule| rule.mods.iter().any(|name| name == ALL);
     let survey = (rules.general.is_some() || rules.rules.iter().any(takes_all))
         .then(|| Survey::new(game, others));
-    let free = survey
-        .as_ref()
-        .map_or(Vec::new(), |survey| unworn(game, survey, kinds));
+    let free = survey.as_ref().map_or(Vec::new(), |survey| {
+        unworn(game, survey, kinds, &rules.also)
+    });
     // Else that is the reason, and the plan says it.
     let is_read = game.plugins.iter().all(|plugin| !plugin.broken);
     if free.is_empty() && is_read && survey.is_some() {
@@ -425,7 +425,8 @@ impl<'a> Survey<'a> {
 }
 
 /// The mods with clothes of which nobody wears anything, not even because of the rules of others.
-fn unworn(game: &Game, survey: &Survey, kinds: &Kinds) -> Vec<String> {
+/// What is in `also` counts in any case.
+fn unworn(game: &Game, survey: &Survey, kinds: &Kinds, also: &[String]) -> Vec<String> {
     let names = game.plugins.iter().map(|plugin| &plugin.name);
     let has_clothes = |stock: &Stock| {
         let mut all = [&stock.outfits, &stock.bodies, &stock.parts].into_iter();
@@ -434,7 +435,7 @@ fn unworn(game: &Game, survey: &Survey, kinds: &Kinds) -> Vec<String> {
     names
         .filter(|name| !OF_THE_GAME.iter().any(|one| same(one, name)))
         .filter(|name| kinds.stock(name).is_some_and(has_clothes))
-        .filter(|name| !survey.worn.contains(&***name))
+        .filter(|name| !survey.worn.contains(&***name) || also.iter().any(|one| same(one, name)))
         .cloned()
         .collect()
 }

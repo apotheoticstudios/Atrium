@@ -343,8 +343,10 @@ export function Clothing({
     return all
   }
   const gives = (mod: ClothingMod) => closets.get(mod.name)!.counts.size > 0
-  const fresh = mods.filter((mod) => !mod.worn && gives(mod))
+  const fresh = mods.filter((mod) => (!mod.worn || all.also?.includes(mod.name)) && gives(mod))
   const used = mods.filter(({ name }) => clothes[name] !== null)
+  /** If some people wear something of each mod already, all others can have it too. */
+  const inUse = fresh.length ? [] : used.filter(gives)
   const { towns = [], idle: lost = [] } = is
   const named = [...is.groups, ...towns.map(({ npcs, rule }) => ({ name: rule.name, npcs }))]
   const size = (group: string) => named.find(({ name }) => name === group)?.npcs ?? 0
@@ -409,7 +411,9 @@ export function Clothing({
                 ? 'No mod in this profile has clothes. Install one first.'
                 : fresh.length
                   ? `${count(fresh.length, 'mod')} ${fresh.length === 1 ? 'has' : 'have'} clothes that nobody wears yet.`
-                  : 'No mod has clothes that nobody wears yet. Install one first.'
+                  : inUse.length
+                    ? 'Some people wear clothes of your mods already. Now all others can too.'
+                    : 'No mod has clothes that nobody wears yet. Install one first.'
   /** How many people get something, and for how many of them that is new. */
   function stands() {
     const all = `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} new clothes`
@@ -427,8 +431,8 @@ export function Clothing({
       </>
     )
   }
-  const setRules = (rules: ClothingRules['rules'], general = all.general) =>
-    choose({ ...all, rules: apart(rules, is.groups), general })
+  const setRules = (rules: ClothingRules['rules'], general = all.general, also = all.also) =>
+    choose({ ...all, rules: apart(rules, is.groups), general, also })
   // The first rule counts, so special people come before the townspeople.
   const add = (rule: ClothingRule) =>
     [...rules.filter(({ name }) => name !== rule.name), rule].sort((a, b) => place(a) - place(b))
@@ -484,7 +488,12 @@ export function Clothing({
     const old = Object.values(past.rules).filter(isOwn)
     const more = old.filter(({ name }) => !own.some((one) => one.name === name))
     const all = [...own, ...more].sort((a, b) => place(a) - place(b))
-    setRules([...back(), ...all], { ...ALL, ...general, others: true, keeps: undefined })
+    const everybody = { ...ALL, ...general, others: true, keeps: undefined }
+    setRules(
+      [...back(), ...all],
+      everybody,
+      inUse.length ? inUse.map(({ name }) => name) : undefined,
+    )
   }
   const turnAll = (on: boolean) => {
     if (on)
@@ -1769,7 +1778,7 @@ export function Clothing({
             shared.length || general
               ? undefined
               : mods.length
-                ? { name: 'Dress everyone', off: !fresh.length, go: dress }
+                ? { name: 'Dress everyone', off: !fresh.length && !inUse.length, go: dress }
                 : { name: 'Browse mods', go: browse }
           }
         />
@@ -1781,7 +1790,27 @@ export function Clothing({
         ) : one ? (
           own(one)
         ) : mod ? (
-          closet([mod], mod)
+          <>
+            {mod.worn > 0 && gives(mod) && clothes[mod.name] !== null && (
+              <Part
+                title="For all others too"
+                about={`${people(mod.worn)} may wear its clothes because of the mod itself. With this, all others can get them too, like those of your other mods.`}
+                aside={
+                  <Switch
+                    label="For all others too"
+                    on={!!all.also?.includes(mod.name)}
+                    disabled={saving}
+                    set={(on) => {
+                      const others = (all.also ?? []).filter((name) => name !== mod.name)
+                      const also = on ? [...others, mod.name] : others
+                      choose({ ...all, also: also.length ? also : undefined })
+                    }}
+                  />
+                }
+              />
+            )}
+            {closet([mod], mod)}
+          </>
         ) : at === CLOTHES ? (
           closet(used)
         ) : at === BARE ? (

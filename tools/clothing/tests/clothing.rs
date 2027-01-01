@@ -4011,6 +4011,22 @@ fn a_rule_of_ones_own_beside_everyone_changes_nobody_else() {
 }
 
 #[test]
+fn a_mod_that_somebody_wears_can_be_for_all_others_too() {
+    let folder = city_with("also", &[]);
+    let rules = everyone(&folder);
+    let wearers = |also: Value| {
+        let rules = json!({"rules": rules, "also": also});
+        let all = looks(&run(&folder, "plan", Some(rules)).unwrap());
+        let all = all.into_iter().filter(|look| look.2 == ["Set"]);
+        all.map(|look| look.0).collect::<Vec<_>>()
+    };
+    assert_eq!(wearers(json!([])), [""; 0]);
+    // One that is gone does no harm.
+    let both = json!(["used.esp", "Gone.esp"]);
+    assert_eq!(wearers(both), ["Farmer", "Porter"]);
+}
+
+#[test]
 fn says_that_all_mods_are_worn() {
     let folder = folder("nothing-new", city());
     let plan = run(&folder, "plan", Some(everyone(&folder))).unwrap();

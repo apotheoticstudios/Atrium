@@ -30,6 +30,8 @@ export type ClothingRules = {
   rules: ClothingRule[]
   /** What a mod, or one thing by its ID, is if the user knows better. Null is for nobody. */
   clothes: Record<string, Kind | null>
+  /** Mods that count like those that nobody wears yet, although somebody does. */
+  also?: string[]
   /** Only clothes that cover more of the body than they leave bare. */
   covered?: boolean
   /** Merchants sell what people wear. */
