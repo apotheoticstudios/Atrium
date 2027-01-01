@@ -52,8 +52,12 @@ fn line(game: &Game, place: String, text: &str) -> Option<Line> {
     })
 }
 
-/// All rules for outfits, also those in folders in the folder.
+/// All rules for outfits, also those in folders in the folder. Many mods bring such files for those
+/// who have SkyPatcher. Without it they do nothing.
 pub fn read(game: &Game, data: &Data) -> io::Result<Vec<Line>> {
+    if data.find("SKSE/Plugins/SkyPatcher.dll").is_none() {
+        return Ok(Vec::new());
+    }
     let mut files = data.files_below("SKSE/Plugins/SkyPatcher/npc")?;
     files.retain(|(name, _)| name.rsplit('/').next().unwrap_or(name).contains(".ini"));
     files.sort();

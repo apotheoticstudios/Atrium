@@ -265,7 +265,10 @@ pub(crate) fn reads(key: &str) -> bool {
         Some(("meshes", _)) => kind == "nif",
         Some(("strings", _)) => true,
         Some(_) => {
-            key == DISTRIBUTOR.to_lowercase() || key.starts_with("skse/plugins/skypatcher/npc/")
+            [DISTRIBUTOR, PATCHER]
+                .iter()
+                .any(|dll| dll.to_lowercase() == key)
+                || key.starts_with("skse/plugins/skypatcher/npc/")
         }
     }
 }
@@ -1212,6 +1215,7 @@ mod tests {
             ("Textures/Silk/Robe.dds", false),
             ("Others_DISTR.ini", true),
             ("Others_KID.ini", false),
+            ("SKSE/Plugins/SkyPatcher.dll", true),
             ("SKSE/Plugins/SkyPatcher/npc/Others/Guards.ini", true),
             ("SKSE/Plugins/SkyPatcher/armor/Others.ini", false),
         ] {

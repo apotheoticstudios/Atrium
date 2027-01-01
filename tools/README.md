@@ -334,6 +334,7 @@ children (`left_out`). `write` does the same and writes the files for SPID into 
 - NPCs that get an outfit from another mod by SPID or SkyPatcher keep it, unless the rule has `over_others`, or gives `outfits` and names only people, or that outfit is empty and would leave them with nothing on. Whoever chose an outfit for one person wants to see it. `unless` names lines of others that may win, by chance or in some places, only the first of each file ("and 12 more").
   `chance` is in how many of 100 cases the NPC gets the outfit at most, if other mods roll dice before. `problems` names a rule if that is below 50 for some of its NPCs. Pieces come in addition, so for them `over_others` changes nothing.
   If SkyPatcher changes one that the game may pick for a random guard, the guard has no line of their own.
+  Files for SkyPatcher only count if it is installed, since many mods bring some for those who have it.
 - SPID takes the first line that fits, in the order of the file names. So there are two files: `!Atrium clothing_DISTR.ini` wins over others, `~Atrium clothing_DISTR.ini` does not.
 - The files name each NPC by ID, never a faction or a race. Children have no line, and are kept out by ID if they are made from an adult who has one. There is no setting for it.
   Before writing, the text is read again, and nothing is written if a child could be reached.

@@ -194,9 +194,13 @@ fn other_mod(folder: &Folder, name: &str, text: &str) {
     let path = folder.data().join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
+    if name == SKYPATCHER {
+        fs::write(folder.data().join(SKYPATCHER_ITSELF), "").unwrap();
+    }
 }
 
 const SKYPATCHER: &str = "SKSE/Plugins/SkyPatcher/npc/Mod/a.ini";
+const SKYPATCHER_ITSELF: &str = "SKSE/Plugins/SkyPatcher.dll";
 
 /// The plan when another mod has this file.
 fn beside(test: &str, name: &str, text: &str) -> Value {
@@ -658,6 +662,16 @@ fn only_reads_what_spid_reads() {
     }
     let plan = run(&folder, "plan", Some(bandits())).unwrap();
     assert_eq!(told(&plan).0, ["Bob: Iron"]);
+}
+
+#[test]
+fn files_for_skypatcher_do_nothing_without_it() {
+    let folder = folder("no-sky", town());
+    other_mod(&folder, SKYPATCHER, "filterByNpcs=Bob:outfitDefault=Steel");
+    let dressed = || told(&run(&folder, "plan", Some(bandits())).unwrap()).0;
+    assert_eq!(dressed(), [""; 0]);
+    fs::remove_file(folder.data().join(SKYPATCHER_ITSELF)).unwrap();
+    assert_eq!(dressed(), ["Bob: Iron"]);
 }
 
 #[test]
@@ -6123,6 +6137,7 @@ fn sees_what_is_not_deployed_yet() {
     let of_npcs = "SKSE/Plugins/SkyPatcher/npc";
     let deployed = folder.data().join(of_npcs).join("mod");
     fs::create_dir_all(&deployed).unwrap();
+    fs::write(folder.data().join(SKYPATCHER_ITSELF), "").unwrap();
     let steel = "filterByNpcs=Skyrim.esm|900:outfitDefault=Skyrim.esm|805";
     fs::write(deployed.join("old.ini"), steel).unwrap();
     let old = "Old_DISTR.ini\t".to_string();

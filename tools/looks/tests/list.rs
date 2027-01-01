@@ -1866,6 +1866,7 @@ fn clothing_without_morphs_is_named() {
     ];
     let file = "SKSE/Plugins/SkyPatcher/npc/folder/Mod.ini";
     setup.write(file, lines.concat().as_bytes());
+    setup.write("SKSE/Plugins/SkyPatcher.dll", b"");
     let others = "Outfit = 0xD31~Skyrim.esm|NpcA18\nSleepOutfit = 0xD33~Skyrim.esm|NpcA11\n";
     setup.write("Others_DISTR.ini", others.as_bytes());
     let (code, text) = setup.run(&rules);
