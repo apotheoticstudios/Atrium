@@ -159,6 +159,7 @@ export function Clothing({
   deploy,
   open,
   who,
+  at: start,
   supply,
   browse,
   close,
@@ -177,6 +178,8 @@ export function Clothing({
   open: Open
   /** Whose page is open first. */
   who?: Chosen
+  /** `clothes:Iron Armor` opens all clothes with this search instead. */
+  at?: string
   /** The button that brings a mod from Nexus Mods into the game. */
   supply: (page: number, name: string) => ReactNode
   /** Opens Browse, where whoever has no mod for this finds one. */
@@ -188,9 +191,12 @@ export function Clothing({
   const { is, looking, error, saving, busy, rules: all, choose } = maker
   const { neverChange, tagPeople, person, followersToo, played } = maker
   const [first] = useState(() => (who && !who.tags ? together(all.rules, who) : undefined))
-  const [at, setAt] = useState(first ? ONE + first.ids[0] : who ? PEOPLE : EVERYONE)
+  const [, sought] = /^clothes:(.*)/.exec(start ?? '') ?? []
+  const [at, setAt] = useState(
+    first ? ONE + first.ids[0] : who ? PEOPLE : sought ? CLOTHES : EVERYONE,
+  )
   const [query, setQuery] = useState('')
-  const [wanted, setWanted] = useState('')
+  const [wanted, setWanted] = useState(sought ?? '')
   /** Only people who are all of this are in the list. */
   const [tags, setTags] = useState(who?.tags ?? [])
   /** The type that is looked through. */

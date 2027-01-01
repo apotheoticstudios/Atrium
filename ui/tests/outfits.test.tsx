@@ -885,6 +885,8 @@ test('outfits can be looked at by their type, and say for whom they are', async 
   ).toEqual(['Plate'])
   await press('Worn by 42 people')
   expect(text('.at-bench .t-title')).toBe('NPC clothing')
+  await until(() => text('.at-logbar h2') === 'All clothes')
+  expect(labelled<HTMLInputElement>('Find clothes or a mod').value).toBe('Plate')
 })
 
 test('a shape says its type, as NPC looks does', async () => {

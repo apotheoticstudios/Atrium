@@ -1742,7 +1742,7 @@ export function App(props: AppProps) {
             </Outfits>
           )}
           {popup?.kind === 'clothing' && (
-            <Clothing clothing={clothing} who={popup.who} open={opener} {...frame}>
+            <Clothing clothing={clothing} who={popup.who} at={popup.at} open={opener} {...frame}>
               {inside && notice}
             </Clothing>
           )}
