@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
-import type { Choice, Outfits as Plan, Why } from '../outfits'
+import type { Choice, Outfits as Plan, Why, Worn } from '../outfits'
 import { Bench, Choices, FEW, Find, Part, Tiles, type Tile } from './Bench'
 import { Arrow, type IconName } from '../icons'
 import { seen as drawn, turnable } from './dummy'
@@ -80,6 +80,7 @@ export function Outfits({
   browse,
   resolve,
   looks,
+  clothes,
   close,
   children,
 }: {
@@ -102,6 +103,8 @@ export function Outfits({
   resolve: () => void
   /** Opens NPC looks, if it is there. It gives people shapes of their own. */
   looks?: () => void
+  /** Opens NPC clothing at the clothes with this name, if it is there. */
+  clothes?: (name: string) => void
   close: () => void
   /** What Atrium says or asks meanwhile. */
   children: ReactNode
@@ -144,7 +147,9 @@ export function Outfits({
   const [at, setAt] = useState<string>()
   const [wanted, setWanted] = useState('')
   const { names: askNames } = outfits
-  const [called, setCalled] = useState<Record<string, string>>({})
+  const [called, setCalled] = useState<Record<string, Worn>>({})
+  /** The list of all outfits is by their types, and not by their mods. */
+  const [byType, setByType] = useState(false)
   useEffect(() => {
     if (at !== ALL) return
     let isHere = true
@@ -355,7 +360,8 @@ export function Outfits({
     part: parts.get(mesh.toLowerCase()),
     thing: things.get(mesh.toLowerCase()),
   })
-  const inGame = ({ mesh }: Piece) => called[mesh.toLowerCase().replace(/(_[01])?(\.nif)?$/, '')]
+  const wornAs = ({ mesh }: Piece) => called[mesh.toLowerCase().replace(/(_[01])?(\.nif)?$/, '')]
+  const inGame = (one: Piece) => wornAs(one)?.name
   /** One without files for BodySlide only has the name of its file, so that from the game is better. */
   const nameFor = (one: Piece) => (one.set.includes('\\') && inGame(one)) || shown(one.set)
   /** Those of all mods, enabled or not. */
@@ -408,6 +414,30 @@ export function Outfits({
     const person = isShared && people.find(({ body }) => body === one.body)
     const whom = person && (person.name === person.body ? person.name : person.name.toLowerCase())
     return [isNews && `In the game: ${name}`, whom && `For ${whom}`].filter(Boolean).join('. ')
+  }
+  /** "Heavy armor", or what it is if that has no type. */
+  const typeOf = (one: Piece) => wornAs(one)?.kind?.[0] ?? (BODY.test(one.mesh) ? 'Body' : '')
+  /** All that is known of an outfit, apart from what the line above says already. */
+  const about = (one: Piece) => {
+    const { kind = [], for: whom } = wornAs(one) ?? {}
+    const type = kind.slice(byType ? 1 : 0).join(' · ')
+    return [byType && one.mod, calledOf(one), type, whom].filter(Boolean).join('. ')
+  }
+  /** How many people have it on. Press it to see or change that. */
+  const wornBy = (one: Piece) => {
+    const is = wornAs(one)
+    if (!is) return
+    const text = wearers(is)
+    if (!is.people || !clothes) return text
+    return (
+      <button
+        className="at-link"
+        {...hint(`Show ${is.name} in NPC clothing`)}
+        onClick={() => clothes(is.name)}
+      >
+        {text}
+      </button>
+    )
   }
   const ownBodies = plan.noFiles?.filter((mesh) => OWN_BODY.test(mesh)) ?? []
   const noFiles = plan.noFiles?.filter((mesh) => !OWN_BODY.test(mesh)) ?? []
@@ -490,7 +520,7 @@ export function Outfits({
         about:
           'If one looks wrong in the game, the line below its name says what Atrium knows. Disabled outfits keep the shape their mod gave them.' +
           (known > FEW
-            ? ' Search finds them by their names in the game too, and by words such as boots, new or failed.'
+            ? ' Search finds them by their names in the game too, and by words such as boots, cooks, new or failed.'
             : ''),
         size: all.filter((one) => !isGone(one)).length,
         lines: [],
@@ -810,8 +840,23 @@ export function Outfits({
           <h2 className="t-strong">
             {isRules ? GENERAL : (list?.title ?? who?.name ?? 'No body')}
           </h2>
-          {list && ((list.title === ALL ? known : list.size) > FEW || wanted) && (
-            <Find text="Find outfits" value={wanted} set={setWanted} />
+          {list && (
+            <div className="every">
+              {list.title === ALL && Object.keys(called).length > 0 && (
+                <select
+                  className="t-small"
+                  aria-label="Group outfits"
+                  value={byType ? 'type' : 'mod'}
+                  onChange={(e) => setByType(e.currentTarget.value === 'type')}
+                >
+                  <option value="mod">By mod</option>
+                  <option value="type">By type</option>
+                </select>
+              )}
+              {((list.title === ALL ? known : list.size) > FEW || wanted) && (
+                <Find text="Find outfits" value={wanted} set={setWanted} />
+              )}
+            </div>
           )}
         </>
       }
@@ -847,16 +892,23 @@ export function Outfits({
         ) : list?.title === ALL ? (
           <>
             <p className="t-body">{list.about}</p>
-            <Mods
-              key={wanted}
+            <Groups
+              key={`${byType} ${wanted}`}
+              of={byType ? typeOf : ({ mod }) => mod ?? ''}
+              none={byType ? 'Other' : 'Not from a mod'}
               all={wanted.trim() ? [...all, ...others()] : all}
               wanted={wanted}
               isGone={isGone}
-              stateOf={(one) => [nameFor(one), calledOf(one), stateOf(one)].join('\n')}
-              lineOf={(one) => lineOf(one, calledOf(one))}
+              stateOf={(one) => {
+                const is = wornAs(one)
+                const all = [nameFor(one), calledOf(one), is?.kind?.join(' · '), is?.for]
+                return [...all, is && wearers(is), stateOf(one)].join('\n')
+              }}
+              lineOf={(one) => ({ ...lineOf(one, about(one)), worn: wornBy(one) })}
               toggle={(name, those) => {
                 const own = those.filter(canChange)
-                return own.length > 0 && toggle(name, own)
+                // A type is only a way to look at them.
+                return !byType && own.length > 0 && toggle(name, own)
               }}
               pictures={pictures}
               lookOf={lookOf}
@@ -980,13 +1032,16 @@ export function Outfits({
                     ...seen(now, name, who.man),
                     about:
                       [
+                        now.kinds?.[name],
                         now.sizes[name] !== undefined && sized(now.sizes[name], 'the default body'),
                         now.pairs?.[name] && `Clothes get ${now.pairs[name]}`,
                         now.from[name] && `From ${now.from[name]}`,
                       ]
                         .filter(Boolean)
                         .join('. ') || undefined,
-                    words: [now.pairs?.[name], now.from[name]].filter(Boolean).join(' '),
+                    words: [now.kinds?.[name], now.pairs?.[name], now.from[name]]
+                      .filter(Boolean)
+                      .join(' '),
                   })),
                 ]}
                 chosen={(name) => name === (own(now) ?? AUTOMATIC)}
@@ -1100,6 +1155,8 @@ type LookOf = (mesh: string) => { part?: Piece['part']; thing?: string }
 type Line = {
   name: string
   more?: string
+  /** Who has it on. */
+  worn?: ReactNode
   aside?: ReactNode
   key?: string
   /** The mesh for its picture. */
@@ -1226,9 +1283,14 @@ function Toggle({
     </button>
   )
 }
-/** All outfits below their mods. */
-function Mods({
+/** "Worn by 42 people" */
+const wearers = ({ people }: Worn) =>
+  people ? `Worn by ${count(people, 'person', 'people')}` : 'Nobody wears it'
+/** All outfits below their mods, or below their types. */
+function Groups({
   all,
+  of,
+  none,
   wanted,
   isGone,
   stateOf,
@@ -1237,6 +1299,9 @@ function Mods({
   ...rest
 }: {
   all: Piece[]
+  of: (one: Piece) => string
+  /** What those are called that are `of` nothing. */
+  none: string
   wanted: string
   isGone: (one: Piece) => boolean
   stateOf: (one: Piece) => string
@@ -1253,36 +1318,36 @@ function Mods({
     const all = about.filter(Boolean).join('\n').toLowerCase()
     return words.every((word) => all.includes(word))
   }
-  const mods = grouped(all, ({ mod }) => mod ?? '')
-  const found = [...mods]
-    .map(([mod, all]) => {
+  const groups = grouped(all, of)
+  const found = [...groups]
+    .map(([group, all]) => {
       const own = all.filter((one) => !one.fixed)
-      return { mod, own: own.length ? own : all, those: text ? all.filter(has) : all }
+      return { group, own: own.length ? own : all, those: text ? all.filter(has) : all }
     })
     .filter(({ those }) => those.length)
-    // Those of no mod come last.
-    .sort((a, b) => +!a.mod - +!b.mod || order.compare(a.mod, b.mod))
+    // The rest comes last.
+    .sort((a, b) => +!a.group - +!b.group || order.compare(a.group, b.group))
   /** Whatever is searched for shows at once. */
-  const isShown = !!text || mods.size === 1
+  const isShown = !!text || groups.size === 1
   const [flipped, setFlipped] = useState<string[]>([])
   let room = MOST
   if (!found.length) return <p className="t-small muted">No matches.</p>
   return (
     <ul className="at-facts bymod" aria-label={ALL}>
-      {found.map(({ mod, own, those }) => {
-        const isOpen = isShown !== flipped.includes(mod)
+      {found.map(({ group, own, those }) => {
+        const isOpen = isShown !== flipped.includes(group)
         const shown = isOpen ? those.slice(0, room) : []
         room -= shown.length
-        const name = mod || 'Not from a mod'
+        const name = group || none
         const on = own.filter((one) => !isGone(one)).length
         return (
-          <li key={mod}>
+          <li key={group}>
             <button
               className="at-link"
               aria-expanded={isOpen}
               onClick={() =>
                 setFlipped(
-                  isOpen === isShown ? [...flipped, mod] : flipped.filter((x) => x !== mod),
+                  isOpen === isShown ? [...flipped, group] : flipped.filter((x) => x !== group),
                 )
               }
             >
@@ -1313,7 +1378,7 @@ const More = ({ n }: { n: number }) => (
   <p className="t-small muted">{n.toLocaleString('en-US')} more. Search to find them.</p>
 )
 function Row({
-  line: { name, more, aside, of, opens },
+  line: { name, more, worn, aside, of, opens },
   pictures,
   lookOf,
 }: {
@@ -1336,7 +1401,13 @@ function Row({
         />
       )}
       <span className="t-body">{name}</span>
-      {!!more && <span className="t-small muted">{more}</span>}
+      {(!!more || worn) && (
+        <span className="t-small muted">
+          {more}
+          {!!more && worn && (more.endsWith('.') ? ' ' : '. ')}
+          {worn}
+        </span>
+      )}
       {aside}
       {opens && (
         <button

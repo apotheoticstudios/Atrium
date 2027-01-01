@@ -32,6 +32,10 @@ mod parts;
 mod plan;
 mod project;
 mod shape;
+/// Both tools call a shape the same.
+#[allow(dead_code)]
+#[path = "../../looks/src/shape_kind.rs"]
+mod shape_kind;
 mod size;
 mod state;
 mod through;
@@ -1109,6 +1113,8 @@ fn as_json(
         let changed = state.map(|s| to_do(b, s, Status::New).len().to_string());
         // Only a hint, so a file that cannot be read is no fault.
         let sizes = size::sizes(project, b).unwrap_or_default();
+        let kinds = sizes.iter();
+        let kinds = kinds.filter_map(|size| Some((&size.name, size.kind.as_ref()?)));
         object([
             ("body", text(b.body.name)),
             ("preset", text(&b.preset.name)),
@@ -1122,6 +1128,10 @@ fn as_json(
             (
                 "sizes",
                 json::map(sizes.iter().map(|size| (&size.name, size.more.to_string()))),
+            ),
+            (
+                "kinds",
+                json::map(kinds.map(|(name, kind)| (name, text(kind)))),
             ),
             ("sets", b.sets.len().to_string()),
             ("changed", or_null(changed)),

@@ -260,13 +260,14 @@ impl Store {
         PROGRAM.parse(&PROGRAM.ask(&mut command, &FINE, &ready.data, PATIENCE)?)
     }
 
-    /// What a thing with one of these meshes is called in the game, by the path of the mesh in small
-    /// letters. Nothing without the program for clothing, which reads the plugins.
+    /// What a thing with one of these meshes is in the game: its name, its type, for whom it is and how
+    /// many wear it, by the path of the mesh in small letters. Nothing without the program for clothing,
+    /// which reads the plugins.
     pub(crate) fn outfit_names(
         &mut self,
         clothing: Option<PathBuf>,
         target: &Target,
-    ) -> Result<HashMap<String, String>> {
+    ) -> Result<HashMap<String, Value>> {
         let Some(program) = clothing else {
             return Ok(HashMap::new());
         };
@@ -1051,7 +1052,8 @@ mod tests {
         let mut ask = |program| world.store.outfit_names(program, &target).unwrap();
         // The stand-in has a gown for each active plugin.
         let names = ask(crate::helper::stand_in("atrium-clothing"));
-        assert_eq!(names["meshes\\gowns.esp"], "Gown");
+        let gown = json!({ "name": "Gown", "people": 1 });
+        assert_eq!(names["meshes\\gowns.esp"], gown);
         assert!(ask(None).is_empty());
     }
 

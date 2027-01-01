@@ -1535,7 +1535,7 @@ fn a_page_can_read_everything() {
         "\"automatic\":[null,null],",
         "\"builds\":[{\"body\":\"3BA\",\"preset\":\"Mine\",",
         "\"automatic\":{\"name\":\"Mine\",\"why\":\"The only preset for this body\"},",
-        "\"presets\":[\"Mine\"],\"from\":{},\"pairs\":{},\"sizes\":{},\"sets\":2,\"changed\":null}],",
+        "\"presets\":[\"Mine\"],\"from\":{},\"pairs\":{},\"sizes\":{},\"kinds\":{},\"sets\":2,\"changed\":null}],",
         "\"choices\":[],\"types\":{\"physics\":0,\"skimpy\":0,\"heels\":0},\"fsmp\":false,\"failed\":[],\"causes\":[],",
         "\"guessed\":[{\"set\":\"Plain\",\"why\":\"your shape does not change it, since it was not made for your body\",",
         "\"mesh\":\"meshes\\\\a\\\\robe\",\"part\":\"body\"}],",
@@ -1983,6 +1983,7 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
         preset("Damaged", "3BA", &[("Wide", "both", 1e30)]),
         preset("Other", "3BA", &[("Unknown", "both", 100.0)]),
         preset("Plain", "3BA", &[]),
+        preset("My athlete", "3BA", &[("Wide", "both", 100.0)]),
     ]);
     let about = |what: &str| {
         let json = data.json();
@@ -1991,11 +1992,18 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
     };
     let sizes = || about("sizes");
     // Without a preset, the cube is half as wide again below.
-    let expected = "\"Both\":46,\"Heavy\":46,\"Less\":-23,\"Narrow\":-23,\"Plain\":0,\"Turned\":46";
+    let expected = "\"Both\":46,\"Heavy\":46,\"Less\":-23,\"My athlete\":46,\"Narrow\":-23,\"Plain\":0,\"Turned\":46";
     let found = sizes();
     let mut found: Vec<_> = found.split(',').collect();
     found.sort_unstable();
     assert_eq!(found.join(","), expected);
+    // The words of NPC looks: by the name, or by how the body changes. Without a shape there is none.
+    let kinds = about("kinds");
+    assert!(kinds.contains("\"My athlete\":\"Athletic · Toned\""));
+    assert!(
+        kinds.contains("\"Both\":") && !kinds.contains("Plain"),
+        "{kinds}"
+    );
     // No figure can be made of a few boxes, so the window draws a plain dummy from these outlines. A cube has no limbs,
     // so it has none.
     let names = ["Plain", "Both", "Narrow", "Damaged", "Other", "Cut"];

@@ -63,18 +63,19 @@ pub fn why(
         .collect())
 }
 
-fn of(
+/// What somebody has on by day and by night, and the pieces that add up to it. Of the first two, the
+/// first one that is sure counts, and it is the last one here. Those before it may win.
+pub fn gets<'a>(
     game: &Game,
     adults: &Adults,
-    others: &Others,
-    mut person: Person,
-    said: &HashMap<Id, Said>,
-) -> Why {
-    let sources = sources(game, adults, &person);
+    others: &'a Others,
+    person: &mut Person,
+) -> [Vec<Given<'a>>; 3] {
+    let sources = sources(game, adults, person);
     // Of SkyPatcher the last line counts, because each one changes the NPC again.
-    let mut skypatcher = by_skypatcher(game, others, &person, &sources);
+    let mut skypatcher = by_skypatcher(game, others, person, &sources);
     skypatcher.reverse();
-    let spid = by_spid(game, others, &mut person);
+    let spid = by_spid(game, others, person);
     let own: BTreeSet<Id> = person
         .inventory
         .iter()
@@ -89,13 +90,7 @@ fn of(
     });
     let before: Vec<Given> = skypatcher.into_iter().chain(own).collect();
 
-    let reason = |given: &Given| Reason {
-        gives: named(game, given.thing),
-        place: given.place.to_string(),
-        sure: given.fits == Some(true),
-        chance: given.chance,
-    };
-    let first = |what: What| -> Vec<Reason> {
+    let first = |what: What| -> Vec<Given> {
         let is = |given: &&Given| given.what == what;
         // SPID gives an outfit only in place of another.
         if what == What::Outfit && !before.iter().any(|given| is(&given)) {
@@ -108,8 +103,32 @@ fn of(
             decided = given.fits;
             go_on
         });
-        until_sure.map(reason).collect()
+        until_sure.copied().collect()
     };
+    let pieces = spid.iter().filter(|given| given.what == What::Piece);
+    [
+        first(What::Outfit),
+        first(What::Sleep),
+        pieces.copied().collect(),
+    ]
+}
+
+fn of(
+    game: &Game,
+    adults: &Adults,
+    others: &Others,
+    mut person: Person,
+    said: &HashMap<Id, Said>,
+) -> Why {
+    let [day, night, pieces] = gets(game, adults, others, &mut person).map(|all| {
+        let reasons = all.iter().map(|given| Reason {
+            gives: named(game, given.thing),
+            place: given.place.to_string(),
+            sure: given.fits == Some(true),
+            chance: given.chance,
+        });
+        reasons.collect()
+    });
     Why {
         npc: Named {
             id: game.text_id(person.npc.id),
@@ -118,12 +137,8 @@ fn of(
         editor_id: person.npc.editor_id.clone(),
         tags: tags::of(game, &person, said.get(&person.npc.id)),
         all_tags: tags::names(),
-        day: first(What::Outfit),
-        night: first(What::Sleep),
-        pieces: spid
-            .iter()
-            .filter(|given| given.what == What::Piece)
-            .map(reason)
-            .collect(),
+        day,
+        night,
+        pieces,
     }
 }

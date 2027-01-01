@@ -872,6 +872,7 @@ struct Pick {
 }
 
 /// What another mod gives to an NPC, or may give.
+#[derive(Clone, Copy)]
 pub struct Given<'a> {
     pub what: What,
     pub thing: Id,

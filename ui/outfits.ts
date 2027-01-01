@@ -4,6 +4,17 @@ export type Automatic = { name: string; why: string | null }
 export type Part = 'body' | 'boots' | 'gloves' | 'helmet' | 'cloak'
 /** Why an outfit has to be built. A build that was `stopped` did not get to it. */
 export type Why = 'new' | 'changed' | 'shape' | 'stopped' | 'gone'
+/** What the program for clothing knows of a mesh. */
+export type Worn = {
+  /** What the game calls it. */
+  name: string
+  /** Like "Heavy armor" and "Bandit". */
+  kind?: string[]
+  /** Who gets it by itself, like "Only for cooks". Nothing if everybody does. */
+  for?: string
+  /** How many have it on, or may by chance. */
+  people: number
+}
 /** What the program that builds outfits says about the deployed profile. */
 export type Outfits = {
   /** A build would change something. */
@@ -26,6 +37,8 @@ export type Outfits = {
     pairs?: Record<string, string>
     /** How much more room each gives the body than it has without a preset, in percent. */
     sizes: Record<string, number>
+    /** The type of each, like "Athletic · Toned", as NPC looks says it. */
+    kinds?: Record<string, string>
     sets: number
     /** How many of them are new, or not as they were at the last build. */
     changed: number

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { Form, Ring, Shown } from '../looks'
-import type { OutfitAnswers, Outfits, Part, Why } from '../outfits'
+import type { OutfitAnswers, Outfits, Part, Why, Worn } from '../outfits'
 import type { Desk } from '../requests'
 import {
   app,
@@ -408,7 +408,7 @@ const PLAN: Outfits = {
 }
 type Sent = { type: string; answers?: OutfitAnswers }
 /** The page with this plan. A build waits until `answer` is called. */
-async function show(plan: Outfits | string, first = true, called?: Record<string, string>) {
+async function show(plan: Outfits | string, first = true, called?: Record<string, Worn>) {
   const sent: Sent[] = []
   let answer = (_: Outfits | { code: string; message: string } | null) => {}
   const ask = (async (type: string, body: { answers: Sent['answers'] }) => {
@@ -829,21 +829,68 @@ test('an outfit is found by its name in the game', async () => {
   const pieces = [piece('Tunic'), piece('CT77 Ebony Mail')]
   const plan = { ...PLAN, guessed: [], pieces, noFiles: ['meshes\\odd_1.nif'] }
   const called = {
-    'meshes\\tunic': 'Fine Clothes',
-    'meshes\\ct77 ebony mail': 'Ebony Mail',
-    'meshes\\odd': 'Odd Hat',
+    'meshes\\tunic': { name: 'Fine Clothes', people: 0 },
+    'meshes\\ct77 ebony mail': { name: 'Ebony Mail', people: 1 },
+    'meshes\\odd': { name: 'Odd Hat', people: 0 },
   }
   await show(plan, true, called)
   const [, ...all] = await lines('All outfits')
   expect(all.map((one) => one.slice(0, 2))).toEqual([
     // Its own name says it already.
-    ['CT77 Ebony Mail', 'Up to date'],
-    ['Tunic', 'In the game: Fine Clothes. Up to date'],
+    ['CT77 Ebony Mail', 'Up to date. Worn by 1 person'],
+    ['Tunic', 'In the game: Fine Clothes. Up to date. Nobody wears it'],
   ])
   // Without the names all else is there.
   await show(plan, false)
   const [, , tunic] = await lines('All outfits')
   expect(tunic!.slice(0, 2)).toEqual(['Tunic', 'Up to date'])
+})
+
+test('outfits can be looked at by their type, and say for whom they are', async () => {
+  const piece = (set: string, mod: string) => ({ set, mesh: `Meshes\\${set}`, mod, body: '3BA' })
+  const pieces = [piece('Apron', 'Work'), piece('Plate', 'Steel'), piece('Mail', 'Work')]
+  const called: Record<string, Worn> = {
+    'meshes\\apron': {
+      ...{ name: 'Apron', kind: ['Simple clothes', 'Cook'] },
+      ...{ for: 'Only for cooks', people: 6 },
+    },
+    'meshes\\plate': { name: 'Plate', kind: ['Heavy armor', 'Steel'], people: 42 },
+  }
+  // The rest is what a search finds, so that there is a field for one.
+  const noFiles = Array.from({ length: 30 }, (_, i) => `meshes\\ring${i}`)
+  await show({ ...PLAN, guessed: [], pieces, noFiles }, true, called)
+  await go('All outfits')
+  const groups = () =>
+    [...document.querySelectorAll('.bymod > li > .at-link > .t-strong')].map(
+      (one) => one.textContent,
+    )
+  expect(groups()).toEqual(['Steel', 'Work'])
+  const by = labelled('Group outfits') as unknown as HTMLSelectElement
+  await act(async () => {
+    by.value = 'type'
+    by.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(groups()).toEqual(['Heavy armor', 'Simple clothes', 'Other'])
+  // A type is only a way to look at them, so it has no switch of its own.
+  expect(document.querySelector('.bymod > li > [role=switch]')).toBeNull()
+  await type(labelled('Find outfits'), 'cooks')
+  expect(shelf().slice(1)).toEqual([
+    ['Apron', 'Work. Cook. Only for cooks. Up to date. Worn by 6 people', 'Enabled'],
+  ])
+  await type(labelled('Find outfits'), 'heavy steel')
+  expect(
+    shelf()
+      .slice(1)
+      .map(([name]) => name),
+  ).toEqual(['Plate'])
+  await press('Worn by 42 people')
+  expect(text('.at-bench .t-title')).toBe('NPC clothing')
+})
+
+test('a shape says its type, as NPC looks does', async () => {
+  const kinds = { Mine: 'Athletic · Toned' }
+  await show({ ...PLAN, builds: [{ ...PLAN.builds[0]!, kinds }] })
+  expect(labelled('Shape for 3BA').textContent).toContain('MineAthletic · Toned')
 })
 
 test('outfit 2 comes before outfit 10', async () => {
@@ -870,15 +917,15 @@ test('clothes of the game have their names from there, and say for whom they are
   const installed = [['3BA'], ['HIMBO']]
   const plan = { ...PLAN, installed, guessed: [], pieces }
   const called = {
-    'meshes\\armor\\iron\\f\\cuirass': 'Iron Armor',
-    'meshes\\armor\\iron\\m\\cuirass': 'Iron Armor',
+    'meshes\\armor\\iron\\f\\cuirass': { name: 'Iron Armor', people: 3 },
+    'meshes\\armor\\iron\\m\\cuirass': { name: 'Iron Armor', people: 1200 },
   }
   await show(plan, true, called)
   const [, ...all] = await lines('All outfits')
   const fine = 'Up to date. Fitted without BodySlide files'
   expect(all.map((one) => one.slice(0, 2))).toEqual([
-    ['Iron Armor', `For women. ${fine}`],
-    ['Iron Armor', `For men. ${fine}`],
+    ['Iron Armor', `For women. ${fine}. Worn by 3 people`],
+    ['Iron Armor', `For men. ${fine}. Worn by 1,200 people`],
     // The file only says what it is, and its folder says more.
     ['Scout Cuirass', fine],
   ])

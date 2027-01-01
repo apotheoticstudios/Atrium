@@ -85,6 +85,18 @@ impl Kind {
         self.main.is_none_or(|main| CLOTHES.contains(&main))
     }
 
+    /// Like `Light armor`, `Skimpy` and `Elven`, as a window shows them one after the other.
+    pub fn names(self) -> Vec<&'static str> {
+        let main = self.main.and_then(label).map(|(_, name)| name);
+        let style = STYLES.iter().find(|style| Some(style.id) == self.style);
+        let parts = [
+            main,
+            self.skimpy.then_some("Skimpy"),
+            style.map(|style| style.name),
+        ];
+        parts.into_iter().flatten().collect()
+    }
+
     /// "skimpy elven light armor"
     pub fn text(self) -> String {
         let main = self.main.and_then(|main| label(main).map(|(_, name)| name));

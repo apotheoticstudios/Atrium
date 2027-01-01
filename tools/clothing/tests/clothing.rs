@@ -6521,8 +6521,51 @@ fn says_what_the_things_of_a_mesh_are_called() {
     let folder = Folder::new("clothing-names");
     folder.plugins(&[("Skyrim.esm", world().bytes()), ("Mod.esp", mod_.bytes())]);
     let names = run(&folder, "names", None).unwrap();
-    let wanted = json!({"meshes\\armor\\iron": "Iron Mail", "meshes\\clothes\\ring": "Ring"});
-    assert_eq!(names, wanted);
+    let called = |mesh: &str| names[mesh]["name"].as_str();
+    assert_eq!(names.as_object().unwrap().len(), 2);
+    assert_eq!(called("meshes\\armor\\iron"), Some("Iron Mail"));
+    assert_eq!(called("meshes\\clothes\\ring"), Some("Ring"));
+}
+
+#[test]
+fn says_what_the_things_of_a_mesh_are_and_how_many_wear_them() {
+    let own = 0x0100_0000;
+    let mut set = of_mod();
+    for (id, name, slots) in [(0, "Blacksmith Apron", 0x4), (1, "Blacksmith Boots", 0x80)] {
+        let mesh = |sex: &str| format!("{name}\\{sex}_1.nif");
+        let meshes = [text("MOD2", &mesh("men")), text("MOD3", &mesh("women"))];
+        let meshes = [vec![link("RNAM", NORD)], meshes.to_vec()].concat();
+        set = set.record("ARMA", own | (0xD00 + id), "", &meshes);
+        let cloth = field("BOD2", &[slots, NO_ARMOUR].map(u32::to_le_bytes).concat());
+        let fields = [text("FULL", name), cloth, link("MODL", own | (0xD00 + id))];
+        set = set.record("ARMO", own | (0xC00 + id), "", &fields);
+    }
+    let set = outfit(set, own | 0xE00, "Apron", &[own | 0xC00]);
+    let set = outfit(set, own | 0xE01, "Both", &[own | 0xC00, own | 0xC01]);
+    let apron = || [link("DOFT", own | 0xE00)];
+    let set = set.npc(own | 0xB80, "Tom", NORD, &apron());
+    let set = set.npc(own | 0xB81, "Tim", CHILD, &apron());
+    let folder = Folder::new("clothing-worn");
+    folder.plugins(&[("Skyrim.esm", town().bytes()), ("Set.esp", set.bytes())]);
+    let about = |mesh: &str| {
+        let names = run(&folder, "names", None).unwrap();
+        names[format!("meshes\\blacksmith {mesh}")].clone()
+    };
+    let apron = |people: usize| {
+        json!({
+            "name": "Blacksmith Apron", "kind": ["Simple clothes", "Smith"],
+            "for": "Only for smiths", "people": people,
+        })
+    };
+    assert_eq!(about("apron\\men"), apron(1));
+    // Nobody is a woman here.
+    assert_eq!(about("apron\\women"), apron(0));
+    assert_eq!(about("boots\\men")["people"], 0);
+    // Tom and Bob. What only the dice decide counts too, and our own file as those of others.
+    let line = "Outfit = 0xE01~Set.esp|NONE|0x900~Skyrim.esm,0xB80~Set.esp|NONE|NONE|NONE|50";
+    other_mod(&folder, LAST, line);
+    assert_eq!(about("boots\\men")["people"], 2);
+    assert_eq!(about("apron\\men"), apron(2));
 }
 
 #[test]

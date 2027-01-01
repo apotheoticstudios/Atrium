@@ -334,7 +334,7 @@ export function useOutfits({
         shapes,
         turns,
       }),
-    /** What they are called in the game, by their meshes. */
+    /** What they are in the game, by their meshes. */
     names: useCallback(
       () => desk!.ask('outfitNames', { target: { id: profile!, revision: 0 } }),
       // Only a deploy can change them.

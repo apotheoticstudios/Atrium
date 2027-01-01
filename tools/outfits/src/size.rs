@@ -6,6 +6,7 @@ use crate::form::{Cuts, Form};
 use crate::mesh::{self, Moves, Point, Surface};
 use crate::plan::{Build, is_body};
 use crate::project::{self, Preset, Project, Set, in_parallel, text};
+use crate::shape_kind::{self, name_of};
 use crate::xml::tags;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -77,6 +78,8 @@ struct Body {
 struct Worn<'a> {
     /// As somebody asked for it.
     name: &'a str,
+    /// What its file is called.
+    file: String,
     values: HashMap<String, Values>,
     /// From 0 to 1.
     weight: f32,
@@ -88,6 +91,8 @@ pub struct Size {
     pub name: String,
     /// In percent of the body as it was made.
     pub more: i32,
+    /// Like `Athletic · Toned`, as NPC looks says it. Nothing for one without a shape.
+    pub kind: Option<String>,
 }
 
 /// What a preset looks like on the body.
@@ -96,6 +101,9 @@ pub enum Shown {
     /// For a plain dummy, since this body cannot be covered.
     Form(Form),
 }
+
+/// Between a slim and a heavy body, where the type of a shape is measured.
+const MIDDLE: f32 = 0.5;
 
 /// For each preset that fits. None are named if there is nothing to choose, or if this cannot read the
 /// body.
@@ -108,12 +116,14 @@ pub fn sizes(project: &Project, build: &Build) -> io::Result<Vec<Size>> {
         return Ok(Vec::new());
     };
     let names = build.presets.iter().map(|(name, _)| name.as_str());
-    let all = body.wearing(project, names)?.into_iter();
-    let sizes = all.map(|worn| Size {
+    let all = body.wearing(project, names)?;
+    let is_woman = build.body.sex == Sex::Female;
+    let usual = body.with(&HashMap::new(), MIDDLE);
+    Ok(in_parallel(&all, |worn| Size {
         name: worn.name.to_owned(),
         more: body.more(&worn.points).round() as i32,
-    });
-    Ok(sizes.collect())
+        kind: body.kind(&usual, worn, is_woman),
+    }))
 }
 
 /// What the presets with these `names` look like, each with its name. After a tab, a name can have a weight from 0 to
@@ -257,10 +267,12 @@ impl Body {
                     continue;
                 }
                 let points = self.with(values, weight);
+                let stem = preset.file.file_stem().unwrap_or_default();
                 // More than that is from a damaged file.
                 if self.more(&points) < 1000. {
                     all.push(Worn {
                         name,
+                        file: stem.to_string_lossy().into(),
                         values: values.clone(),
                         weight,
                         points,
@@ -281,6 +293,24 @@ impl Body {
             slider.shift(&mut points, share - slider.on(1, None));
         }
         points
+    }
+
+    /// The type of this shape. `usual` is the body without one.
+    fn kind(&self, usual: &[Point], worn: &Worn, is_woman: bool) -> Option<String> {
+        let sliders = worn.values.iter();
+        let sliders =
+            sliders.filter_map(|(name, [slim, heavy])| Some((name.clone(), heavy.or(*slim)?)));
+        let sliders: Vec<_> = sliders.collect();
+        if sliders.is_empty() {
+            return None;
+        }
+        let now = self.with(&worn.values, MIDDLE);
+        let Surface {
+            points, triangles, ..
+        } = &self.surface;
+        let build = shape_kind::Build::of(points, triangles, [usual, &now], is_woman);
+        let (kind, _) = shape_kind::of(worn.name, &worn.file, &sliders, build)?;
+        Some(kind.split('/').map(name_of).collect::<Vec<_>>().join(" · "))
     }
 
     /// In percent.

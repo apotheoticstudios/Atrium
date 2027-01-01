@@ -13,7 +13,7 @@ import type {
   Verified,
 } from './history'
 import type { ModSettings, SettingsMod, Theirs } from './modsettings'
-import type { OutfitAnswers, Outfits } from './outfits'
+import type { OutfitAnswers, Outfits, Worn } from './outfits'
 import type { Clothing, ClothingModel, ClothingPicture } from './clothing'
 import type { Looks, LooksPlayed, Sex, Shown, TattooPicture } from './looks'
 import type { Card } from './people'
@@ -242,8 +242,8 @@ export type Answers = {
   outfitModel: ClothingModel
   /** One for each of `shapes`, in the same order. With `turns` they have a model, and else a picture. */
   outfitFigures: Shown[]
-  /** What a thing with this mesh is called in the game. The paths are in small letters. */
-  outfitNames: Record<string, string>
+  /** What a thing with this mesh is in the game. The paths are in small letters. */
+  outfitNames: Record<string, Worn>
   /** Builds what has changed and then says the same as `outfits`. With `bodySlide` the desktop asks
    * first whether that may start for the rest, and nothing comes back after a no. */
   buildOutfits: Outfits | null

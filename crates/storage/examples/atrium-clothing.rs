@@ -117,7 +117,8 @@ fn main() {
             write(&active, &args[3], Path::new(&args[4]))
         }
         "names" => {
-            let mesh = |name: &&str| (format!("meshes\\{}", name.to_lowercase()), json!("Gown"));
+            let gown = json!({ "name": "Gown", "people": 1 });
+            let mesh = |name: &&str| (format!("meshes\\{}", name.to_lowercase()), gown.clone());
             active.iter().map(mesh).collect()
         }
         "why" => {

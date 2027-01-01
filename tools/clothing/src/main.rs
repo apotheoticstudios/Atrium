@@ -65,7 +65,8 @@ atrium-clothing played  <po3_SpellPerkItemDistributor.log>
 `choices` prints what a rule can name: groups of people, types of clothes, mods with clothes, outfits,
 pieces, factions, races, NPCs and plugins. In the rules, `general` says how many of 100 women and men
 wear each type, for all whom no rule is about. `names` prints what the things of each mesh are
-called in the game, by the path of the mesh without its ending. `plan` prints who gets what, who
+called in the game, by the path of the mesh without its ending, with their type, for whom they are
+made, and how many people have them on. `plan` prints who gets what, who
 does not and why, and changes nothing. `write` prints the same and writes the
 files for SPID into the output folder. If a rule combines single pieces, a small plugin with the
 outfits comes with them. `check` prints which rules of all mods do nothing: files
@@ -136,7 +137,8 @@ fn run(args: &[&str]) -> Result<String, String> {
             Err(why) => json(&BTreeMap::from([("why", why)])),
         };
     }
-    let (check, why) = (args.first() == Some(&"check"), args.first() == Some(&"why"));
+    let is = |what| args.first() == Some(&what);
+    let (check, names, why) = (is("check"), is("names"), is("why"));
     let (data, plugins, rules, output) = match *args {
         ["choices" | "names" | "check", data, plugins] | ["why", data, plugins, _] => {
             (data, plugins, None, None)
@@ -153,9 +155,6 @@ fn run(args: &[&str]) -> Result<String, String> {
         // An empty file would replace the one that is there.
         return Err("There is no active plugin in the Data folder.".into());
     }
-    if args[0] == "names" {
-        return json(&names::names(&game));
-    }
     if check {
         return json(&check::check(&game, &data.folder).map_err(error(&data.folder))?);
     }
@@ -163,12 +162,15 @@ fn run(args: &[&str]) -> Result<String, String> {
     let version = check::version_of_spid(&data).map_err(error(&data.folder))?;
     let others = |game: &Game| -> Result<_, String> {
         Ok(Others {
-            spid: spid::read(game, &data, why).map_err(error(&data.folder))?,
+            spid: spid::read(game, &data, why || names).map_err(error(&data.folder))?,
             skypatcher: skypatcher::read(game, &data).map_err(error(&data.folder))?,
             dice: version >= Some([7, 3, 0]),
             shares: spid::shares(game, &data).map_err(error(&data.folder))?,
         })
     };
+    if names {
+        return json(&names::names(&game, &others(&game)?));
+    }
     let said = |corrections: &tags::Corrections| match corrections.is_empty() {
         true => HashMap::new(),
         false => {

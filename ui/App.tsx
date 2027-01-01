@@ -1734,6 +1734,7 @@ export function App(props: AppProps) {
               browse={frame.browse}
               resolve={() => go('conflicts')}
               looks={opener('looks')}
+              clothes={opener('clothing') && ((name) => opener('clothing', `clothes:${name}`)!())}
               close={() => setPopup(undefined)}
             >
               {inside && notice}
