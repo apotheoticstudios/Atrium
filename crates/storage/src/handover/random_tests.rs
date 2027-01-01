@@ -174,7 +174,7 @@ impl Model {
                 }
                 self.lab
                     .beside()
-                    .hand_over(&self.profiles[profile], &self.lab.places)
+                    .hand_over(&self.profiles[profile], &self.lab.places, None)
                     .unwrap();
                 self.take();
                 self.give(profile);
@@ -228,7 +228,7 @@ impl Model {
             }
         }
         let done = match target {
-            Some(profile) => store.hand_over(&self.profiles[profile], &self.lab.places),
+            Some(profile) => store.hand_over(&self.profiles[profile], &self.lab.places, None),
             None => store.give_back(),
         };
         match way {

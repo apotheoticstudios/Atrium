@@ -1,3 +1,4 @@
+import type { Screen } from './screen'
 import type { Target } from './types'
 
 /** Tools that came with Atrium, by their kind. They open a window of Atrium. */
@@ -61,7 +62,7 @@ export type LaunchAction =
   | { type: 'setArguments'; id: string; arguments: string }
   | { type: 'pinTool'; id: string; pinned: boolean }
   | { type: 'orderTools'; ids: string[] }
-  | { type: 'runGame'; skse: boolean }
+  | { type: 'runGame'; skse: boolean; screen?: Screen }
 export type LauncherApi = (
   target: Target | null,
   action: LaunchAction,

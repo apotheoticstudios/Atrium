@@ -2258,8 +2258,8 @@ ol {
 }
 .at-set select {
   min-width: 64px;
-  /* The row makes room for buttons without an edge. */
-  margin-right: 8px;
+  /* The row makes room for buttons without an edge. A message below leaves none above. */
+  margin: 6px 8px 6px 0;
 }
 :is(.at-prof, .at-set, .at-pane) select option {
   background: var(--sheet);
@@ -3023,6 +3023,11 @@ p.at-fail2:not(.warning) {
   color: var(--ink);
   font-family: inherit;
 }
+.at-set .size input {
+  flex: none;
+  width: 64px;
+  margin: 0;
+}
 .at-set .v {
   display: grid;
   min-width: 0;
@@ -3038,6 +3043,11 @@ p.at-fail2:not(.warning) {
 }
 .at-set .v > .muted {
   white-space: normal;
+}
+.at-set .v > .size {
+  gap: 6px;
+  /* Room for the edge of what has the focus. */
+  overflow: visible;
 }
 .at-set .acts {
   display: flex;

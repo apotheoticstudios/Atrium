@@ -19,6 +19,7 @@ use crate::{
     preview::{Analysis, ROOT},
     priority,
     profile_data::{self, Group, ProfileData},
+    screen::Screen,
     unpack, Failure, Inspect, Result, Store, Target,
 };
 pub(crate) use change::stopped as version_stopped;
@@ -60,6 +61,9 @@ pub enum LaunchAction {
     },
     RunGame {
         skse: bool,
+        /// Without one, Skyrim runs in the size that its own files say.
+        #[serde(default)]
+        screen: Option<Screen>,
     },
     RunTool {
         id: String,

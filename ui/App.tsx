@@ -71,6 +71,7 @@ import { updatesOf, useNexus, withPages } from './features/nexus'
 import type { NexusApi } from './nexus'
 import type { ProblemsApi } from './problems'
 import type { Desk, Section } from './requests'
+import { screen, type Size } from './screen'
 import { useSites, type SitesApi } from './sites'
 import { BESIDE, isOwn } from './launcher'
 import { TOOLS } from './modsettings'
@@ -105,6 +106,8 @@ export type AppProps = {
   sites?: SitesApi
   /** Makes everything as many times as large. */
   zoom?: (size: number) => Promise<void>
+  /** How large the main monitor is. */
+  monitor?: () => Promise<Size | null>
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }
 type Step = Draft & { sections?: Section[]; page: Page; view: View }
@@ -1218,7 +1221,7 @@ export function App(props: AppProps) {
     const launchIt = async (state: LaunchState) => {
       setLaunching(true)
       try {
-        await start('game', { type: 'runGame', skse: !!state.game?.skse })
+        await start('game', { type: 'runGame', skse: !!state.game?.skse, screen: screen() })
       } finally {
         setLaunching(false)
       }
@@ -1688,6 +1691,8 @@ export function App(props: AppProps) {
               sizes={sizes}
               setSize={setSize}
               variants={data.variants}
+              profile={profile!.id}
+              monitor={props.monitor}
               refresh={() => perform({ type: 'load' })}
             />
           )}

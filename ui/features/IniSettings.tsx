@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Icon } from '../icons'
 import type { Desk } from '../requests'
 import type { IniChange, IniFile, IniSetting } from '../saves'
+import { screen } from '../screen'
 import type { Profile, Target } from '../types'
 import { Dialog } from './Dialog'
 import { failure } from './failure'
@@ -18,6 +19,8 @@ const about: Record<IniFile, string> = {
 const names = Object.keys(about) as IniFile[]
 const idOf = (file: IniFile, { section, key }: IniSetting) =>
   [file, section, key].join('\n').toLowerCase()
+
+const SIZE = idOf('SkyrimPrefs.ini', { section: 'Display', key: 'iSize W', value: null })
 
 /** The settings in the INI files of a profile. */
 export function IniSettings({
@@ -238,8 +241,15 @@ export function IniSettings({
           </div>
         )}
       </form>
-      {!reaches && (
+      {!reaches ? (
         <p className="t-small warning">Atrium does not give these files to Skyrim yet.</p>
+      ) : (
+        known.has(SIZE) &&
+        screen() && (
+          <p className="t-small warning">
+            iSize W and iSize H do not count, because Resolution in Settings sets the size.
+          </p>
+        )
       )}
       {error && (
         <p className="at-fail2 t-small" role="alert">

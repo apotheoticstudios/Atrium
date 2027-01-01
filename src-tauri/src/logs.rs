@@ -285,8 +285,8 @@ pub fn launch_source(action: &LaunchAction) -> Source {
 }
 pub fn started(app: &AppHandle, target: Option<&Target>, action: &LaunchAction, program: &Path) {
     let program = match action {
-        LaunchAction::RunGame { skse: true } => "Skyrim with SKSE".into(),
-        LaunchAction::RunGame { skse: false } => "Skyrim".into(),
+        LaunchAction::RunGame { skse: true, .. } => "Skyrim with SKSE".into(),
+        LaunchAction::RunGame { skse: false, .. } => "Skyrim".into(),
         _ => program.file_stem().unwrap_or_default().to_string_lossy(),
     };
     let profile = name(app, target.map(|target| target.id.as_str()));

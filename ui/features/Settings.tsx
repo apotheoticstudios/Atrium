@@ -4,6 +4,7 @@ import { Logo } from '../icons'
 import { useKept } from '../kept'
 import type { LaunchAction, LaunchState } from '../launcher'
 import type { Backup, Brought, Desk, Inbox, Solved as Files, VersionState } from '../requests'
+import { NO_SIZE, sizeOf, type Resolution as Kept, type Size } from '../screen'
 import { hostOf, type Site } from '../sites'
 import type { Target, Variant } from '../types'
 import { Copies } from './Backups'
@@ -356,6 +357,127 @@ function Version({
   )
 }
 
+const WAYS = { leave: 'Leave as it is', monitor: 'Same as my monitor', own: 'My own size' }
+/** In which size Skyrim runs. Atrium sets it right before each start. */
+function Resolution({
+  desk,
+  profile,
+  monitor,
+}: {
+  desk: Desk
+  profile: string
+  monitor?: () => Promise<Size | null>
+}) {
+  const [{ way, own }, setKept] = useKept<Kept>('resolution', { way: 'leave' })
+  const [size, setSize] = useState<Size | null>()
+  const [tweaked, setTweaked] = useState(false)
+  const [wrong, setWrong] = useState(false)
+  useEffect(() => {
+    if (!monitor) return
+    const look = () =>
+      void monitor().then(
+        (size) => setSize(size),
+        () => setSize(null),
+      )
+    look()
+    // Somebody can change it in Windows and come back.
+    addEventListener('focus', look)
+    return () => removeEventListener('focus', look)
+  }, [monitor])
+  const wanted = way !== 'leave'
+  useEffect(() => {
+    if (!wanted) return
+    desk.ask('tweaksSize', { profileId: profile }).then(setTweaked, () => undefined)
+  }, [desk, profile, wanted])
+  const found = size
+    ? size.join(' × ')
+    : size === null && 'No monitor found, so Skyrim keeps its size'
+  const about = [way === 'monitor' && found, 'Only test builds of Atrium can change it']
+  const wins =
+    wanted &&
+    tweaked &&
+    'SSE Display Tweaks sets its own size in this profile. It wins unless Skyrim is in full screen.'
+  return (
+    <Line
+      label="Resolution"
+      field={
+        way === 'own' &&
+        own && <SizeField {...{ own, wrong, setWrong, save: (own) => setKept({ way, own }) }} />
+      }
+      about={about.filter(Boolean).join('. ')}
+      message={wrong ? NO_SIZE : wins}
+    >
+      <select
+        className="t-small"
+        aria-label="Resolution"
+        value={way}
+        onChange={(e) => {
+          setWrong(false)
+          const way = e.currentTarget.value as Kept['way']
+          // The first own size begins with that of the monitor.
+          setKept({ way, own: way === 'own' ? (own ?? size ?? [1920, 1080]) : own })
+        }}
+      >
+        {Object.entries(WAYS).map(([way, name]) => (
+          <option key={way} value={way}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </Line>
+  )
+}
+function SizeField({
+  own,
+  wrong,
+  setWrong,
+  save,
+}: {
+  own: Size
+  wrong: boolean
+  setWrong: (wrong: boolean) => void
+  save: (own: Size) => void
+}) {
+  const [width, setWidth] = useState(String(own[0]))
+  const [height, setHeight] = useState(String(own[1]))
+  const input = (label: string, value: string, set: (value: string) => void) => (
+    <input
+      className="t-small"
+      type="text"
+      inputMode="numeric"
+      aria-label={label}
+      aria-invalid={wrong}
+      autoComplete="off"
+      maxLength={5}
+      value={value}
+      onChange={(e) => {
+        set(e.currentTarget.value.trim())
+        setWrong(false)
+      }}
+    />
+  )
+  return (
+    <form
+      className="site size"
+      onSubmit={(e) => {
+        e.preventDefault()
+        const size = sizeOf(width, height)
+        setWrong(!size)
+        if (size) save(size)
+      }}
+    >
+      {input('Width', width, setWidth)}
+      <span className="t-small muted">×</span>
+      {input('Height', height, setHeight)}
+      <button
+        className="at-tool t-small"
+        disabled={width === String(own[0]) && height === String(own[1])}
+      >
+        Save
+      </button>
+    </form>
+  )
+}
 function Place({ desk, move, working }: { desk: Desk; move: () => void; working: boolean }) {
   const [folder, setFolder] = useState<string>()
   const [message, setMessage] = useState('')
@@ -943,8 +1065,14 @@ export function Settings({
   refresh,
   lock,
   variants,
+  profile,
+  monitor,
   ...props
 }: SetupProps & {
+  /** The open profile. */
+  profile: string
+  /** How large the main monitor is. */
+  monitor?: () => Promise<Size | null>
   /** The category that another screen leads to. */
   at: string | undefined
   theme: Theme
@@ -1050,6 +1178,7 @@ export function Settings({
           <>
             <Game {...props} />
             {desk && <Version {...props} {...{ desk, variants, save, lock }} />}
+            {desk && <Resolution {...{ desk, profile, monitor }} />}
             {deploy}
           </>
         )}

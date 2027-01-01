@@ -1,5 +1,6 @@
 use super::*;
 use crate::plugins::tests::{plugin, World};
+use serde_json::json;
 
 /// The name of a file, what Atrium wrote into it, and what was there before.
 type Original = (String, Vec<u8>, Option<Vec<u8>>);
@@ -48,8 +49,12 @@ impl Lab {
         Store::beside(&store.catalogue(), &store.events()).unwrap()
     }
     fn hand_over(&mut self) {
+        self.start(None).unwrap();
+    }
+    /// The same with a size for Skyrim.
+    fn start(&mut self, size: Option<[u32; 2]>) -> Result<()> {
         let target = self.world.target();
-        self.beside().hand_over(&target, &self.places).unwrap();
+        self.beside().hand_over(&target, &self.places, size)
     }
     /// The settings from before, in the catalogue and in the record next to it.
     fn originals(&self) -> [Vec<Original>; 2] {
@@ -271,7 +276,7 @@ fn a_copy_of_a_profile_keeps_its_saves_apart_only_if_the_profile_does() {
 
         // The game gets the folder of the copy, which is empty, or the shared one.
         let copy = Target { id, revision: 1 };
-        lab.beside().hand_over(&copy, &lab.places).unwrap();
+        lab.beside().hand_over(&copy, &lab.places, None).unwrap();
         let custom = lab.read("SkyrimCustom.ini").unwrap();
         let place = format!("sLocalSavePath=Saves\\Atrium\\{}\\", copy.id);
         assert_eq!(custom.contains(&place), own);
@@ -431,7 +436,7 @@ fn a_damaged_catalogue_does_not_take_the_settings_from_before_along() {
     lab.hand_over();
     assert!(lab.read("SkyrimPrefs.ini").unwrap().contains("own=1"));
     // What another profile brought is no change of the game, so the first one does not get it.
-    lab.beside().hand_over(&other, &lab.places).unwrap();
+    lab.beside().hand_over(&other, &lab.places, None).unwrap();
     restart(&mut lab);
     assert!(lab.read("SkyrimPrefs.ini").unwrap().contains("theirs=1"));
     let mine = fs::read_to_string(lab.mine("ini/SkyrimPrefs.ini")).unwrap();
@@ -494,7 +499,7 @@ fn no_settings_are_replaced_without_a_record_of_them() {
     let blocked = blocked.with_extension("deployed-partial");
     fs::create_dir(&blocked).unwrap();
     for _ in 0..2 {
-        assert!(lab.beside().hand_over(&target, &lab.places).is_err());
+        assert!(lab.beside().hand_over(&target, &lab.places, None).is_err());
         assert_eq!(lab.read("Plugins.txt").unwrap(), "*Old.esp\r\n");
     }
     fs::remove_dir(&blocked).unwrap();
@@ -505,6 +510,15 @@ fn no_settings_are_replaced_without_a_record_of_them() {
     assert_eq!(noted, now);
 }
 
+fn protect(files: &[PathBuf], on: bool) {
+    // Windows looks at the file and a Mac at its folder.
+    for path in files.iter().flat_map(|path| [path, path.parent().unwrap()]) {
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(on);
+        fs::set_permissions(path, permissions).unwrap();
+    }
+}
 #[test]
 fn what_could_not_be_written_is_no_change_of_the_game() {
     let mut lab = Lab::new();
@@ -529,15 +543,7 @@ fn what_could_not_be_written_is_no_change_of_the_game() {
     lab.hand_over();
 
     let names = ["Skyrim.ini", "Plugins.txt"].map(|name| lab.path(name));
-    let protect = |on: bool| {
-        // Windows looks at the file and a Mac at its folder.
-        for path in names.iter().flat_map(|path| [path, path.parent().unwrap()]) {
-            let mut permissions = fs::metadata(path).unwrap().permissions();
-            #[allow(clippy::permissions_set_readonly_false)]
-            permissions.set_readonly(on);
-            fs::set_permissions(path, permissions).unwrap();
-        }
-    };
+    let protect = |on| protect(&names, on);
     let blocked = lab.world.store.catalogue();
     let blocked = blocked.with_extension("deployed-partial");
     for (value, protected) in [("2", true), ("3", false)] {
@@ -554,7 +560,7 @@ fn what_could_not_be_written_is_no_change_of_the_game() {
             false => fs::create_dir(&blocked).unwrap(),
         }
         for _ in 0..2 {
-            assert!(lab.beside().hand_over(&target, &lab.places).is_err());
+            assert!(lab.beside().hand_over(&target, &lab.places, None).is_err());
         }
         match protected {
             true => protect(false),
@@ -569,4 +575,143 @@ fn what_could_not_be_written_is_no_change_of_the_game() {
     lab.beside().give_back().unwrap();
     assert_eq!(lab.read("Skyrim.ini").unwrap(), "[A]\nshared=1\n");
     assert_eq!(lab.read("Plugins.txt").unwrap(), "*Old.esp\r\n");
+}
+
+/// A file of Skyrim with this size, and with settings that have nothing to do with it.
+fn prefs([w, h]: [u32; 2], volume: u32) -> String {
+    format!("; mine\n[Display]\nbFull Screen=0\niSize W={w}\niSize H={h}\nbBorderless=1\n\n[Audio]\nfVol={volume}\n")
+}
+const SMALL: [u32; 2] = [1280, 720];
+const WIDE: [u32; 2] = [2560, 1440];
+const LARGE: [u32; 2] = [3840, 2160];
+
+#[test]
+fn the_size_of_skyrim_is_only_in_the_file_that_the_game_gets() {
+    for own in [false, true] {
+        let mut lab = Lab::new();
+        let shared = prefs(if own { [800, 600] } else { SMALL }, 1);
+        lab.write(PREFS, &shared);
+        let mine = lab.mine("ini/SkyrimPrefs.ini");
+        if own {
+            write(&mine, prefs(SMALL, 1).as_bytes()).unwrap();
+        }
+        let places = lab.places.clone();
+        let outside = |lab: &Lab| {
+            let event = lab.world.store.look_outside(&places).unwrap();
+            let files = event.map(|event| lab.world.store.events().files(event.id, "", 0, 9));
+            let files = files.map(|page| json!(page.unwrap()).to_string());
+            files.is_some_and(|files| files.contains(PREFS))
+        };
+        outside(&lab);
+
+        // Without a choice, a start does what it always did.
+        lab.hand_over();
+        assert_eq!(lab.read(PREFS).unwrap(), prefs(SMALL, 1));
+        // Each start can have another monitor.
+        for size in [WIDE, LARGE, WIDE, WIDE] {
+            lab.start(Some(size)).unwrap();
+            assert_eq!(lab.read(PREFS).unwrap(), prefs(size, 1));
+            // That was neither Skyrim nor somebody else.
+            assert!(!outside(&lab));
+            lab.beside().take_back().unwrap();
+        }
+        // The game changes something, and maybe the size too. Only the first one is for later.
+        for (volume, size) in [(2, WIDE), (3, [1920, 1080]), (4, SMALL)] {
+            lab.write(PREFS, &prefs(size, volume));
+            assert!(outside(&lab));
+            lab.beside().take_back().unwrap();
+            lab.start(Some(WIDE)).unwrap();
+            assert_eq!(lab.read(PREFS).unwrap(), prefs(WIDE, volume));
+        }
+        if own {
+            assert_eq!(fs::read_to_string(&mine).unwrap(), prefs(SMALL, 4));
+        }
+        // Without the choice, the size from before is back.
+        lab.hand_over();
+        assert_eq!(lab.read(PREFS).unwrap(), prefs(SMALL, 4));
+        // From then on, a size that the game or its launcher sets counts again.
+        lab.write(PREFS, &prefs(LARGE, 4));
+        lab.beside().take_back().unwrap();
+        lab.start(Some(WIDE)).unwrap();
+        lab.hand_over();
+        assert_eq!(lab.read(PREFS).unwrap(), prefs(LARGE, 4));
+
+        lab.start(Some(WIDE)).unwrap();
+        lab.beside().give_back().unwrap();
+        let before = if own { shared } else { prefs(LARGE, 4) };
+        assert_eq!(lab.read(PREFS).unwrap(), before);
+    }
+}
+
+#[test]
+fn a_run_only_reports_what_skyrim_changed_and_not_the_size() {
+    let mut lab = Lab::new();
+    lab.write(PREFS, &prefs(SMALL, 1));
+    lab.start(Some(WIDE)).unwrap();
+    let (store, target) = (lab.beside(), lab.world.target());
+    let program = lab.world.dir.path().join("SkyrimSE.exe");
+    let run = store.begin_run(true, "Skyrim", &program, Some(&target), &lab.places);
+    lab.write(PREFS, &prefs(WIDE, 2));
+    let event = store.finish_run(run.unwrap(), None).unwrap();
+    let change = store.text_change(event.id, "Documents/SkyrimPrefs.ini");
+    let change = json!(change.unwrap().settings);
+    let expected = json!([{ "section": "Audio", "key": "fVol", "before": "1", "after": "2" }]);
+    assert_eq!(change, expected);
+}
+
+#[test]
+fn a_file_in_utf_16_gets_the_size_and_comes_back() {
+    let mut lab = Lab::new();
+    let units = prefs(SMALL, 1);
+    let units = units.encode_utf16().flat_map(u16::to_le_bytes);
+    let wide = [b"\xFF\xFE".to_vec(), units.collect()].concat();
+    write(&lab.path(PREFS), &wide).unwrap();
+    lab.start(Some(WIDE)).unwrap();
+    assert_eq!(lab.read(PREFS).unwrap(), prefs(WIDE, 1));
+    lab.hand_over();
+    assert_eq!(fs::read(lab.path(PREFS)).unwrap(), wide);
+}
+
+#[test]
+fn skyrim_starts_without_the_size_if_it_cannot_be_set() {
+    let mut lab = Lab::new();
+    // The launcher of Skyrim makes the file, with much more in it than a size.
+    lab.start(Some(WIDE)).unwrap();
+    assert_eq!(lab.read(PREFS), None);
+    let handed = lab.world.store.handed().unwrap();
+    assert!(handed.iter().all(|one| one.name != PREFS));
+
+    lab.write(PREFS, &prefs(SMALL, 1));
+    let file = [lab.path(PREFS)];
+    protect(&file, true);
+    lab.start(Some(WIDE)).unwrap();
+    assert_eq!(lab.read(PREFS).unwrap(), prefs(SMALL, 1));
+    protect(&file, false);
+    // Protected after a start with another size.
+    lab.start(Some(WIDE)).unwrap();
+    protect(&file, true);
+    for size in [Some(LARGE), None] {
+        lab.start(size).unwrap();
+        assert_eq!(lab.read(PREFS).unwrap(), prefs(WIDE, 1));
+    }
+    protect(&file, false);
+    lab.hand_over();
+    assert_eq!(lab.read(PREFS).unwrap(), prefs(SMALL, 1));
+
+    // The same with a file of the profile.
+    let mine = lab.mine("ini/SkyrimPrefs.ini");
+    write(&mine, prefs(SMALL, 1).as_bytes()).unwrap();
+    lab.start(Some(WIDE)).unwrap();
+    protect(&file, true);
+    lab.start(Some(LARGE)).unwrap();
+    assert_eq!(lab.read(PREFS).unwrap(), prefs(WIDE, 1));
+    // Anything else that the profile wants still has to arrive.
+    write(&mine, prefs(SMALL, 7).as_bytes()).unwrap();
+    for size in [Some(LARGE), None] {
+        assert_eq!(lab.start(size).unwrap_err().code, "WRITE_PROTECTED");
+    }
+    protect(&file, false);
+    lab.start(Some(LARGE)).unwrap();
+    assert_eq!(lab.read(PREFS).unwrap(), prefs(LARGE, 7));
+    assert_eq!(fs::read_to_string(&mine).unwrap(), prefs(SMALL, 7));
 }

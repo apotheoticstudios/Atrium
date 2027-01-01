@@ -79,7 +79,7 @@ fn program(
             };
             Ok((start, tool.name))
         }
-        LaunchAction::RunGame { skse } if cfg!(windows) => {
+        LaunchAction::RunGame { skse, .. } if cfg!(windows) => {
             let program = store.game_path(target.clone(), *skse, last)?;
             let start = Start {
                 folder: program.parent().unwrap_or(&program).to_owned(),
@@ -202,7 +202,10 @@ async fn launch(
             }
             LaunchAction::RunTool { .. } | LaunchAction::RunGame { .. } => {
                 let (mut current, name) = program(&mut store, &target, &action, true)?;
-                let game = matches!(action, LaunchAction::RunGame { .. });
+                let (game, screen) = match action {
+                    LaunchAction::RunGame { screen, .. } => (true, screen),
+                    _ => (false, None),
+                };
                 if !game && approved.as_ref() != Some(&current) {
                     return Err(Failure::new(
                         "STALE_TOOL",
@@ -213,7 +216,7 @@ async fn launch(
                 let starting = starting();
                 // The question about administrator rights can stay open for minutes.
                 drop(store);
-                runs::run(&app, &current, &name, game, target.as_ref())?;
+                runs::run(&app, &current, &name, game, screen, target.as_ref())?;
                 drop(starting);
                 logs::started(&app, target.as_ref(), &action, &current.program);
                 store = db(&app)?;

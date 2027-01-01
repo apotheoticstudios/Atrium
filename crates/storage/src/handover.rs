@@ -8,6 +8,8 @@
 //! - INI files are compared by setting, and load orders by plugin. Only what the game changed goes
 //!   into the profile. A load order that lost most of its plugins is damage and is not taken over.
 //! - A profile without an INI file of its own uses the shared one.
+//! - Atrium can set the size in which Skyrim runs. It is only in the file that the game gets, so the
+//!   profile and the shared file keep theirs.
 //! - Saves are copied both ways if the profile does not share them. Skyrim deletes old autosaves
 //!   itself, so a save that is gone also leaves the profile. The last ones stay in `removed`.
 //!
@@ -30,6 +32,7 @@ use crate::{
     plugins::{self, Line},
     profile_data::{self, Group, INI},
     runs::{store_name, Places},
+    screen::{self, PREFS},
     unpack::hex,
     Failure, Inspect, Result, Store, Target,
 };
@@ -215,8 +218,13 @@ impl Store {
         Ok(())
     }
 
-    /// Gives Skyrim the files of this profile, right before it starts.
-    pub fn hand_over(&mut self, target: &Target, places: &Places) -> Result<()> {
+    /// Gives Skyrim the files of this profile, right before it starts, with this width and height.
+    pub fn hand_over(
+        &mut self,
+        target: &Target,
+        places: &Places,
+        size: Option<[u32; 2]>,
+    ) -> Result<()> {
         if !cfg!(any(test, feature = "game-folder")) {
             return Err(DISABLED);
         }
@@ -230,7 +238,7 @@ impl Store {
         let event = self
             .2
             .begin("settings", "Settings for Skyrim", Some(target));
-        let result = self.give(target, places, analysis.as_ref());
+        let result = self.give(target, places, size, analysis.as_ref());
         if let Ok(changes) = &result {
             event.files(None, changes.iter().cloned());
         }
@@ -240,6 +248,7 @@ impl Store {
         &mut self,
         target: &Target,
         places: &Places,
+        size: Option<[u32; 2]>,
         analysis: Option<&crate::preview::Analysis>,
     ) -> Result<Vec<FileChange>> {
         self.take_all()?;
@@ -247,11 +256,6 @@ impl Store {
         let game = game.ok_or(Failure::new("NO_GAME", "Choose your Skyrim folder first."))?;
         let store = store_name(Path::new(&game.folder));
         let own_saves = self.has_own_saves(&target.id)?;
-        let known: BTreeMap<_, _> = self
-            .handed()?
-            .into_iter()
-            .map(|handed| (handed.path.clone(), handed))
-            .collect();
 
         let mut wanted = Vec::new();
         if let Some(documents) = &places.documents {
@@ -261,10 +265,7 @@ impl Store {
                 let path = folder.join(name);
                 let mut text = read(&mine.join(name))?;
                 if own_saves && name == "SkyrimCustom.ini" {
-                    let shared = match known.get(&path) {
-                        Some(handed) => handed.original.clone(),
-                        None => read(&path)?,
-                    };
+                    let shared = self.shared(&path)?;
                     let text = text.get_or_insert_with(|| shared.unwrap_or_default());
                     let saves = format!("Saves\\Atrium\\{}\\", target.id);
                     ini::set(text, "General", "sLocalSavePath", Some(saves.as_bytes()));
@@ -315,36 +316,89 @@ impl Store {
 
         let mut changes = Vec::new();
         for (path, name, text) in wanted {
-            let now = read(&path)?;
-            let old = known.get(&path);
-            let original = old.map_or_else(|| now.clone(), |handed| handed.original.clone());
-            let Some(text) = text else {
-                if let Some(old) = old {
-                    changes.extend(self.put_back(old, now.as_deref())?);
-                }
-                continue;
-            };
-            // What is there now was in the last record. If Atrium stops before it writes the new
-            // text, it would look like a change of the game, which the original never does.
-            if old.is_some() && now.as_ref() != Some(&text) {
-                put(&path, now.as_deref(), original.as_deref())?;
-            }
-            self.record(&Handed {
-                path: path.clone(),
-                profile: target.id.clone(),
-                name: name.into(),
-                written: text.clone(),
-                original,
-            })?;
-            // Only the catalogue knows whose file this is and what was there, and it can break. An
-            // earlier try may have failed here, so what it left is no reason to skip this.
-            backups::note(&self.0)?;
-            if now.as_ref() != Some(&text) {
-                write(&path, &text)?;
-                changes.push(change(name, now.as_deref(), Some(&text)));
-            }
+            changes.extend(match name {
+                PREFS => self.give_prefs(target, &path, text, size)?,
+                _ => self.give_text(target, &path, name, text)?,
+            });
         }
         Ok(changes)
+    }
+    /// The file that a profile without one of its own uses.
+    fn shared(&self, path: &Path) -> Result<Option<Vec<u8>>> {
+        let handed = self.handed()?.into_iter().find(|one| one.path == path);
+        handed.map_or_else(|| read(path), |handed| Ok(handed.original))
+    }
+    /// Skyrim can start in the size that it has, so nothing about the size ends in a failure.
+    fn give_prefs(
+        &self,
+        target: &Target,
+        path: &Path,
+        text: Option<Vec<u8>>,
+        size: Option<[u32; 2]>,
+    ) -> Result<Option<FileChange>> {
+        let plain = match &text {
+            Some(text) => Some(text.clone()),
+            None => self.shared(path)?,
+        };
+        match (size, plain.clone()) {
+            (Some(size), Some(mut sized)) => {
+                screen::set(&mut sized, size);
+                match self.give_text(target, path, PREFS, Some(sized)) {
+                    Err(failure) => screen::tell(failure.message),
+                    done => return done,
+                }
+            }
+            (Some(_), None) => screen::tell(format!(
+                "there is no {PREFS} yet. Skyrim's launcher makes it"
+            )),
+            (None, _) => (),
+        }
+        self.give_text(target, path, PREFS, text)
+            .or_else(|failure| {
+                // An earlier start can have left another size in a file that is write-protected now.
+                let now = read(path)?.zip(plain);
+                if !now.is_some_and(|(now, plain)| screen::is_only_size(&now, &plain)) {
+                    return Err(failure);
+                }
+                screen::tell(failure.message);
+                Ok(None)
+            })
+    }
+    /// Puts this text there, or without one what was there before Atrium.
+    fn give_text(
+        &self,
+        target: &Target,
+        path: &Path,
+        name: &str,
+        text: Option<Vec<u8>>,
+    ) -> Result<Option<FileChange>> {
+        let now = read(path)?;
+        let old = self.handed()?.into_iter().find(|one| one.path == path);
+        let Some(text) = text else {
+            return old.map_or(Ok(None), |old| self.put_back(&old, now.as_deref()));
+        };
+        let is_known = old.is_some();
+        let original = old.map_or_else(|| now.clone(), |handed| handed.original);
+        // What is there now was in the last record. If Atrium stops before it writes the new text,
+        // it would look like a change of the game, which the original never does.
+        if is_known && now.as_ref() != Some(&text) {
+            put(path, now.as_deref(), original.as_deref())?;
+        }
+        self.record(&Handed {
+            path: path.to_owned(),
+            profile: target.id.clone(),
+            name: name.into(),
+            written: text.clone(),
+            original,
+        })?;
+        // Only the catalogue knows whose file this is and what was there, and it can break. An
+        // earlier try may have failed here, so what it left is no reason to skip this.
+        backups::note(&self.0)?;
+        if now.as_ref() == Some(&text) {
+            return Ok(None);
+        }
+        write(path, &text)?;
+        Ok(Some(change(name, now.as_deref(), Some(&text))))
     }
 
     /// Takes over into the profile what the game or its launcher changed. Call it after a run and
@@ -395,12 +449,16 @@ impl Store {
         } else {
             let folder = profile_data::folder(&self.1, &handed.profile, Group::Ini)?;
             let mine = folder.join(&handed.name);
-            let Some(settings) = ini::difference(&handed.written, &now) else {
+            let Some(mut settings) = ini::difference(&handed.written, &now) else {
                 return Ok(());
             };
             let own = read(&mine)?;
             let is_own = own.is_some();
             let mut text = own.or(handed.original.take()).unwrap_or_default();
+            if handed.name == PREFS && screen::get(&handed.written) != screen::get(&text) {
+                // The size is from Atrium, so the profile keeps its own whatever the game makes of it.
+                settings.retain(|(section, key, _)| !screen::is_size(section, key));
+            }
             for (section, key, value) in &settings {
                 ini::set(&mut text, section, key, value.as_deref());
             }

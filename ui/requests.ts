@@ -228,6 +228,8 @@ export type Answers = {
   /** All files that the profile has, with their settings. */
   iniSettings: [IniFile, IniSetting[]][]
   setIni: null
+  /** Whether SSE Display Tweaks has a size of its own, which can win over that of Atrium. */
+  tweaksSize: boolean
   modSettings: ModSettings
   /** Only what the profile has of its own, not what all of them share. */
   otherSettings: Theirs[]

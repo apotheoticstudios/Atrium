@@ -51,7 +51,7 @@ fn everything(world: &mut World) -> State {
         ..Places::default()
     };
     let target = world.target();
-    world.store.hand_over(&target, &places).unwrap();
+    world.store.hand_over(&target, &places, None).unwrap();
     let mut outside = Files::new();
     walk(&world.dir.path().join("Documents"), "d/", &mut outside);
     walk(&world.dir.path().join("Local"), "l/", &mut outside);

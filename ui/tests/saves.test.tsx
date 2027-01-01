@@ -8,6 +8,7 @@ import {
   app,
   bridge,
   button,
+  deployment,
   desk,
   dispatch,
   field,
@@ -236,6 +237,24 @@ test('INI settings are changed, added and removed together', async () => {
   const read = (name: string) => readFileSync(join(folder('ini'), name), 'latin1')
   expect(read('Skyrim.ini')).toBe('[General]\r\nsLanguage=GERMAN\r\n')
   expect(read('SkyrimCustom.ini')).toContain('fDefaultWorldFOV=90')
+})
+
+test('INI settings say when Resolution decides the size', async () => {
+  const size = '[Display]\r\niSize H=720\r\niSize W=1280\r\n'
+  writeFileSync(join(folder('ini'), 'SkyrimPrefs.ini'), size)
+  const status = async () => ({ ...(await deployment.status()), game: true })
+  const shown = async (way: string) => {
+    localStorage.setItem('atrium.resolution', JSON.stringify({ way }))
+    await mount({ deployment: { ...deployment, status } })
+    await wait(300)
+    await open('INI files')
+    expect(text('.at-ini')).not.toContain('Resolution')
+    await press('SkyrimPrefs.ini')
+    expect(field('iSize W').value).toBe('1280')
+    return text('.at-ini > .warning')
+  }
+  expect(await shown('leave')).toBe('')
+  expect(await shown('monitor')).toContain('Resolution in Settings sets the size')
 })
 
 test('a profile without saves or INI files offers to import them', async () => {

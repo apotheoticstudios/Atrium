@@ -240,7 +240,7 @@ test('Settings has categories, and opens the one that was used last', async () =
   const open = () => query('main [aria-selected=true]').textContent
   const labels = () => [...document.querySelectorAll('.at-set .k')].map((el) => el.textContent)
   expect(tabs().map((tab) => tab.textContent)).toEqual(['Game', 'Library', 'Downloads', 'App'])
-  expect(labels()).toEqual(['Skyrim', 'Version', 'Deploy to'])
+  expect(labels()).toEqual(['Skyrim', 'Version', 'Resolution', 'Deploy to'])
   tabs()[0].focus()
   await key(tabs()[0], 'ArrowLeft')
   expect(open()).toBe('App')

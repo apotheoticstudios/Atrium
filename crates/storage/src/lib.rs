@@ -50,6 +50,7 @@ pub mod requests;
 mod rows;
 pub mod runs;
 pub mod saves;
+pub mod screen;
 pub mod search;
 pub mod solved;
 pub mod sums;

@@ -12,6 +12,7 @@ import type { NexusAction, NexusApi, NexusState } from './nexus'
 import type { ProblemsApi } from './problems'
 import { ahead, queued } from './queue'
 import type { Answers, Desk } from './requests'
+import type { Size } from './screen'
 import type { SitesApi } from './sites'
 import './design.css'
 
@@ -249,6 +250,15 @@ const sites: SitesApi | undefined = desktop
 const zoom = desktop
   ? (value: number) => desktop.core.invoke<void>('plugin:webview|set_webview_zoom', { value })
   : undefined
+/** The size of the main one in real pixels, however large Windows shows texts on it. */
+const monitor = desktop
+  ? async (): Promise<Size | null> => {
+      type Monitor = { size: { width: number; height: number } }
+      const found = await desktop.core.invoke<Monitor | null>('plugin:window|primary_monitor')
+      // Windows gives zeros if it cannot say.
+      return found?.size.width ? [found.size.width, found.size.height] : null
+    }
+  : undefined
 let guard: ((close: () => void) => boolean) | undefined
 function onCloseGuard(handler: typeof guard) {
   guard = handler
@@ -278,6 +288,7 @@ createRoot(document.getElementById('root')!).render(
       collections={collections}
       sites={sites}
       zoom={zoom}
+      monitor={monitor}
       onCloseGuard={onCloseGuard}
     />
   </Guard>,

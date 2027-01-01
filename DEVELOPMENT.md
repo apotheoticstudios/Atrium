@@ -328,6 +328,12 @@ No page lists all events. **Runs** in Logs has the last 30 of the kinds that hav
 
 Both are windows of the active profile on Profiles. `Saves.tsx` asks the command `saves`, which needs the ID of the last check, so it reads again after each check. "Turn on" enables the first mod that `neededBySave` names for each plugin. A plugin that is off although its mod is on is left to Plugins. `IniSettings.tsx` collects the changes to all three files and sends them at once. `setIni` starts a missing file empty, and Skyrim then no longer uses the shared one. The page therefore only adds settings to a new `SkyrimCustom.ini`, and offers to import the others.
 
+**Resolution** in Settings is for the computer and not for a profile, so the page keeps it (`ui/screen.ts`) and sends it with each `runGame`. `screen.rs` has the limits. The desktop asks Windows for the main monitor at that moment, in real pixels, and `hand_over` writes `iSize W` and `iSize H` into the `SkyrimPrefs.ini` that Skyrim gets.
+
+- The profile and the shared file keep their own size, so "Leave as it is" brings it back. While Atrium sets another one, a size that the game or its launcher writes is not taken over.
+- A start never fails because of the size. Without a monitor, with a write-protected file or before Skyrim's launcher has made `SkyrimPrefs.ini`, the size stays and the log of Atrium says why.
+- SSE Display Tweaks replaces the size in memory, but only in a window or borderless. `tweaksSize` tells the page if its INI files in the profile do that. Atrium does not change them.
+
 ### Folders with names
 
 `folders.rs` makes folders for people in the library. Atrium never reads through them, so they can be deleted at any time and come back: after each new, renamed or deleted profile, and at every start.

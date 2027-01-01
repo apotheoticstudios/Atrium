@@ -6,6 +6,7 @@ use atrium_storage::{
     folders::Tidy,
     logs::{self, Level, Source},
     runs::Running,
+    screen::Screen,
     Failure, Target,
 };
 use serde::Serialize;
@@ -51,6 +52,7 @@ pub fn run(
     start: &Start,
     subject: &str,
     game: bool,
+    screen: Option<Screen>,
     target: Option<&Target>,
 ) -> Result<(), Failure> {
     let places = places(app);
@@ -62,7 +64,12 @@ pub fn run(
         ));
     }
     if let Some(target) = target.filter(|_| game && HANDS_OVER) {
-        store.hand_over(target, &places)?;
+        let monitor = || {
+            let size = *app.primary_monitor().ok()??.size();
+            Some([size.width, size.height])
+        };
+        let size = screen.and_then(|screen| screen.size(monitor));
+        store.hand_over(target, &places, size)?;
     }
     let program = start.real.as_ref().unwrap_or(&start.program);
     let running = store.begin_run(game, subject, program, target, &places)?;

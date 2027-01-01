@@ -268,6 +268,8 @@ fn no_webview_action_accepts_a_path_or_command_line() {
         r#"{"type":"setArguments","path":"/tmp","arguments":""}"#,
         r#"{"type":"runGame","skse":true,"arguments":"--unsafe"}"#,
         r#"{"type":"runGame","skse":true,"path":"/tmp"}"#,
+        r#"{"type":"runGame","skse":true,"screen":"--unsafe"}"#,
+        r#"{"type":"runGame","skse":true,"screen":{"own":["1","2"]}}"#,
         r#"{"type":"findTool","id":"abc","path":"/tmp"}"#,
         r#"{"type":"setUpTools","kinds":["pandora"],"path":"/tmp"}"#,
         r#"{"type":"import","group":"../saves"}"#,
@@ -278,6 +280,8 @@ fn no_webview_action_accepts_a_path_or_command_line() {
     // the question before a start shows them.
     for s in [
         r#"{"type":"runGame","skse":true}"#,
+        r#"{"type":"runGame","skse":true,"screen":"monitor"}"#,
+        r#"{"type":"runGame","skse":true,"screen":{"own":[2560,1440]}}"#,
         r#"{"type":"setArguments","id":"abc","arguments":"-SSE"}"#,
         r#"{"type":"renameTool","id":"abc","name":"LOOT"}"#,
         r#"{"type":"pinTool","id":"abc","pinned":true}"#,

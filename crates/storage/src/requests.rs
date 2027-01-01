@@ -202,6 +202,10 @@ pub enum Request {
         target: Target,
         changes: Vec<IniChange>,
     },
+    /// Whether SSE Display Tweaks has a size of its own, which can win over that of Atrium.
+    TweaksSize {
+        profile_id: String,
+    },
     ModSettings {
         target: Target,
     },
@@ -671,6 +675,7 @@ impl Store {
 
             Request::IniSettings { target } => json!(self.ini_settings(&target)?),
             Request::SetIni { target, changes } => json!(self.set_ini(&target, &changes)?),
+            Request::TweaksSize { profile_id } => json!(self.tweaks_size(&profile_id)?),
             Request::ModSettings { target } => {
                 json!(self.mod_settings(mod_settings::PROGRAM.find(), &target, places)?)
             }
