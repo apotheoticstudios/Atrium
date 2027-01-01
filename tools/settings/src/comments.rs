@@ -318,6 +318,10 @@ fn is_switch(id: &str, help: &str) -> bool {
     }
     let text = format!(" {} ", said.join(" "));
     let says = |all: &[&str]| all.iter().any(|one| text.contains(&format!(" {one} ")));
+    // As in `Light this many lamps. 0 disables`, `Its strength, 0 to 1` and `0 = off (0 - 3000)`.
+    if says(&["this many", "0 to 1"]) || limits(help, false).is_some_and(|all| all.max > 1.0) {
+        return false;
+    }
     // As in `How many seconds it stays (0 = off)`.
     if says(&SWITCHES) || (says(&OFF) || says_what_one_does(help)) && !is_counted(own) {
         return true;
@@ -1080,6 +1084,17 @@ mod tests {
                 true,
             ),
             ("LampCount:Main", "Turn this off at night", false),
+            (
+                "SampleLamps:Main",
+                "Light this many lamps. 0 disables.",
+                false,
+            ),
+            (
+                "LampShape:Main",
+                "How round it is, 0 to 1. 0 = a square",
+                false,
+            ),
+            ("LampStart:Main", "0 = off (0 - 3000)", false),
             ("iEnableLamps:Main", "", true),
             ("iShowLamps:Main", "", false),
             ("LampsToggle:Main", "", true),

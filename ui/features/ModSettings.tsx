@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
   type RefCallback,
+  type RefObject,
   type ComponentProps,
   type CSSProperties,
   type SyntheticEvent,
@@ -61,6 +62,9 @@ const LOG = 'changed-settings'
 const LATEST = 500
 /** How many changes the program gets at once. */
 const AT_ONCE = 100
+/** A page with more settings than this has its headlines at the left, but not hundreds of them. */
+const TALL = 40
+const MOST_HEADLINES = 30
 const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
 const HARM: Worst = { icon: 'warning', name: 'Its author warns about a value', color: 'warning' }
 const DAMAGED: Worst = {
@@ -297,13 +301,30 @@ export const helpOf = (setting: ModSetting) => {
   const lines = help.split('\n')
   const bare = (line: string) => line.replace(NUMBER, '$1')
   if (setting.kind === 'toggle')
-    return lines
-      .filter((line) => bare(line) === line || !OFF_ON.test(bare(line)))
-      .join('\n')
-      .replace(
-        /(^|[,;(]\s*)(?:\w+\s*=\s*)?([01])\s*[=:]\s+(?=\S)/gm,
-        (_, before, number) => before + (number === '1' ? 'On: ' : 'Off: '),
-      )
+    return (
+      lines
+        .filter((line) => bare(line) === line || !OFF_ON.test(bare(line)))
+        .join('\n')
+        .replace(
+          /(^|[,;(]\s*)(?:\w+\s*=\s*)?([01])\s*[=:]\s+(?=\S)/gm,
+          (_, before, number) => before + (number === '1' ? 'On: ' : 'Off: '),
+        )
+        // As in `1 holds it, 0 lets it go.`
+        .replace(
+          /(^|[.,;(:]\s+)([01]) (?=[a-z]+s\b)(?!turns it|(?:second|minute|hour|day|time|unit|frame)s)/gm,
+          (_, before, number) => before + (number === '1' ? 'On: ' : 'Off: '),
+        )
+        // As in `Set this to 0 if you have another lamp.`
+        .replace(
+          /\bset(?:t(ing))? (?:(?:this|it) )?to ([01])(?= (?:if|for|will|to(?! enable))\b)/gi,
+          (all, ing = '', number) =>
+            `${all[0] === 'S' ? 'T' : 't'}urn${ing} this ${number === '1' ? 'on' : 'off'}`,
+        )
+        .replace(
+          /\b(if|when) set to ([01])\b/gi,
+          (_, when, number) => `${when} ${number === '1' ? 'on' : 'off'}`,
+        )
+    )
   const names = (('names' in setting && setting.names) || []).map(([, name]) => letters(name))
   if (!names.length) return help
   const others = lines.filter((line) => letters(bare(line)) !== names.join(''))
@@ -403,11 +424,21 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
 /** The headline above a setting. Those of files are names too, as in `[SkillCaps\Alchemy]`. */
 export const groupOf = ({ group, place }: Pick<ModSetting, 'group' | 'place'>) => {
   if (place !== 'plugin') return plain(group)
-  const parts = / /.test(group) ? [group] : group.split(/[\\/.](?=[a-z])/i)
+  const parts = / /.test(group) ? [group] : group.split(/[\\/.:](?=[a-z])/i)
   // As `[HIDE]` or `[MODULE DATA]`, but not `[HUD]` or `[SKSE]`.
   const quiet = (part: string) =>
     /^(?!SKSE)[A-Z]{4,}( [A-Z]+)*$/.test(part) ? part[0] + part.slice(1).toLowerCase() : part
   return parts.map((title) => inCapitals(nameOf({ title: quiet(title), id: '' }))).join(' · ')
+}
+
+/** Those of a long page, each with what it is called there, as in `Overlays · Body`. */
+const headlinesOf = (settings: ModSetting[]) => {
+  const all = new Map<string, string>()
+  for (const title of settings.length > TALL ? settings.map(groupOf) : []) {
+    const first = title.split(' · ')[0]!
+    if (!all.has(first)) all.set(first, title)
+  }
+  return all.size > 2 && all.size <= MOST_HEADLINES ? [...all] : []
 }
 
 /** Saving goes on after its window was closed. By the ID of the profile. */
@@ -1025,6 +1056,7 @@ export function ModSettings({
 
   /** The lines at the left. The open one stays in sight with its pages, also when the search ends. */
   const rail = useRef<HTMLDivElement>(null)
+  const pane = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const line = rail.current?.querySelector('[aria-current=true]')
     // Of very many pages, the line itself counts.
@@ -1169,6 +1201,8 @@ export function ModSettings({
     ),
   )
   const isAlone = ({ id }: ModSetting) => !parts.has(small(id))
+  const shown = page?.settings.filter(isAlone) ?? []
+  const headlines = pages.length === 1 ? headlinesOf(shown) : []
   const sought = inside.trim().toLowerCase()
   /** What the searches find, or nothing without one. */
   const hits =
@@ -1666,6 +1700,16 @@ export function ModSettings({
                         ))}
                       </div>
                     )}
+                    {menu === open?.menu && !wanted && headlines.length > 0 && !menu.damaged && (
+                      <Headlines
+                        key={headlines.join()}
+                        of={plain(menu.title)}
+                        all={headlines}
+                        pane={pane}
+                        quiet={!!hits}
+                        show={() => flushSync(() => setInside(''))}
+                      />
+                    )}
                   </div>
                 ))}
               </div>
@@ -1712,6 +1756,7 @@ export function ModSettings({
         <section
           className="at-pane at-mcm"
           aria-label={title}
+          ref={pane}
           key={open ? open.menu.name + '\n' + (hits ? '' : pages.indexOf(page!)) : chosen}
         >
           {onChanged ? (
@@ -1930,7 +1975,7 @@ export function ModSettings({
                   </Settings>
                 ))
               ) : (
-                <Columns settings={page!.settings.filter(isAlone)} marked={counted}>
+                <Columns settings={shown} marked={counted}>
                   {(setting, game) => rowOf(open.menu, setting, { game })}
                 </Columns>
               )}
@@ -1962,6 +2007,64 @@ export function ModSettings({
         </section>
       </Told>
     </Bench>
+  )
+}
+
+/** How far below the top of a pane something is now. */
+const below = (pane: Element, one: Element) =>
+  one.getBoundingClientRect().top - pane.getBoundingClientRect().top
+
+/** The headlines of one long page, at the left. A press goes there. */
+function Headlines({
+  of,
+  all,
+  pane,
+  quiet,
+  show,
+}: {
+  of: string
+  all: [string, string][]
+  pane: RefObject<HTMLElement | null>
+  /** The page is not there now. */
+  quiet: boolean
+  show: () => void
+}) {
+  const [at, setAt] = useState(0)
+  const went = useRef(false)
+  const places = useCallback(() => {
+    const there = [...(pane.current?.querySelectorAll('.headline') ?? [])]
+    return all.map(([, title]) => there.find((one) => one.textContent === title))
+  }, [all, pane])
+  useEffect(() => {
+    const look = ({ target }: Event) => {
+      if (target !== pane.current) return
+      // The last ones cannot come to the top, so the press counts.
+      if (went.current) return void (went.current = false)
+      setAt(Math.max(0, places().filter((one) => one && below(pane.current!, one) < 60).length - 1))
+    }
+    document.addEventListener('scroll', look, true)
+    return () => document.removeEventListener('scroll', look, true)
+  }, [pane, places])
+  return (
+    <div className="pages" role="group" aria-label={'Headlines of ' + of}>
+      {all.map(([name], i) => (
+        <Tool
+          key={name}
+          pressed={at === i && !quiet}
+          onClick={() => {
+            show()
+            const [on, to] = [pane.current!, places()[i]]
+            const before = on.scrollTop
+            // With as much room above it as the first one has.
+            on.scrollTop = i && to ? before + below(on, to) - 16 : 0
+            went.current = on.scrollTop !== before
+            setAt(i)
+          }}
+        >
+          {name || 'Start'}
+        </Tool>
+      ))}
+    </div>
   )
 }
 

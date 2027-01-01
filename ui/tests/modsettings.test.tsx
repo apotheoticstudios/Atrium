@@ -1970,6 +1970,13 @@ test('a list of values and a switch do not say numbers', () => {
   expect(toggle('Smoke.\n1 = show a message')).toBe('Smoke.\nOn: show a message')
   expect(toggle('Smoke.\n0 = Disabled, 1 = Enabled.')).toBe('Smoke.')
   expect(toggle('0 = far (as before)\n1 = near')).toBe('Off: far (as before)\nOn: near')
+  expect(toggle('Near. 1 holds it, 0 lets go.')).toBe('Near. On: holds it, Off: lets go.')
+  expect(toggle('Set to 0 to see it. If set to 1, it is far.')).toBe(
+    'Turn this off to see it. If on, it is far.',
+  )
+  expect(toggle('Setting this to 1 will help, 1 seconds later.')).toBe(
+    'Turning this on will help, 1 seconds later.',
+  )
 })
 
 test('the arrows go through the mods, and Tab leaves them', async () => {
@@ -2379,6 +2386,53 @@ test('a long name goes on in the next line at one of its words', async () => {
   mods.mods = [{ ...mods.mods[0], title: 'SmoothCam' }]
   await open({ mods })
   expect(query('.at-logbar h2').innerHTML).toBe('Smooth<wbr>Cam')
+})
+
+test('a long page has its headlines at the left, and a press goes there', async () => {
+  const mods = structuredClone(MODS)
+  const place = 'plugin' as const
+  const some = (group: string) =>
+    [...Array(11).keys()].map((i) =>
+      own({ id: group + i, kind: 'toggle', title: 'Lamp' + i, group, place }),
+    )
+  const settings = ['Rain', 'Snow', 'Snow:Ice', 'Fog'].flatMap(some)
+  mods.mods = [{ ...mods.mods[0], pages: [{ title: '', settings }] }]
+  // Each headline is 500 below the one before. The page ends 700 below its start.
+  const real = Element.prototype.getBoundingClientRect
+  Element.prototype.getBoundingClientRect = function () {
+    const top = [...document.querySelectorAll('.headline')].indexOf(this)
+    return { top: top < 0 ? 0 : top * 500 - query('.at-mcm').scrollTop } as DOMRect
+  }
+  await open({ mods })
+  const now = () =>
+    [...document.querySelectorAll('.pages button')].map(
+      (one) => one.textContent + (one.getAttribute('aria-pressed') === 'true' ? ' *' : ''),
+    )
+  expect(now()).toEqual(['Rain *', 'Snow', 'Fog'])
+  const scroll = (to: number) =>
+    act(async () => {
+      query('.at-mcm').scrollTop = to
+      query('.at-mcm').dispatchEvent(new Event('scroll'))
+    })
+  await scroll(1100)
+  expect(now()).toEqual(['Rain', 'Snow *', 'Fog'])
+  await scroll(0)
+  await act(async () => button('Fog')!.click())
+  expect(query('.at-mcm').scrollTop).toBe(1484)
+  // The page is too short for it, but the press counts until somebody scrolls.
+  await scroll(700)
+  expect(now()).toEqual(['Rain', 'Snow', 'Fog *'])
+  await scroll(600)
+  expect(now()).toEqual(['Rain', 'Snow *', 'Fog'])
+  // From a search in the mod back to its page.
+  await type(labelled('Search this mod'), 'lamp 3')
+  expect(now()).toEqual(['Rain', 'Snow', 'Fog'])
+  await act(async () => button('Snow')!.click())
+  expect(query('.at-mcm').scrollTop).toBe(484)
+  expect(now()).toEqual(['Rain', 'Snow *', 'Fog'])
+  Element.prototype.getBoundingClientRect = real
+  await type(labelled('Search all settings'), 'lamp')
+  expect(now()).toEqual([])
 })
 
 test('the open mod is in sight with its pages when the search ends', async () => {
