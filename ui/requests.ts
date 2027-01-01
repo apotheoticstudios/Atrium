@@ -280,7 +280,9 @@ export type Answers = {
   neverChange: null
   /** The rules are also about those who can follow the player. */
   followersToo: null
-  /** Both of them at once, to take changes back. */
+  /** What somebody is, for the clothes and the looks. */
+  tagPeople: null
+  /** All of these at once, to take changes back. */
   setPeople: null
   /** Whether Skyrim only gets the saves of this profile. */
   ownSaves: boolean

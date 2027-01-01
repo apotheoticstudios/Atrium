@@ -929,9 +929,18 @@ pub fn of(game: &Game, person: &Person, said: Option<&Said>) -> Tags {
     }
 }
 
+const BY_YOU: &str = "is what you chose";
 fn by_you(id: &'static str) -> Tag {
-    let why = "is what you chose".to_owned();
+    let why = BY_YOU.to_owned();
     Tag { id, why }
+}
+
+/// The reason for something that follows from this work.
+fn because_of(work: &Tag) -> String {
+    match &*work.why {
+        BY_YOU => "has the work that you chose".to_owned(),
+        why => why.to_owned(),
+    }
 }
 
 /// The strongest sign for each.
@@ -961,7 +970,7 @@ fn standing(game: &Game, person: &Person, work: &[Tag], said: Option<&Said>) -> 
     let by_work = [("ruler", &RULERS[..]), ("rich", &RICH), ("poor", &POOR)];
     let by_work = by_work.into_iter().find_map(|(id, all)| {
         let tag = work.iter().find(|tag| all.contains(&tag.id))?;
-        let why = tag.why.clone();
+        let why = because_of(tag);
         Some(Tag { id, why })
     });
     let by_clothes = || {
@@ -1027,7 +1036,7 @@ fn fights(game: &Game, person: &Person, work: &[Tag]) -> Option<Tag> {
     if let Some(tag) = peaceful {
         let none = || Tag {
             id: "peaceful",
-            why: tag.why.clone(),
+            why: because_of(tag),
         };
         return Some(armor().unwrap_or_else(none));
     }

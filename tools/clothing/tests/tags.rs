@@ -248,7 +248,30 @@ fn a_rule_can_be_for_a_tag_and_the_user_knows_better() {
         "0x999~Gone.esp": {"work": "cook"},
     });
     assert_eq!(who("said", "cook", said.clone()), ["Bob"]);
-    assert_eq!(who("said-rich", "rich", said), ["Bob"]);
+    assert_eq!(who("said-rich", "rich", said.clone()), ["Bob"]);
+
+    // The list of everybody, and why somebody is what they are, know it too.
+    let folder = Folder::new("tags-said-to-all");
+    folder.plugins(&[("Skyrim.esm", world().bytes())]);
+    let file = folder.0.join("tags.json");
+    fs::write(&file, said.to_string()).unwrap();
+    let ask = |command: &str, name: Option<&str>| -> Value {
+        let mut program = Command::new(env!("CARGO_BIN_EXE_atrium-clothing"));
+        program.arg(command).arg(folder.data()).arg(folder.list());
+        let output = program.args(name).arg("--tags").arg(&file).output();
+        serde_json::from_slice(&output.unwrap().stdout).unwrap()
+    };
+    let tags = texts(&ask("choices", None)["npcs"], |npc| npc["tags"].to_string());
+    let [anton, bob] = [
+        r#"["common","nord"]"#,
+        r#"["cook","rich","nord","peaceful"]"#,
+    ];
+    assert_eq!(tags, [anton, bob]);
+    let why = &ask("why", Some("Bob"))[0];
+    assert_eq!(why["tags"]["work"][0]["why"], "is what you chose");
+    assert_eq!(why["tags"]["fights"]["why"], "has the work that you chose");
+    let names = why["all_tags"]["work"].as_array().unwrap();
+    assert!(names.contains(&json!(["cook", "Cooks"])));
     let (who, problems) = dressed("no-tag", world(), &rules("chef", json!({})));
     assert_eq!(who, [""; 0]);
     let text = "Rule \"R\": There is no tag with the name chef.";

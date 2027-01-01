@@ -6,7 +6,21 @@ export type Person = {
   name: string
   /** Nothing if the game decides it, as for many bandits, or if it does not matter. */
   woman?: boolean | null
+  /** What they are, such as `cook`, the work first. NPC looks does not say it. */
+  tags?: string[]
 }
+
+/** One thing that is known about somebody, and why, to go on after their name. */
+export type Tag = { id: string; why: string }
+/** The main work comes first. There is none if nothing says it. */
+export type Tags = { work: Tag[]; standing: Tag; origin?: Tag; fights?: Tag; old?: Tag }
+/** All tags that there are, with what people who have them are called, such as "Cooks". */
+export type TagNames = Record<
+  'work' | 'standing' | 'origin' | 'fights' | 'age',
+  [id: string, name: string][]
+>
+/** What the user knows better about somebody. Without a word it is as the program finds. */
+export type Said = { work?: string; standing?: string }
 
 /** Something that gives clothes to somebody. */
 export type Reason = {
@@ -27,6 +41,9 @@ export type Card = {
     night: Reason[]
     /** All of these add up. */
     pieces: Reason[]
+    tags?: Tags
+    /** To choose others. */
+    all_tags?: TagNames
   } | null
   /** Null without a list. */
   look: {
@@ -38,5 +55,6 @@ export type Card = {
   } | null
 }
 
-/** Which NPCs stay as they are, by their IDs, and whether the rules are also about followers. */
-export type People = { never: string[]; followers: boolean }
+/** Which NPCs stay as they are, by their IDs, whether the rules are also about followers, and what
+ * the user says that somebody is, by the IDs as well. */
+export type People = { never: string[]; followers: boolean; tags?: Record<string, Said> }

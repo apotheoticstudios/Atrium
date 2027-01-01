@@ -20,6 +20,12 @@ fn main() {
         args.drain(at..at + 2).next_back().unwrap()
     };
     let (over, colours) = (file("--over"), file("--colours"));
+    // What the user says, which the rules have too.
+    let tags = args.iter().position(|arg| arg == "--tags").map(|at| {
+        let file = args.drain(at..at + 2).next_back().unwrap();
+        serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+    });
+    let tags: Value = tags.unwrap_or_default();
     let over = fs::read_to_string(over).unwrap();
     let over = over.lines().map(|line| line.split_once('\t').unwrap());
     let over: HashMap<_, _> = over.collect();
@@ -53,15 +59,22 @@ fn main() {
                 main("simple", "Simple clothes"),
                 json!({ "id": "hats", "name": "Hats and hoods", "top": true }),
             ];
-            let styles = [json!({ "id": "elven", "name": "Elven", "of": ["light"] })];
+            let styles = [
+                json!({ "id": "elven", "name": "Elven", "of": ["light"], "for": "Only for cooks" }),
+            ];
             let group = |name| json!({ "name": name, "npcs": 2 });
             let npcs: Vec<_> = ["Guards", "Farmers"]
                 .iter()
                 .flat_map(|group| people(group))
+                .map(|mut one| {
+                    let (work, standing) = is(&one["id"], &tags);
+                    one["tags"] = json!([work, standing, "nord"]);
+                    one
+                })
                 .collect();
             json!({
                 "everyone": [rule("Guards"), rule("Farmers")],
-                "types": { "mains": mains, "styles": styles },
+                "types": { "mains": mains, "styles": styles, "tags": names() },
                 "groups": [group("Guards"), group("Farmers")],
                 "mods": active.iter().map(own).collect::<Vec<_>>(),
                 "npcs": npcs,
@@ -122,7 +135,17 @@ fn main() {
             });
             let mut day = Vec::from_iter(ours);
             day.push(rags);
-            json!([{ "id": id, "name": "First", "editor_id": "", "day": day, "night": [], "pieces": [] }])
+            let (work, standing) = is(&json!(id), &tags);
+            let tag = |id, why| json!({ "id": id, "why": why });
+            json!([{
+                "id": id, "name": "First", "editor_id": "", "day": day, "night": [], "pieces": [],
+                "tags": {
+                    "work": [tag(work, "wears \"Rags\"")],
+                    "standing": tag(standing, "has no sign of anything else"),
+                    "origin": tag("nord".into(), "has the race \"NordRace\"")
+                },
+                "all_tags": names()
+            }])
         }
         _ => exit(1),
     };
@@ -153,7 +176,11 @@ fn write(active: &[&str], list: &str, output: &Path) -> Value {
         }
     }
     for rule in &all {
-        let group = rule["who"]["groups"][0].as_str().unwrap();
+        // All of one tag are in one group here.
+        let group = match rule["who"]["tags"][0].as_str() {
+            Some("cook") => "Farmers",
+            _ => rule["who"]["groups"][0].as_str().unwrap(),
+        };
         let named = |name: &&&&str| rule["mods"] == json!(["*"]) || rule["mods"] == json!([name]);
         let mut gets: Vec<_> = mods.iter().filter(named).map(|name| **name).collect();
         gets.extend(
@@ -233,6 +260,26 @@ fn people(group: &str) -> [Value; 2] {
             "id": id(name), "other_records": [id(other)],
             "name": format!("{name} of the {group}"), "group": group, "wears": "Rags"
         })
+    })
+}
+
+/// The work and the standing of somebody.
+fn is(id: &Value, tags: &Value) -> (String, String) {
+    let id = id.as_str().unwrap();
+    let work = if id.contains("Guards") {
+        "guard"
+    } else {
+        "cook"
+    };
+    let said = |what: &str, found: &str| tags[id][what].as_str().unwrap_or(found).to_owned();
+    (said("work", work), said("standing", "common"))
+}
+
+fn names() -> Value {
+    json!({
+        "work": [["cook", "Cooks"], ["smith", "Smiths"], ["guard", "Guards"]],
+        "standing": [["rich", "Rich people"], ["common", "Common people"]],
+        "origin": [["nord", "Nords"]], "fights": [], "age": []
     })
 }
 

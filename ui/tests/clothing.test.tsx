@@ -40,13 +40,13 @@ const status = () => text('.at-bench :is(footer, .none) > [role=status]')
 /** What Tools says about it. */
 const state = () => text('.at-toollist [data-id]:has([aria-label="Edit NPC clothing"]) .status')
 const select = (label: string) => labelled<HTMLSelectElement>(label)
-/** What is in the list below this title, or of all people. */
+/** What is in the list below this title, or of all people, apart from their tags. */
 const lines = (title?: string) => {
   const parts = [...document.querySelectorAll('.at-pane .part')]
   const part = title && parts.find((part) => part.querySelector('h3')!.textContent === title)
   const all = part ? [...part.querySelectorAll('li')] : document.querySelectorAll('.people > li')
   return [...all].map((li) =>
-    [...li.querySelectorAll(':scope > :is(span, .at-link)')].map((child) =>
+    [...li.querySelectorAll(':scope > :is(span, .at-link):not(.tags)')].map((child) =>
       child.textContent!.trim(),
     ),
   )
@@ -2036,7 +2036,11 @@ test('a press on a name says who decides what somebody wears', async () => {
   await start()
   await press('Dress everyone')
   await until(() => status().startsWith('2 people'))
-  const card = () => text('[aria-label="About First of the Guards"]')
+  /** Apart from what they are. */
+  const card = () => {
+    const parts = document.querySelectorAll('[aria-label="About First of the Guards"] > *')
+    return [...parts].map((one) => (one.matches('.known') ? '' : one.textContent)).join('')
+  }
   const name = 'First of the Guards'
   await open('Guards')
   await press(name)
@@ -2053,6 +2057,68 @@ test('a press on a name says who decides what somebody wears', async () => {
   expect(card()).toBe(`Clothes${own}. Else Rags, their ownChoose clothesNever change${gets}`)
   await press(name)
   expect(document.querySelector('.card')).toBeNull()
+})
+
+test('somebody shows what they are and why, and the user can say it better', async () => {
+  await start()
+  await open('People')
+  const first = () => document.querySelector('.at-pane .people > li .tags')?.textContent
+  await find('guards')
+  await until(() => first() === 'Guard · Common · Nord')
+  await press('First of the Guards (Guards)')
+  const known = () =>
+    [...document.querySelectorAll('.card .known dd')].map((one) => one.lastChild!.textContent)
+  await until(() => known().length)
+  expect(known()).toEqual([
+    'Wears "Rags"',
+    'Has no sign of anything else',
+    'Nord, has the race "NordRace"',
+  ])
+  const work = () => select('Work of First of the Guards')
+  expect(work().selectedOptions[0]!.text).toBe('Automatic: Guard')
+  await type(work(), 'smith')
+  await until(() => first() === 'Smith · Common · Nord')
+  expect(work().value).toBe('smith')
+  expect(known()[0]).toMatch(/^You chose it/)
+  // It is in the profile, for each record of this person.
+  await type(select('Standing of First of the Guards'), 'rich')
+  await until(() => first() === 'Smith · Rich · Nord')
+  await type(work(), '')
+  await until(() => first() === 'Guard · Rich · Nord')
+  await press('Dress everyone')
+  await press('Undo changes')
+  await until(() => first() === 'Guard · Common · Nord')
+})
+
+test('the list of people can be of one tag, and all of them can get a choice', async () => {
+  await start()
+  await open('People')
+  const who = () => select('Which people')
+  await until(() => who())
+  expect([...who().options].map((one) => one.text)).toEqual([
+    ...['Everybody', 'Cooks (1)', 'Guards (1)', 'Common people (2)', 'Nords (2)'],
+  ])
+  await type(who(), 'cook')
+  expect(lines('Individual people').map(([name]) => name)).toEqual([
+    ...['First of the Farmers (Farmers)', 'Second of the Farmers (Farmers)'],
+  ])
+  await press('Choose clothes for all of them')
+  expect(text('.at-logbar h2')).toBe('Cooks')
+  // They are no group of General, so nothing can turn them off there.
+  expect(document.querySelector('.at-logbar [role=switch]')).toBeNull()
+  expect(chosen('Clothes for Cooks')).toEqual(['As everywhere'])
+  await choose('Clothes for Cooks', 'Fine clothes')
+  await until(() => status().startsWith('1 person'))
+  const rule = { name: 'Cooks', who: { tags: ['cook'] }, mods: ['*'], kinds: ['fine'] }
+  await press('Save and deploy')
+  await until(() => status().endsWith('it is saved.'))
+  const list = JSON.parse(readFileSync(data('Atrium clothing.json'), 'utf8')) as { rules: object }
+  expect(list.rules).toEqual([rule])
+  await run()
+  await until(() => status().endsWith('it is saved.'))
+  await open('Cooks')
+  await choose('Clothes for Cooks', 'As everywhere')
+  await until(() => status().startsWith('Everybody gets their own'))
 })
 
 /** A mod with clothes of several types, for the sliders. */
@@ -2250,7 +2316,12 @@ test('all clothes stand by their types, to find one and to say what it is', asyn
     unsorted: { 'it is one of a kind': [{ id: '0x2~Odds.esp', name: 'Thing' }] },
     creatures: [{ id: '0x3~Odds.esp', name: 'Wing' }],
   }
-  const sent = await made(() => ({ ...RACK, mods: [...RACK.mods, odds] }))
+  const styles = TYPES.styles.map((one) => ({
+    ...one,
+    for: one.id === 'elven' ? 'Only for cooks' : undefined,
+  }))
+  const types = { ...TYPES, styles }
+  const sent = await made(() => ({ ...RACK, types, mods: [...RACK.mods, odds] }))
   const label = 'Types to see'
   const heads = () =>
     [...document.querySelectorAll('.at-pane h3')].slice(1).map(({ textContent }) => textContent)
@@ -2280,6 +2351,9 @@ test('all clothes stand by their types, to find one and to say what it is', asyn
   await choose(below, 'Elven')
   expect(heads()).toEqual(['Light armor · Elven'])
   expect(chosen(label)).toEqual(['Light armor'])
+  // It says who gets this type by itself.
+  expect(text('.at-pane .part:last-child > header')).toContain('Only for cooks')
+  expect(choices('Light armor · Elven')[0]).toContain('Only for cooks')
   // What somebody says that it is moves it there.
   await type(select('Type of Leaf 1'), 'light')
   expect(choices(below)).toEqual(['All light armor8', 'Elven2', 'Skimpy1'])

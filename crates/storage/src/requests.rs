@@ -18,7 +18,7 @@ use crate::{
     organize::{ModEdit, Section},
     outfits,
     path_key::plain_path,
-    people::People,
+    people::{People, Said},
     report::{self, Part},
     runs::{Capture, Places, Seen, Verdict},
     saves,
@@ -332,7 +332,13 @@ pub enum Request {
         profile_id: String,
         on: bool,
     },
-    /// Both of them at once, to take changes back.
+    /// What somebody is, by all their records, if the user knows it better than the programs.
+    TagPeople {
+        profile_id: String,
+        ids: Vec<String>,
+        said: Said,
+    },
+    /// All of these at once, to take changes back.
     SetPeople {
         profile_id: String,
         people: People,
@@ -779,6 +785,11 @@ impl Store {
             Request::FollowersToo { profile_id, on } => {
                 json!(self.followers_too(&profile_id, on)?)
             }
+            Request::TagPeople {
+                profile_id,
+                ids,
+                said,
+            } => json!(self.tag_people(&profile_id, &ids, said)?),
             Request::SetPeople { profile_id, people } => {
                 json!(self.keep_people(&profile_id, &people)?)
             }

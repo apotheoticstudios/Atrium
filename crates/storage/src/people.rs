@@ -7,7 +7,13 @@ use crate::{
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeSet, fs, path::PathBuf, process::Command, thread};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::PathBuf,
+    process::Command,
+    thread,
+};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -16,6 +22,19 @@ pub struct People {
     pub never: BTreeSet<String>,
     /// Whether the rules are also about those who can follow the player.
     followers: bool,
+    /// What the user knows better about somebody, by each of their records.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub tags: BTreeMap<String, Said>,
+}
+
+/// The words are those of the program for clothing, like `cook` and `rich`. None is as it finds.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Said {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    work: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    standing: Option<String>,
 }
 
 /// The mods with a list, by what they are made for.
@@ -133,6 +152,18 @@ impl Store {
         self.keep_people(profile_id, &people)
     }
 
+    /// What this person is, by all their records. Without any word it is as the program finds.
+    pub(crate) fn tag_people(&self, profile_id: &str, ids: &[String], said: Said) -> Result<()> {
+        let mut people = self.people(profile_id)?;
+        people.tags.retain(|id, _| !ids.contains(id));
+        if said != Said::default() {
+            people
+                .tags
+                .extend(ids.iter().map(|id| (id.clone(), said.clone())));
+        }
+        self.keep_people(profile_id, &people)
+    }
+
     pub(crate) fn keep_people(&self, profile_id: &str, people: &People) -> Result<()> {
         let text = serde_json::to_string(people).expect("only texts and a switch");
         let sql = "INSERT INTO people VALUES(?1,?2)
@@ -150,10 +181,14 @@ fn before(now: &People, lists: Vec<(&str, People)>, subject: &str) -> Option<Peo
     (!is_saved && all != *now).then(|| own.unwrap_or(all))
 }
 
-/// Whoever is left alone in one of the lists stays so. Followers are only in if no list says no.
+/// Whoever is left alone in one of the lists stays so. Followers are only in if no list says no. What
+/// the first list says about somebody counts.
 fn joined(lists: Vec<(&str, People)>) -> People {
+    let tags = lists.iter().rev();
+    let tags = tags.flat_map(|(_, list)| list.tags.clone());
     People {
         followers: !lists.is_empty() && lists.iter().all(|(_, list)| list.followers),
+        tags: tags.collect(),
         never: lists.into_iter().flat_map(|(_, list)| list.never).collect(),
     }
 }
@@ -162,7 +197,12 @@ fn joined(lists: Vec<(&str, People)>) -> People {
 fn the_more_careful_list_wins() {
     let list = |id: &str, followers| {
         let never = [id.to_owned()].into();
-        ("", People { never, followers })
+        let people = People {
+            never,
+            followers,
+            ..People::default()
+        };
+        ("", people)
     };
     let all = |of: Vec<_>| {
         let all = joined(of);
@@ -182,6 +222,7 @@ fn undo_takes_back_only_what_no_tool_has_saved() {
     let of = |ids: &[&str], followers| People {
         never: ids.iter().map(|id| id.to_string()).collect(),
         followers,
+        ..People::default()
     };
     let (none, one, two) = (of(&[], false), of(&["a"], false), of(&["a", "b"], true));
     let lists = || vec![("clothes", one.clone()), ("looks", none.clone())];
@@ -196,4 +237,24 @@ fn undo_takes_back_only_what_no_tool_has_saved() {
     );
     assert_eq!(before(&two, vec![], "clothes"), Some(none.clone()));
     assert_eq!(before(&none, vec![], "clothes"), None);
+}
+
+#[test]
+fn a_correction_is_in_both_lists_and_one_from_before_still_loads() {
+    let said = |work: &str| Said {
+        work: Some(work.into()),
+        standing: None,
+    };
+    let list = |work: &str| People {
+        tags: [("a".to_owned(), said(work))].into(),
+        ..People::default()
+    };
+    let all = joined(vec![("clothes", list("cook")), ("looks", list("smith"))]);
+    assert_eq!(all.tags["a"], said("cook"));
+    let text = serde_json::to_string(&all).unwrap();
+    assert!(text.ends_with(r#""tags":{"a":{"work":"cook"}}}"#), "{text}");
+    // Without any, it is the same record as before there were any.
+    let old = r#"{"never":["a"],"followers":true}"#;
+    let people: People = serde_json::from_str(old).unwrap();
+    assert_eq!(serde_json::to_string(&people).unwrap(), old);
 }

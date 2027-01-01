@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import type { Clothing, ClothingRules } from '../clothing'
 import { useKept } from '../kept'
 import type { Looks, LooksPlayed as Played, LooksRules, Sex } from '../looks'
-import type { People } from '../people'
+import type { People, Said } from '../people'
 import type { Desk, MadeMod } from '../requests'
 import type { Target } from '../types'
 import { failure } from './failure'
@@ -198,7 +198,7 @@ function useCraft<
   /** Keeps something that Atrium adds to the rules itself, so the program has to look again. The
    * window already shows it while that goes on. */
   async function tell(
-    what: 'neverChange' | 'followersToo' | 'setPeople',
+    what: 'neverChange' | 'followersToo' | 'tagPeople' | 'setPeople',
     of: object,
     next: (people: People) => People,
   ) {
@@ -270,12 +270,18 @@ function useCraft<
     /** What the window still knows about this profile when it opens again. At first it is this. */
     memory: <Past extends object>(first: Past) => (memory.current[profile!] ??= first) as Past,
     neverChange: (ids: string[], on: boolean) =>
-      void tell('neverChange', { ids, on }, ({ never, followers }) => {
-        const others = never.filter((id) => !ids.includes(id))
-        return { never: on ? [...others, ...ids] : others, followers }
+      void tell('neverChange', { ids, on }, (now) => {
+        const others = now.never.filter((id) => !ids.includes(id))
+        return { ...now, never: on ? [...others, ...ids] : others }
       }),
     followersToo: (on: boolean) =>
-      void tell('followersToo', { on }, ({ never }) => ({ never, followers: on })),
+      void tell('followersToo', { on }, (now) => ({ ...now, followers: on })),
+    tagPeople: (ids: string[], said: Said) =>
+      void tell('tagPeople', { ids, said }, (now) => {
+        const others = Object.entries(now.tags ?? {}).filter(([id]) => !ids.includes(id))
+        const own = same(said, {}) ? [] : ids.map((id) => [id, said] as const)
+        return { ...now, tags: Object.fromEntries([...others, ...own]) }
+      }),
     /** Who decides the clothes, the shape and so on of somebody. */
     person: (id: string) => desk!.ask('person', { target: { id: profile!, revision: 0 }, id }),
     pictures: (things: string[]) =>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Card, Person, Reason } from '../people'
+import type { Card, People as Choices, Person, Reason, Said, Tag, TagNames, Tags } from '../people'
 import { Arrow, type IconName } from '../icons'
-import { Find, Part } from './Bench'
+import { Find, Part, Select } from './Bench'
 import { Track } from './Downloads'
 import { people, same, type Mirror, type Wardrobe } from './dress'
 import { failure } from './failure'
@@ -14,9 +14,27 @@ import { isFound, list, moment } from './words'
 const MOST = 100
 /** How many different things a card names. */
 const FEW = 12
+/** Without `tagPeople` nobody can say there what somebody is. */
 type Craft = Pick<Wardrobe | Mirror, 'saving' | 'neverChange' | 'person'> & {
-  is: { needed: boolean; people: { never: string[] } }
+  tagPeople?: Wardrobe['tagPeople']
+  is: { needed: boolean; people: Choices }
 }
+/** What one person is called who has a tag, if it is not the ID of it. */
+const ONE_WITH: Record<string, string> = {
+  hostler: 'Stable hand',
+  alikr: "Alik'r",
+  reach: 'From the Reach',
+  'dark-elf': 'Dark Elf',
+  'high-elf': 'High Elf',
+  'wood-elf': 'Wood Elf',
+  'snow-elf': 'Snow Elf',
+  magic: 'Fights with magic',
+  bow: 'Archer',
+  stealth: 'Sneaks',
+  heavy: 'Heavy armor',
+  light: 'Light armor',
+}
+export const tagged = (id: string) => ONE_WITH[id] ?? begin(id.replace('-', ' '))
 
 /** One thing that somebody gets, with the ID that a picture is of. If it has several pieces, `parts`
  * says what they are, such as "Shoes: Fur Boots". */
@@ -318,8 +336,8 @@ function named(lines: Line[], query: string) {
     else all.set(line[1], [line])
   }
   const wanted = query.trim()
-  const words = ([, name, more, things = []]: Line) =>
-    [name, more, ...things.flatMap(({ parts = [] }) => parts)].join(' ')
+  const words = ([{ tags = [] }, name, more, things = []]: Line) =>
+    [name, more, ...tags.map(tagged), ...things.flatMap(({ parts = [] }) => parts)].join(' ')
   return [...all].filter(([, all]) => all.some((line) => isFound(words(line), wanted)))
 }
 /** Those whom a search finds: single people, and those who share their name with others. */
@@ -363,7 +381,8 @@ export function Everybody({
   give,
   other,
   show,
-  craft: { is, saving, neverChange, person },
+  names,
+  craft: { is, saving, neverChange, tagPeople, person },
 }: {
   lines: Line[]
   query: string
@@ -377,6 +396,8 @@ export function Everybody({
   other?: { is: (id: string) => boolean; go: (ids: string[]) => void }
   /** Where a thing with this name can be changed for everybody. */
   show?: { is: (name: string) => boolean; go: (name: string) => void }
+  /** All that people can be. */
+  names?: TagNames
   craft: Craft
 }) {
   const [card, setCard] = useState<{ id: string; is?: Card; error?: string }>()
@@ -434,6 +455,11 @@ export function Everybody({
             const woman = sexOf(all.map(([one]) => one))
             const [, , more, things = []] = all[0]!
             const shown = many || things.length > (pictures ? 0 : 1)
+            // What all of them are.
+            const [tags, ...others] = all.map(([{ tags = [] }]) => tags)
+            const shared = tags!.filter((tag) => others.every((some) => some.includes(tag)))
+            const choices = names ?? own?.is?.clothes?.all_tags
+            const said = ids(all).flatMap((id) => is.people.tags?.[id] ?? [])[0]
             return (
               <li key={name}>
                 <button
@@ -454,6 +480,9 @@ export function Everybody({
                         ? 'Own choice, one of these: '
                         : 'One of these, by your list: ') + few(things.map(({ name }) => name))}
                 </span>
+                {shared.length > 0 && (
+                  <span className="tags t-small muted">{shared.map(tagged).join(' · ')}</span>
+                )}
                 {(stays || many) && (
                   <span className={'t-small' + (stays ? '' : ' muted')}>
                     {stays ? 'Never change' + (many ? '' : 's') : people(size)}
@@ -475,6 +504,16 @@ export function Everybody({
                         <p role="status">{own.error ?? 'Looking at who decides it'}</p>
                         {!own.error && <Track name="Progress" at={undefined} />}
                       </>
+                    )}
+                    {choices && tagPeople && !own.error && (many || own.is) && (
+                      <Known
+                        name={one.name}
+                        names={choices}
+                        found={own.is?.clothes?.tags ?? shared}
+                        said={said}
+                        disabled={saving}
+                        set={(said) => tagPeople(ids(all), said)}
+                      />
                     )}
                     <div className="row">
                       {other?.is(one.id) && !many && !stays && !own.error && (
@@ -575,6 +614,84 @@ export function Everybody({
     </>
   )
 }
+
+/** What somebody is and why, and what the user can say better. It counts in both tools. */
+function Known({
+  name,
+  names,
+  found,
+  said = {},
+  disabled,
+  set,
+}: {
+  name: string
+  names: TagNames
+  /** For several people it is only what all of them are. */
+  found: Tags | string[]
+  said?: Said
+  disabled: boolean
+  set: (said: Said) => void
+}) {
+  const own = Array.isArray(found) ? undefined : found
+  const tags = own
+    ? { work: own.work, standing: [own.standing] }
+    : { work: pick(names.work), standing: pick(names.standing) }
+  function pick(some: [string, string][]): Tag[] {
+    return some.flatMap(([id]) => ((found as string[]).includes(id) ? [{ id, why: '' }] : []))
+  }
+  const why = ({ id, why }: Tag) => `${tagged(id)}, ${why}`
+  const choose = (what: keyof Said, title: string, none: [string, string][]) => {
+    const { [what]: now, ...others } = said
+    const all = tags[what]
+    const auto = all.map(({ id }) => tagged(id)).join(', ')
+    const choices = names[what].map(([id]): [string, string] => [id, tagged(id)])
+    return (
+      <div>
+        <dt className="muted">{title}</dt>
+        <dd>
+          <Select
+            label={`${title} of ${name}`}
+            value={now ?? ''}
+            all={[
+              ['', now || !auto ? 'Automatic' : `Automatic: ${auto}`],
+              ...none,
+              ...choices.sort(([, a], [, b]) => a.localeCompare(b)),
+            ]}
+            disabled={disabled}
+            set={(id) => set(id ? { ...others, [what]: id } : others)}
+          />
+          <span className="muted">
+            {now
+              ? 'You chose it'
+              : own &&
+                (all.map(all.length > 1 ? why : ({ why }) => begin(why)).join('. ') || NO_WORK)}
+          </span>
+        </dd>
+      </div>
+    )
+  }
+  const more: [string, Tag?][] = [
+    ['From', own?.origin],
+    ['Fights', own?.fights],
+    ['Age', own?.old],
+  ]
+  return (
+    <dl className="known">
+      {choose('work', 'Work', [['none', 'No special work']])}
+      {choose('standing', 'Standing', [])}
+      {more.map(
+        ([title, tag]) =>
+          tag && (
+            <div key={title}>
+              <dt className="muted">{title}</dt>
+              <dd>{why(tag)}</dd>
+            </div>
+          ),
+      )}
+    </dl>
+  )
+}
+const NO_WORK = 'Nothing says what they do'
 
 /** The button below a list that goes on. */
 export const ShowMore = ({ left, go }: { left: number; go: () => void }) =>

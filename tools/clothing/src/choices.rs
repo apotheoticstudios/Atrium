@@ -8,8 +8,9 @@ use crate::rules::{
     Given, Groups, Named, Others, can_give, given, in_parallel, is_no_piece, is_placeholder,
     is_somebody, is_unfit, named,
 };
+use crate::suits;
+use crate::tags::{self, Said};
 use crate::types::{MAINS, ON_TOP, OWNERS, STYLES, part_of};
-use crate::{suits, tags};
 use atrium_plugins::{Armor, Game, Id, Race};
 use serde::Serialize;
 use serde_json::Value;
@@ -289,7 +290,8 @@ pub fn wears<'a>(
 }
 
 /// Only what fits an adult: no outfits for children, and no factions with nobody to dress.
-pub fn choices(game: &Game, others: &Others) -> Choices {
+/// `said` is what the user has said about people.
+pub fn choices(game: &Game, others: &Others, said: &HashMap<Id, Said>) -> Choices {
     let adults: Adults = game.adults().map(|npc| (npc.id, npc)).collect();
     let groups = Groups::new(game);
     let kinds = Kinds::read(game, &BTreeMap::new());
@@ -331,7 +333,7 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
                     group,
                     town,
                     wears: person.outfit().map(|outfit| named(game, outfit).name),
-                    tags: tags::of(game, &person, None)
+                    tags: tags::of(game, &person, said.get(&npc.id))
                         .all()
                         .map(|tag| tag.id)
                         .collect(),

@@ -2,10 +2,10 @@
 use crate::person::{Adults, Fits, Person, same};
 use crate::rules::{Given, Named, Others, by_skypatcher, by_spid, named, sources};
 use crate::spid::What;
-use crate::tags::{self, Tags};
+use crate::tags::{self, Names, Said, Tags};
 use atrium_plugins::{Game, Id};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Serialize)]
 pub struct Why {
@@ -14,6 +14,8 @@ pub struct Why {
     editor_id: String,
     /// What they are, and what says so.
     tags: Tags,
+    /// All that there are, to choose others.
+    all_tags: Names,
     /// The first one that is sure counts. Those before it win in some games or places.
     day: Vec<Reason>,
     /// The same for the night. Empty if no mod gives something for it.
@@ -33,7 +35,13 @@ struct Reason {
 }
 
 /// `name` is an ID, an EditorID, or the name that the game shows. Many can have the same one.
-pub fn why(game: &Game, others: &Others, name: &str) -> Result<Vec<Why>, String> {
+/// `said` is what the user has said about people.
+pub fn why(
+    game: &Game,
+    others: &Others,
+    name: &str,
+    said: &HashMap<Id, Said>,
+) -> Result<Vec<Why>, String> {
     let adults: Adults = game.adults().map(|npc| (npc.id, npc)).collect();
     let person = |npc| Person::new(game, &adults, npc, None);
     let mut found: Vec<_> = match game.find(name).and_then(|id| adults.get(&id)) {
@@ -51,11 +59,17 @@ pub fn why(game: &Game, others: &Others, name: &str) -> Result<Vec<Why>, String>
     found.sort_by_key(|person| person.npc.id);
     let all = found.into_iter();
     Ok(all
-        .map(|person| of(game, &adults, others, person))
+        .map(|person| of(game, &adults, others, person, said))
         .collect())
 }
 
-fn of(game: &Game, adults: &Adults, others: &Others, mut person: Person) -> Why {
+fn of(
+    game: &Game,
+    adults: &Adults,
+    others: &Others,
+    mut person: Person,
+    said: &HashMap<Id, Said>,
+) -> Why {
     let sources = sources(game, adults, &person);
     // Of SkyPatcher the last line counts, because each one changes the NPC again.
     let mut skypatcher = by_skypatcher(game, others, &person, &sources);
@@ -102,7 +116,8 @@ fn of(game: &Game, adults: &Adults, others: &Others, mut person: Person) -> Why 
             name: person.name().into(),
         },
         editor_id: person.npc.editor_id.clone(),
-        tags: tags::of(game, &person, None),
+        tags: tags::of(game, &person, said.get(&person.npc.id)),
+        all_tags: tags::names(),
         day: first(What::Outfit),
         night: first(What::Sleep),
         pieces: spid

@@ -1,4 +1,4 @@
-import type { People, Person } from './people'
+import type { People, Person, TagNames } from './people'
 
 /** A type of clothes: its category, then `skimpy` if it is that, then the subtype, as in `robes`,
  * `robes/mage` or `light/skimpy/elven`. `skimpy` alone is all skimpy ones. */
@@ -10,12 +10,14 @@ export type ClothingTypes = {
   /** The subtypes, with the categories that have them, the older one that each is a part of, and
    * who gets it by itself, such as "Only for cooks". */
   styles: { id: string; name: string; of: string[]; in?: string; for?: string }[]
+  /** What people can be. */
+  tags?: TagNames
 }
 /** The first rule that is about somebody counts. */
 export type ClothingRule = {
   name: string
   /** Rules that only name people come before all others. */
-  who: { groups?: string[]; npcs?: string[] }
+  who: { groups?: string[]; npcs?: string[]; tags?: string[] }
   except?: { groups?: string[] }
   /** `*` is all mods with clothes that nobody wears yet. */
   mods: string[]

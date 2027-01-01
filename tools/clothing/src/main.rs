@@ -36,7 +36,7 @@ use general::General;
 use kinds::Kinds;
 use rules::{Others, Rules, plan};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
@@ -57,6 +57,8 @@ atrium-clothing played  <po3_SpellPerkItemDistributor.log>
 --over <file>  Files that are not deployed yet and count instead of those in Data, for `choices`,
                `names`, `why`, `plan`, `write`, `picture` and `model`. Each line has the path in
                Data, a tab, and where the file is, or nothing if it will be gone.
+--tags <file>  What the user says about the work and the standing of people, for `choices` and `why`. It
+               is the same as `people.tags` in the rules.
 --colours <file>  Where `plan` and `write` keep the colours of clothes that they combine, and how much
                clothes cover, so that the next time is faster. It need not be there.
 
@@ -109,6 +111,7 @@ fn run(args: &[&str]) -> Result<String, String> {
         Some(at) => Ok(args.drain(at..at + 2).next_back()),
     };
     let (over, colours) = (file("--over")?, file("--colours")?);
+    let corrections = file("--tags")?.map(Path::new);
     if let ["picture", data, plugins, things @ .., output] = &*args
         && !things.is_empty()
     {
@@ -166,11 +169,27 @@ fn run(args: &[&str]) -> Result<String, String> {
             shares: spid::shares(game, &data).map_err(error(&data.folder))?,
         })
     };
-    if why {
-        return json(&why::why(&game, &others(&game)?, args[3])?);
-    }
+    let said = |corrections: &tags::Corrections| match corrections.is_empty() {
+        true => HashMap::new(),
+        false => {
+            let records = person::several_records(&game, game.adults());
+            tags::said(&game, corrections, &records)
+        }
+    };
     let Some(rules) = rules.map(Path::new) else {
-        return json(&choices::choices(&game, &others(&game)?));
+        let corrections = match corrections {
+            Some(file) => {
+                let text = fs::read_to_string(file).map_err(error(file))?;
+                let wrong = |e| format!("{}: {e}", file.display());
+                serde_json::from_str(&text).map_err(wrong)?
+            }
+            None => tags::Corrections::new(),
+        };
+        let (said, others) = (said(&corrections), others(&game)?);
+        return match why {
+            true => json(&why::why(&game, &others, args[3], &said)?),
+            false => json(&choices::choices(&game, &others, &said)),
+        };
     };
     let text = fs::read_to_string(rules).map_err(error(rules))?;
     // Atrium offers to clear the list only for a failure that starts with its place.
@@ -193,10 +212,7 @@ fn run(args: &[&str]) -> Result<String, String> {
     kinds.turns = turns
         .filter_map(|(id, turn)| Some((game.find(id)?, *turn)))
         .collect();
-    if !rules.people.tags.is_empty() {
-        let records = person::several_records(&game, game.adults());
-        kinds.said = tags::said(&game, &rules.people.tags, &records);
-    }
+    kinds.said = said(&rules.people.tags);
     let rules = everyone::expand(&game, rules, &others, &kinds, &mut problems);
     let colours = colours.map(Path::new);
     if rules.covered {

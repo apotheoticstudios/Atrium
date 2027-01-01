@@ -48,6 +48,8 @@ pub(crate) const SUBJECT: &str = "Clothing";
 pub(crate) const LIST: &str = "Atrium clothing.json";
 /// The files that are not deployed yet.
 pub(crate) const OVER: &str = "over.txt";
+/// What the user says about people.
+const TAGS: &str = "tags.json";
 /// Pictures of clothes and tattoos, in the library. Each has a name of its own that never means another one.
 const PICTURES: &str = "pictures";
 /// More of them than a window ever shows at once. They need about 100 MB.
@@ -148,6 +150,9 @@ struct Adult {
     /// The outfit that they wear without any rules.
     #[serde(default)]
     wears: Option<String>,
+    /// What they are, like `cook`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
     /// The game makes others from this one, and nobody meets it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     placeholder: bool,
@@ -643,6 +648,12 @@ impl Store {
         if helper.file == PROGRAM.file {
             // Reading the textures of hundreds of clothes can take a minute, so it does that once.
             lists.push(("--colours", self.1.join(PICTURES).join("colours.json")));
+            let tags = self.people(&target.id)?.tags;
+            if !tags.is_empty() {
+                let text = serde_json::to_vec(&tags).map_err(|e| PROGRAM.failed(e.to_string()))?;
+                fs::write(folder.path().join(TAGS), text)?;
+                lists.push(("--tags", TAGS.into()));
+            }
         }
         Ok(Ready {
             helper,
@@ -1146,6 +1157,44 @@ mod tests {
         assert_eq!(now["people_before"], Value::Null);
         world.store.0.execute("DELETE FROM people", []).unwrap();
         assert_eq!(ask(&mut world, &guards).unwrap()["people"], people);
+    }
+
+    #[test]
+    fn what_the_user_says_about_somebody_counts_in_every_answer() {
+        let mut world = world();
+        let guards = rules(&["Guards"], json!({}));
+        keep(&mut world, &guards).unwrap();
+        deploy(&mut world);
+        let id = world.target().id;
+        let first = ["0xFirst~Guards.esp", "0xSecond~Guards.esp"].map(String::from);
+        let tags = |world: &mut World| ask(world, &guards).unwrap()["npcs"][0]["tags"].clone();
+        assert_eq!(tags(&mut world), json!(["guard", "common", "nord"]));
+        let say = |world: &mut World, said: Value| {
+            let said = serde_json::from_value(said).unwrap();
+            world.store.tag_people(&id, &first, said).unwrap();
+        };
+        say(&mut world, json!({ "work": "smith" }));
+        assert_eq!(tags(&mut world), json!(["smith", "common", "nord"]));
+        let card = |world: &mut World| {
+            let target = world.target();
+            let card = world.store.person(stand_in(), None, &target, &first[0]);
+            json!(card.unwrap())["clothes"]["tags"]["work"][0]["id"].clone()
+        };
+        assert_eq!(card(&mut world), "smith");
+
+        // Each record of this person has it, also in the list for the game.
+        assert_eq!(ask(&mut world, &guards).unwrap()["needed"], true);
+        keep(&mut world, &guards).unwrap();
+        deploy(&mut world);
+        let list: Value =
+            serde_json::from_slice(&fs::read(data(&world).join(LIST)).unwrap()).unwrap();
+        let smith = json!({ "work": "smith" });
+        let both = json!({ &first[0]: smith, &first[1]: smith });
+        assert_eq!(list["people"]["tags"], both);
+        // Without a word it is as before.
+        say(&mut world, json!({}));
+        assert_eq!(tags(&mut world), json!(["guard", "common", "nord"]));
+        assert_eq!(card(&mut world), "guard");
     }
 
     #[test]
