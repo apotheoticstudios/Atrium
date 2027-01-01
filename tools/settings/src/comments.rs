@@ -132,7 +132,10 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
                 (*kind, *value) = (Kind::key(true, Form::One), key.into());
                 return;
             }
-        } else if is_key(id, help, code) || seems_key(id, help, code, self::code(&text).is_some()) {
+        } else if is_key(id, help, code)
+            || seems_key(id, help, code, self::code(&text).is_some())
+            || windows == Some(false) && starts_as_key(id, code)
+        {
             let is_sure = is_key(id, help, code) || windows == Some(false);
             (*kind, *value) = (Kind::KEY, code.into());
             if !is_sure {
@@ -164,6 +167,10 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
     }
     if let (Kind::Text, Some(now)) = (&*kind, value.as_str()) {
         look.words = choices(help, now);
+        let is_level = words(own_name(id)).concat().ends_with("loglevel") && LEVELS.contains(&now);
+        if look.words.is_empty() && is_level {
+            look.words = LEVELS.map(str::to_owned).to_vec();
+        }
     }
     if let Kind::Number { names, limits, .. } = kind {
         *names = self::names(&said);
@@ -329,8 +336,12 @@ fn is_switch(id: &str, help: &str) -> bool {
             .flatten()
             .any(|word| words.contains(&&**word))
     };
-    // As in `EnableLamp`, or in `ShowLamps` if nothing says that it counts something.
+    // As in `EnableLamp` and `LampToggle`, or in `ShowLamps` if nothing says that it counts something.
     ends(&["enable", "enabled", "disable", "disabled"])
+        || without_kind(own)
+            .first()
+            .is_some_and(|word| ["enable", "disable"].contains(&&**word))
+        || own.len() > 1 && own.last().is_some_and(|word| word == "toggle")
         || own.first().is_some_and(|word| VERBS.contains(&&**word))
             && own.len() > 1
             && !is_counted(own)
@@ -383,6 +394,9 @@ fn has_digit(words: &[String]) -> bool {
         .iter()
         .any(|word| word.starts_with(|c: char| c.is_ascii_digit()))
 }
+
+/// What the library spdlog, which most plugins use, knows as `LogLevel`.
+const LEVELS: [&str; 7] = ["trace", "debug", "info", "warn", "error", "critical", "off"];
 
 /// What a text says of a number that is only 0 or 1.
 const SWITCHES: [&str; 12] = [
@@ -504,24 +518,55 @@ fn is_key(id: &str, help: &str, code: i64) -> bool {
         && !help.contains("virtual")
 }
 
+/// As `iKeyNextLamp` in a file that says that it has scan codes.
+fn starts_as_key(id: &str, code: i64) -> bool {
+    let words = words(own_name(id));
+    let words = without_kind(&words);
+    let is_named = words.len() > 1 && words[0] == "key" && !is_counted(&words[1..]);
+    is_named && code != 1 && (-1..=281).contains(&code)
+}
+
+/// `i enable lamp` without the `i`, which only says what kind of value it is.
+fn without_kind(words: &[String]) -> &[String] {
+    match words {
+        [kind, rest @ ..] if ["b", "f", "i", "s", "u"].contains(&&**kind) => rest,
+        _ => words,
+    }
+}
+
 /// Whether the name says that it is a key, and the code is one of SKSE. Nearly all plugins use those.
 fn seems_key(id: &str, help: &str, code: i64, is_hex: bool) -> bool {
     let is_other = |word: &String| ["virtual", "vk"].contains(&&**word);
     // `ToggleKeys = 0x23` can have several, and `ToggleKeys = 2` can say how many there are.
     has_name_of_key(id, help, is_hex)
-        && (code == -1 || code > 1 && windows_of(code).is_some() || (256..=281).contains(&code))
+        && (code == -1
+            || code == 0 && own_name(id).to_lowercase().ends_with("code")
+            || code > 1 && windows_of(code).is_some()
+            || (256..=281).contains(&code))
         && ![words(id), words(help)].concat().iter().any(is_other)
 }
 
 fn is_key_word(word: &String) -> bool {
     matches!(
         &**word,
-        "key" | "hotkey" | "keycode" | "hotkeycode" | "keybind" | "keybinding" | "shortcut"
+        "key"
+            | "hotkey"
+            | "keycode"
+            | "hotkeycode"
+            | "scancode"
+            | "keybind"
+            | "keybinding"
+            | "shortcut"
     )
 }
 
+/// Whether its name or its headline says that it is a key.
+pub fn can_be_key(id: &str) -> bool {
+    has_name_of_key(id, "", false)
+}
+
 /// As `Toggle` below `[Hotkeys]`, where a time can stand too.
-pub fn is_among_keys(id: &str) -> bool {
+fn is_among_keys(id: &str) -> bool {
     let place = id.split_once(':').map_or("", |(_, section)| section);
     let all = ["keys", "hotkeys", "keybinds", "keybindings"];
     let is_place = match &words(place)[..] {
@@ -549,7 +594,7 @@ fn has_name_of_key(id: &str, help: &str, has_many: bool) -> bool {
             && words
                 .last()
                 .is_some_and(|word| ["keys", "hotkeys"].contains(&&**word))
-        || matches!(&words[..], [.., a, b] if is_key_word(a) && b == "code");
+        || matches!(&words[..], [.., a, b] if (is_key_word(a) || a == "scan") && b == "code");
     let is_named = is_named || is_among_keys(id);
     is_named && !is_of_controller(id) && !is_of_controller(help)
 }
@@ -1035,6 +1080,10 @@ mod tests {
                 true,
             ),
             ("LampCount:Main", "Turn this off at night", false),
+            ("iEnableLamps:Main", "", true),
+            ("iShowLamps:Main", "", false),
+            ("LampsToggle:Main", "", true),
+            ("Toggle:Main", "", false),
         ] {
             assert_eq!(is_switch(id, help), expected, "{id} {help}");
         }

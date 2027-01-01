@@ -1239,6 +1239,62 @@ fn a_folder_of_a_plugin_has_defaults_too_and_so_have_its_looks() {
 }
 
 #[test]
+fn keys_and_levels_say_what_they_are_by_their_names() {
+    let data = Data::new("names");
+    let ini = "[Talk]\n; Keys, while somebody talks. DirectX scan codes; 0 is unassigned.\n\n\
+               ; Another lamp\niKeyNextLamp=0\niKeyRepeatDelay=0\niOtherLamp=0\n\
+               glow_scan_code=0\nLogLevel=info\nLogFile=info\n";
+    data.write("SKSE/Plugins/Lamp.ini", ini);
+    data.write("SKSE/Plugins/Lamp_user.ini", "[Talk]\niOtherLamp=2\n");
+    let toml = "[Keybinds]\nsOilKey = \".\"\nsWaxKey = \"shift+x\"\nsGas = \"gas\"\n";
+    data.write("SKSE/Plugins/Oil.toml", toml);
+    let list = data.list();
+    let short = |name: &str| -> Value {
+        let mut mods = list["mods"].as_array().unwrap().iter();
+        let settings = &mods.find(|one| one["name"] == name).unwrap()["pages"][0]["settings"];
+        let settings = settings.as_array().unwrap().iter();
+        let settings = settings.map(|s| json!([s["title"], s["kind"], s["value"]]));
+        settings.collect()
+    };
+    let lamp = json!([
+        ["iKeyNextLamp", "key", 0],
+        ["iKeyRepeatDelay", "number", 0],
+        ["iOtherLamp", "number", 2],
+        ["glow_scan_code", "key", 0],
+        ["LogLevel", "text", "info"],
+        ["LogFile", "text", "info"]
+    ]);
+    assert_eq!(short("Lamp.ini"), lamp);
+    let oil = json!([
+        ["sOilKey", "key", 52],
+        ["sWaxKey", "key", "42+45"],
+        ["sGas", "text", "gas"]
+    ]);
+    assert_eq!(short("Oil.toml"), oil);
+    let words = &list["mods"].as_array().unwrap()[1]["pages"][0]["settings"];
+    assert_eq!(words[4]["words"][2], "info");
+    assert_eq!(words[5]["words"], Value::Null);
+    let set = |name: &str, id: &str, input: &str| {
+        data.run("set", &[name, id, input]).unwrap();
+    };
+    set("Oil.toml", "sOilKey:Keybinds", "26");
+    assert!(
+        data.text("SKSE/Plugins/Oil.toml")
+            .contains("sOilKey = \"[\"\n")
+    );
+    set("Lamp.ini", "iOtherLamp:Talk", "3");
+    assert!(
+        data.text("SKSE/Plugins/Lamp_user.ini")
+            .ends_with("iOtherLamp=3\n")
+    );
+    set("Lamp.ini", "iKeyNextLamp:Talk", "47");
+    assert!(
+        data.text("SKSE/Plugins/Lamp.ini")
+            .contains("iKeyNextLamp=47\n")
+    );
+}
+
+#[test]
 fn of_the_profiles_of_a_plugin_the_one_in_use_is_shown() {
     let (data, first) = (Data::new("profiles"), Data::new("profiles-first"));
     let first_folder = first.0.to_str().unwrap();
@@ -2567,7 +2623,7 @@ fn keys_with_names_and_those_below_a_title_are_keys() {
             ["color", "#9966ff", null],
             ["text", "Left", null],
             ["number", 1, null],
-            ["number", 0, null],
+            ["key", 0, null],
             ["key", 264, null],
         ])
     );

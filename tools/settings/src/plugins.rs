@@ -6,6 +6,7 @@ use crate::value::Kind;
 use crate::{chords, comments, entries, ini, letters, presets};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -98,7 +99,7 @@ pub fn read(
             }
             let is_name = one.value.is_string() || one.id.starts_with('s');
             let keys = match comments::by_name(one, Form::Names) {
-                _ if !is_name || !comments::is_among_keys(&one.id) => None,
+                _ if !is_name || !comments::can_be_key(&one.id) => None,
                 None if one.value == "" => Some(0.into()),
                 keys => keys,
             };
@@ -515,8 +516,8 @@ pub fn set(data: &Path, name: &str, setting: &Setting, input: &str) -> Result<()
     let id = &setting.id;
     // Not by a look through the folder, which takes long for hundreds of changes.
     let file = path(data, name);
-    let custom = custom_name(&file).map(|custom| file.with_file_name(custom));
-    if let Some(custom) = custom.filter(|custom| custom.is_file()) {
+    let customs = custom_names(&file).map(|custom| file.with_file_name(custom));
+    if let Some(custom) = customs.into_iter().find(|custom| custom.is_file()) {
         let text = text(&custom)?;
         let mut lines = lines(&text, is_toml(&custom)).into_iter();
         if lines.any(|line| line.setting.id.eq_ignore_ascii_case(id)) {
@@ -572,10 +573,11 @@ fn files(folder: &Path, of: &Path) -> io::Result<Vec<PathBuf>> {
 
 /// Many plugins read `Name_custom.ini` after `Name.ini`, for the changes of the user. It wins.
 fn custom<'a>(files: &'a [PathBuf], file: &Path) -> Option<&'a PathBuf> {
-    let custom = custom_name(file)?;
+    let customs = custom_names(file);
     let is_it = |one: &&PathBuf| {
         let name = one.file_name().unwrap_or_default();
-        name.eq_ignore_ascii_case(&custom) && one.parent() == file.parent()
+        let is_named = |custom: &String| name.eq_ignore_ascii_case(custom);
+        customs.iter().any(is_named) && one.parent() == file.parent()
     };
     files.iter().find(is_it)
 }
@@ -591,9 +593,10 @@ fn as_spelled(file: PathBuf) -> PathBuf {
         .map_or_else(|| file.clone(), |one| one.path())
 }
 
-fn custom_name(file: &Path) -> Option<String> {
-    let (name, end) = (file.file_stem()?.to_str()?, file.extension()?.to_str()?);
-    Some(format!("{name}_custom.{end}"))
+fn custom_names(file: &Path) -> [String; 2] {
+    let text = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    let (name, end) = (text(file.file_stem()), text(file.extension()));
+    ["custom", "user"].map(|whose| format!("{name}_{whose}.{end}"))
 }
 
 fn is_toml(file: &Path) -> bool {
