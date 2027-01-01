@@ -404,9 +404,9 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
 export const groupOf = ({ group, place }: Pick<ModSetting, 'group' | 'place'>) => {
   if (place !== 'plugin') return plain(group)
   const parts = / /.test(group) ? [group] : group.split(/[\\/.](?=[a-z])/i)
-  // As `[AUTOCLOSE]` or `[MODULE DATA]`, but not `[HUD]`.
+  // As `[HIDE]` or `[MODULE DATA]`, but not `[HUD]` or `[SKSE]`.
   const quiet = (part: string) =>
-    /^[A-Z]{5,}( [A-Z]+)*$/.test(part) ? part[0] + part.slice(1).toLowerCase() : part
+    /^(?!SKSE)[A-Z]{4,}( [A-Z]+)*$/.test(part) ? part[0] + part.slice(1).toLowerCase() : part
   return parts.map((title) => inCapitals(nameOf({ title: quiet(title), id: '' }))).join(' · ')
 }
 
