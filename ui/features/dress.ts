@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type { Clothing, ClothingRules } from '../clothing'
 import { useKept } from '../kept'
-import type { Looks, LooksPlayed as Played, LooksRules } from '../looks'
+import type { Looks, LooksPlayed as Played, LooksRules, Sex } from '../looks'
 import type { People } from '../people'
 import type { Desk, MadeMod } from '../requests'
 import type { Target } from '../types'
@@ -284,6 +284,8 @@ function useCraft<
       desk!.ask('clothingModel', { target: { id: profile!, revision: 0 }, thing, woman }),
     tattoos: (textures: string[]) =>
       desk!.ask('tattooPictures', { target: { id: profile!, revision: 0 }, textures }),
+    figures: (shapes: { name: string; sex: Sex; file: string }[], turns: boolean) =>
+      desk!.ask('shapeFigures', { target: { id: profile!, revision: 0 }, shapes, turns }),
     /** Who the user plays, which a game can change. */
     ownSex: () => desk!.ask('ownSex', { target: { id: profile!, revision: 0 } }),
     again: () => setTurn((n) => n + 1),

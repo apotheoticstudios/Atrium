@@ -3,8 +3,8 @@ use crate::plan::{Plan, sex};
 use crate::project::{Mod, Project, entries, local, worn_name};
 use crate::{archives, bodies};
 use std::collections::{BTreeMap, HashSet};
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 /// Bodies for which nearly none of them is built. Whoever only installed the body cannot know that
 /// these need files of their own.
@@ -124,6 +124,24 @@ pub fn unpack(archive: &Path, mesh: &str) -> [Option<Vec<u8>>; 2] {
         |name, own| found[usize::from(name == files[1])] = Some(own.to_vec()),
     );
     found
+}
+
+/// A mesh of the installed body, loose or in an archive. `None` if it is not there or cannot be read.
+pub fn read(project: &Project, data: &Path, mesh: &str) -> Option<Vec<u8>> {
+    let loose = project.of_mod(mesh).and_then(|file| fs::read(file).ok());
+    loose.or_else(|| {
+        // shortcut: only those of the game. Read the ones of plugins too if a mod ever has its body in one.
+        let mut all = loaded(data, &[]).ok()?.into_iter().rev();
+        all.find_map(|archive| {
+            let mut found = None;
+            let _ = archives::read(
+                &archive,
+                |name| name == mesh,
+                |_, own| found = Some(own.to_vec()),
+            );
+            found
+        })
+    })
 }
 
 /// Looks which of the meshes that are left out come without a finished one. Some mods only bring

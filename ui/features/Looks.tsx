@@ -55,7 +55,7 @@ import {
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
 import { nameOf, Picture, Sign, turnOf, usePictures } from './Garments'
-import { modelOf, still } from './dummy'
+import { seen, turnable } from './dummy'
 import { Turned } from './Turned'
 import { count, list, sized } from './words'
 
@@ -191,22 +191,30 @@ export function Looks({
     )
     return () => void (isHere = false)
   }, [at, played])
-  const formOf = (name: string, sex: Sex) =>
-    is?.presets.find((one) => one.name === name && one.sex === sex)?.form
-  /** Shapes on a plain dummy, which can be turned around like clothes. */
+  /** What the program needs to know of these shapes, if they are for the body that is there. */
+  const measured = (names: string[]) =>
+    (is?.presets ?? [])
+      .filter((one) => one.size !== undefined && names.includes(one.name))
+      .map(({ name, sex, file = '' }) => ({ name, sex, file }))
+  /** Shapes on the installed body, which can be turned around like clothes. */
   const figures = usePictures(
-    async (names) =>
-      Promise.all(
-        names.map(async (name) => ({
-          women: await still(formOf(name, 'female')),
-          men: await still(formOf(name, 'male')),
-          why: null,
-        })),
-      ),
+    async (names) => {
+      const shapes = measured(names)
+      const shown = shapes.length ? await maker.figures(shapes, false) : []
+      const all = await Promise.all(shown.map(seen))
+      const of = (name: string, sex: Sex) =>
+        all[shapes.findIndex((one) => one.name === name && one.sex === sex)] ?? null
+      return names.map((name) => ({
+        women: of(name, 'female'),
+        men: of(name, 'male'),
+        why: null,
+      }))
+    },
     looking,
     async (name, woman) => {
-      const form = formOf(name, woman ? 'female' : 'male')
-      return form ? modelOf(form) : { why: 'is not in this profile any more' }
+      const shape = measured([name]).find(({ sex }) => (sex === 'female') === woman)
+      const [shown] = shape ? await maker.figures([shape], true) : []
+      return turnable(shown) ?? { why: 'is not in this profile any more' }
     },
   )
   const note = (
@@ -622,7 +630,7 @@ export function Looks({
   }
   const inkOf = new Map(is.paints.map((one) => [one.name, one]))
   const colours = new Map(is.skins.map(({ name, colour }) => [name, colour]))
-  const isMeasured = presets.some(({ form }) => form)
+  const isMeasured = presets.some(({ size }) => size !== undefined)
   const called = new Map<string, typeof presets>()
   for (const one of presets) called.set(one.name, [...(called.get(one.name) ?? []), one])
   /** One picture of each kind of look: a shape as a plain figure, a skin as its colour. */
@@ -632,7 +640,8 @@ export function Looks({
       const own = all.filter(({ sex }) => woman === undefined || (sex === 'female') === woman)
       const isWoman = own.some(({ sex }) => sex === 'female')
       if (!own.length) return <Sign icon="people" />
-      if (own.some(({ form }) => form))
+      const drawn = figures.all.get(name)
+      if (own.some(({ size }) => size !== undefined) && (!drawn || drawn.women || drawn.men))
         return (
           <Picture of={name} woman={woman} icon={isWoman ? 'woman' : 'figure'} pictures={figures} />
         )
@@ -648,8 +657,7 @@ export function Looks({
   /** The same with a picture on each. */
   const signed = <Set extends { all: Tile[] }>(key: Bag, set: Set, sex?: Sex) => {
     // The same figure on all of them says nothing.
-    if (key === 'presets' && !isMeasured && !presets.some(({ size }) => size !== undefined))
-      return set
+    if (key === 'presets' && !isMeasured) return set
     const woman = sex && sex === 'female'
     return {
       ...set,

@@ -18,6 +18,9 @@ lzma-rust2.opt-level = 3
 md-5.opt-level = 3
 sha2.opt-level = 3
 zlib-rs.opt-level = 3
+# A body takes twenty times as long to cover and to draw without these, in tests too.
+atrium-looks.opt-level = 1
+atrium-outfits.opt-level = 1
 
 # Its own tests have small archives, and would take longer to build than to run.
 [profile.test.package]

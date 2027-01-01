@@ -1,5 +1,5 @@
-import type { Form, Ring } from '../looks'
-import { FRONT, type Model } from './model'
+import type { Form, Ring, Shown } from '../looks'
+import { bytes, FRONT, type Model } from './model'
 
 /** How softly parts go over into each other. */
 const SOFT = 30
@@ -189,17 +189,44 @@ export async function still(form?: Form) {
   // Many can be asked for at once, and the window has to go on meanwhile, so each is a turn of its own.
   free = free.then(() => new Promise((go) => setTimeout(go)))
   await free
+  const picture = image(() => drawn(form))
+  if (picture) pictures.set(name, picture)
+  return picture
+}
+/** These pixels for `src` of an image. Null if this computer cannot draw. */
+function image(pixels: () => Uint8ClampedArray) {
   const canvas = document.createElement('canvas')
   // It is only read, so the graphics card would be a detour.
   const to = canvas.getContext('2d', { willReadFrequently: true })
   if (!to) return null
   Object.assign(canvas, { width: WIDE, height: TALL })
   const image = to.createImageData(WIDE, TALL)
-  image.data.set(drawn(form))
+  image.data.set(pixels())
   to.putImageData(image, 0, 0)
-  const picture = canvas.toDataURL()
-  pictures.set(name, picture)
-  return picture
+  return canvas.toDataURL()
+}
+
+/** The pixels of a picture from the program: for each how solid it is and how light. After a 0 comes how many of
+ * them are empty. */
+export function dots(picture: string) {
+  const pixels = new Uint8ClampedArray(WIDE * TALL * 4)
+  const all = bytes(picture)
+  for (let i = 0, at = 0; i < all.length; i += 2) {
+    const [solid, light] = [all[i]!, all[i + 1]!]
+    if (solid) pixels.set([light, light, light, solid], at * 4)
+    at += solid ? 1 : light
+  }
+  return pixels
+}
+/** What a shape looks like, for `src` of an image. */
+export const seen = async ({ picture, form }: Shown = {}) =>
+  picture ? image(() => dots(picture)) : still(form)
+/** The same for the window that turns it around. */
+export function turnable({ model, form }: Shown = {}): Model | undefined {
+  if (!model) return form && modelOf(form)
+  const [points, normals, triangles] = model
+  const shape = { points, normals, triangles, places: '', texture: null, hole: null }
+  return { shapes: [shape], textures: [], person: true }
 }
 
 /** Its pixels. A canvas takes twenty times as long for these thousands of triangles. */

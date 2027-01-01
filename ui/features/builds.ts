@@ -310,6 +310,14 @@ export function useOutfits({
         answers: sent(choice),
         mesh,
       }),
+    /** What these shapes look like, each a body and a preset. */
+    figures: (shapes: [string, string][], turns: boolean) =>
+      desk!.ask('outfitFigures', {
+        target: { id: profile!, revision: 0 },
+        answers: sent(choice),
+        shapes,
+        turns,
+      }),
     /** What they are called in the game, by their meshes. */
     names: useCallback(
       () => desk!.ask('outfitNames', { target: { id: profile!, revision: 0 } }),

@@ -106,6 +106,10 @@ export type Ring = [up: number, x: number, y: number, ...sides: number[]]
 /** Each from the top. The other leg and arm are the same. */
 export type Form = [trunk: Ring[], leg: Ring[], arm: Ring[]]
 
+/** What a shape looks like on the installed body, in plain underwear. Nothing of it if the shape is for another one.
+ * The program for looks describes both, and `form` is there instead if it cannot cover that body. */
+export type Shown = { picture?: string; model?: [string, string, string]; form?: Form }
+
 /** What the program for looks says about the deployed profile. */
 export type Looks = {
   /** What is deployed is not what the rules give now. */
@@ -114,9 +118,9 @@ export type Looks = {
   /** Those with `is_race` stand last. Their people can be in one of the others too, which comes first. */
   groups: { name: string; npcs: number; women?: number; men?: number; is_race?: boolean }[]
   /** Those that do not fit are for another body, going by their names. `size` is how much more room
-   * the body takes with this shape than as it is built now, in percent, or less if below zero. `form`
-   * is for its picture. */
-  presets: (Tagged & { name: string; sex: Sex; fits: boolean; size?: number; form?: Form })[]
+   * the body takes with this shape than as it is built now, in percent, or less if below zero. Only
+   * those with one can have a figure. */
+  presets: (Tagged & { name: string; sex: Sex; fits: boolean; size?: number })[]
   /** `now` is the one that everybody has without a list. */
   skins: (Tagged & {
     name: string

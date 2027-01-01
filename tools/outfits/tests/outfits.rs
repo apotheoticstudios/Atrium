@@ -1489,7 +1489,7 @@ fn a_page_can_read_everything() {
         "\"automatic\":[null,null],",
         "\"builds\":[{\"body\":\"3BA\",\"preset\":\"Mine\",",
         "\"automatic\":{\"name\":\"Mine\",\"why\":\"The only preset for this body\"},",
-        "\"presets\":[\"Mine\"],\"from\":{},\"pairs\":{},\"sizes\":{},\"forms\":{},\"sets\":2,\"changed\":null}],",
+        "\"presets\":[\"Mine\"],\"from\":{},\"pairs\":{},\"sizes\":{},\"sets\":2,\"changed\":null}],",
         "\"choices\":[],\"types\":{\"physics\":0,\"skimpy\":0,\"heels\":0},\"fsmp\":false,\"failed\":[],\"causes\":[],",
         "\"guessed\":[{\"set\":\"Plain\",\"why\":\"your shape does not change it, since it was not made for your body\",",
         "\"mesh\":\"meshes\\\\a\\\\robe\",\"part\":\"body\"}],",
@@ -1950,29 +1950,46 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
     let mut found: Vec<_> = found.split(',').collect();
     found.sort_unstable();
     assert_eq!(found.join(","), expected);
-    // The window draws a plain dummy from these. A cube has no limbs, so it has none.
-    assert_eq!(about("forms"), "");
+    // No figure can be made of a few boxes, so the window draws a plain dummy from these outlines. A cube has no limbs,
+    // so it has none.
+    let names = ["Plain", "Both", "Narrow", "Damaged", "Other", "Cut"];
+    let shown = || {
+        let list = data.0.join("shapes.txt");
+        fs::write(&list, names.map(|name| format!("3BA\t{name}\n")).concat()).unwrap();
+        let [pictures, models] = ["figures", "figure"].map(|what| {
+            let output = data.output();
+            let files = [&output, &list].map(|file| file.to_str().unwrap());
+            let (code, text) = data.run(what, &files);
+            assert_eq!(code, 0, "{text}");
+            text.trim().to_owned()
+        });
+        assert_eq!(pictures, models);
+        pictures
+    };
+    assert_eq!(shown(), "[{},{},{},{},{},{}]");
     let limbs = cube::body();
     let body = mesh::Mesh {
         surface: &limbs,
         ..mesh::BODY
     };
     fs::write(shapes.join("Body.nif"), body.bytes()).unwrap();
-    let forms = about("forms");
+    let shown = shown();
+    let forms: Vec<_> = shown.split("{\"form\":").collect();
     // How high the first and the last ring of the trunk are, their middle, and how far they go to the right.
-    let trunk = |name: &str| {
-        let (_, form) = forms.split_once(&format!("\"{name}\":[[[")).unwrap();
+    let trunk = |at: usize| {
+        let form = forms[at + 1].strip_prefix("[[[").unwrap();
         let rings: Vec<_> = form.split_once("]]").unwrap().0.split("],[").collect();
         assert_eq!(rings.len(), 19);
         [rings[0], rings[18]].map(|ring| ring.splitn(5, ',').take(4).collect::<Vec<_>>().join(","))
     };
     // Without a preset it is wider below already, and the sliders of the others start from there.
-    assert_eq!(trunk("Plain"), ["975,0,0,51", "525,0,0,74"]);
-    assert_eq!(trunk("Both"), ["975,0,0,54", "525,0,0,123"]);
-    assert_eq!(trunk("Narrow"), ["975,0,0,50", "525,0,0,50"]);
-    for name in ["Damaged", "Other", "Cut"] {
-        assert!(!forms.contains(name), "{forms}");
-    }
+    assert_eq!(trunk(0), ["975,0,0,51", "525,0,0,74"]);
+    assert_eq!(trunk(1), ["975,0,0,54", "525,0,0,123"]);
+    assert_eq!(trunk(2), ["975,0,0,50", "525,0,0,50"]);
+    assert!(
+        forms.len() == 4 && shown.ends_with("},{},{},{}]"),
+        "{shown}"
+    );
     fs::write(shapes.join("Body.nif"), nif.bytes()).unwrap();
 
     // Somebody may have a preset with the same name for another body.

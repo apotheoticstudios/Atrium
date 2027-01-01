@@ -2,7 +2,7 @@ import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import type { Choice, Outfits as Plan, Why } from '../outfits'
 import { Bench, Choices, FEW, Find, Part, Tiles, type Tile } from './Bench'
 import { Arrow, type IconName } from '../icons'
-import { modelOf, still } from './dummy'
+import { seen as drawn, turnable } from './dummy'
 import { Figure, nameOf, Picture, Sign, turnOf, type Pictures, usePictures } from './Garments'
 import { hint } from './Hint'
 import { RailLine } from './Rail'
@@ -119,21 +119,18 @@ export function Outfits({
       return unbuilt ? outfits.model(unbuilt.mesh) : wardrobe.model(thing, woman)
     },
   )
-  const formOf = (shape: string) => {
-    const [body, preset] = shape.split('\n')
-    return plan?.builds.find((one) => one.body === body)?.forms?.[preset!]
-  }
-  /** Shapes on a plain dummy, which can be turned around like clothes. */
+  /** Shapes on the body, which can be turned around like clothes. */
   const figures = usePictures(
-    async (shapes) =>
-      Promise.all(
-        shapes.map(async (shape) => ({ women: await still(formOf(shape)), men: null, why: null })),
-      ),
-    looking,
-    async (shape) => {
-      const form = formOf(shape)
-      return form ? modelOf(form) : { why: 'has no measures any more' }
+    async (shapes) => {
+      const shown = await outfits.figures(shapes.map(named), false)
+      const all = await Promise.all(shown.map(drawn))
+      return all.map((women) => ({ women, men: null, why: null }))
     },
+    looking,
+    async (shape) =>
+      turnable((await outfits.figures([named(shape)], true))[0]) ?? {
+        why: 'is not there any more',
+      },
   )
   // BodySlide can run meanwhile or before, where people make presets.
   useEffect(() => {
@@ -742,14 +739,19 @@ export function Outfits({
     choose({ ...choice, presets: preset ? { ...others, [body]: preset } : others })
   }
   /** How a shape looks, for its tile. */
-  const seen = (now: Plan['builds'][number], name: string, man: boolean) => ({
-    picture: now.forms?.[name] ? (
-      <Picture of={shapeOf(now, name)} icon={man ? 'figure' : 'woman'} pictures={figures} />
-    ) : (
-      isSized(now) && <Figure size={now.sizes[name]} woman={!man} />
-    ),
-    turn: turnOf(figures, { of: shapeOf(now, name), name }),
-  })
+  const seen = (now: Plan['builds'][number], name: string, man: boolean) => {
+    const of = shapeOf(now, name)
+    const drawn = figures.all.get(of)
+    return {
+      picture:
+        now.sizes[name] !== undefined && (!drawn || drawn.women) ? (
+          <Picture of={of} icon={man ? 'figure' : 'woman'} pictures={figures} />
+        ) : (
+          isSized(now) && <Figure size={now.sizes[name]} woman={!man} />
+        ),
+      turn: turnOf(figures, { of, name }),
+    }
+  }
   const first = (value: string, auto: { name: string; why: string | null }): Tile => ({
     value,
     name: 'Automatic',
@@ -963,7 +965,7 @@ export function Outfits({
                 title="Shape"
                 label={`Shape for ${who.body}`}
                 find="Find a shape"
-                large={shapes.some((name) => now.forms?.[name])}
+                large={isSized(now)}
                 all={[
                   {
                     ...first(AUTOMATIC, now.automatic),
@@ -1026,6 +1028,7 @@ const slimFirst = (shapes: string[], sizes: Plan['builds'][number]['sizes']) =>
   [...shapes].sort((a, b) => (sizes[a] ?? Infinity) - (sizes[b] ?? Infinity) || 0)
 /** Two bodies can have a preset with the same name. */
 const shapeOf = ({ body }: Plan['builds'][number], preset: string) => `${body}\n${preset}`
+const named = (shape: string) => shape.split('\n') as [string, string]
 /** No body and no preset has this name. */
 const AUTOMATIC = ''
 /** Outfits with the same versions that do not all have the same one. */

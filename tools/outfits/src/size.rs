@@ -1,9 +1,11 @@
-//! How much more or less room a preset gives the body, as one number, and its outline for a plain dummy.
-//! The names of presets rarely say that.
+//! How much more or less room a preset gives the body, as one number, and what it looks like. The names of presets
+//! rarely say that.
+use crate::bodies::Sex;
+use crate::figure::{self, Figure};
 use crate::form::{Cuts, Form};
 use crate::mesh::{self, Moves, Point, Surface};
 use crate::plan::{Build, is_body};
-use crate::project::{self, Preset, Project, Set, text};
+use crate::project::{self, Preset, Project, Set, in_parallel, text};
 use crate::xml::tags;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -67,7 +69,6 @@ impl Slider {
 struct Body {
     /// As it is without a preset.
     surface: Surface,
-    cuts: Option<Cuts>,
     sliders: Sliders,
 }
 
@@ -76,8 +77,13 @@ pub struct Size {
     pub name: String,
     /// In percent of the body as it was made.
     pub more: i32,
-    /// `None` if a part of the body is missing.
-    pub form: Option<Form>,
+}
+
+/// What a preset looks like on the body.
+pub enum Shown {
+    Figure(Figure),
+    /// For a plain dummy, since this body cannot be covered.
+    Form(Form),
 }
 
 /// For each preset that fits. None are named if there is nothing to choose, or if this cannot read the
@@ -90,22 +96,52 @@ pub fn sizes(project: &Project, build: &Build) -> io::Result<Vec<Size>> {
     let Some(body) = Body::read(project, set)? else {
         return Ok(Vec::new());
     };
-    let (mut files, mut sizes) = (HashMap::new(), Vec::new());
-    for (name, _) in &build.presets {
-        // Several bodies can have a preset with this name.
-        for preset in project.presets.iter().filter(|p| p.name == *name) {
-            if !files.contains_key(&preset.file) {
-                files.insert(&preset.file, presets(&preset.file)?);
-            }
-            let values = files[&preset.file].get(name);
-            if let Some((more, form)) = values.and_then(|values| body.with(values)) {
-                let name = name.clone();
-                sizes.push(Size { name, more, form });
-                break;
-            }
+    let names = build.presets.iter().map(|(name, _)| name.as_str());
+    let all = body.moved(project, names)?.into_iter();
+    let sizes = all.map(|(name, points)| Size {
+        name: name.to_owned(),
+        more: body.more(&points).round() as i32,
+    });
+    Ok(sizes.collect())
+}
+
+/// What the presets with these `names` look like, each with its name. `read` gives a file that is installed.
+pub fn shown<'a>(
+    project: &Project,
+    build: &Build,
+    names: &[&'a str],
+    read: impl Fn(&str) -> Option<Vec<u8>>,
+) -> io::Result<Vec<(&'a str, Shown)>> {
+    let set = build.sets.iter().find(|set| is_body(set));
+    let body = set.map(|set| Body::read(project, set)).transpose()?;
+    let Some(body) = body.flatten() else {
+        return Ok(Vec::new());
+    };
+    fn points_of(surface: &Surface) -> figure::Mesh<'_> {
+        figure::Mesh {
+            points: &surface.points,
+            triangles: &surface.triangles,
         }
     }
-    Ok(sizes)
+    let is_woman = build.body.sex == Sex::Female;
+    // shortcut: their own sliders do not move them here. They do little, and the seams stay closed.
+    let parts = mesh::parts_of(is_woman).into_iter();
+    let parts: Vec<_> = parts
+        .filter_map(|file| mesh::surface(&read(&file)?))
+        .collect();
+    let parts: Vec<_> = parts.iter().map(points_of).collect();
+    let all = body.moved(project, names.iter().copied())?;
+    let shown = in_parallel(&all, |(_, points)| {
+        let figure = Figure::of(points_of(&body.surface), points, &parts, is_woman);
+        let form = || Cuts::of(&body.surface.points, &body.surface.triangles)?.form(points);
+        figure
+            .map(Shown::Figure)
+            .or_else(|| form().map(Shown::Form))
+    });
+    let all = all.iter().zip(shown);
+    Ok(all
+        .filter_map(|((name, _), shown)| Some((*name, shown?)))
+        .collect())
 }
 
 /// The sliders that the build moves with one of its presets.
@@ -168,15 +204,34 @@ impl Body {
         for (_, slider) in &sliders {
             slider.shift(&mut surface.points, slider.share(slider.start));
         }
-        Ok(Some(Self {
-            cuts: Cuts::of(&surface.points, &surface.triangles),
-            surface,
-            sliders,
-        }))
+        Ok(Some(Self { surface, sliders }))
     }
 
-    /// How much more there is of it, and its form. `None` if the preset is for another body.
-    fn with(&self, preset: &HashMap<String, Values>) -> Option<(i32, Option<Form>)> {
+    /// The points of the body with each of these presets that is for it.
+    fn moved<'a>(
+        &self,
+        project: &Project,
+        names: impl Iterator<Item = &'a str>,
+    ) -> io::Result<Vec<(&'a str, Vec<Point>)>> {
+        let (mut files, mut all) = (HashMap::new(), Vec::new());
+        for name in names {
+            // Several bodies can have a preset with this name.
+            for preset in project.presets.iter().filter(|p| p.name == *name) {
+                if !files.contains_key(&preset.file) {
+                    files.insert(&preset.file, presets(&preset.file)?);
+                }
+                let values = files[&preset.file].get(name);
+                if let Some(points) = values.and_then(|values| self.with(values)) {
+                    all.push((name, points));
+                    break;
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    /// Its points with this preset. `None` if that is for another body.
+    fn with(&self, preset: &HashMap<String, Values>) -> Option<Vec<Point>> {
         let mut points = self.surface.points.clone();
         let mut is_known = preset.is_empty();
         for (name, slider) in &self.sliders {
@@ -189,10 +244,13 @@ impl Body {
             let share = slider.share(values) - slider.share(slider.start);
             slider.shift(&mut points, share);
         }
-        let more = (self.room(&points) / self.room(&self.surface.points) - 1.) * 100.;
         // More than that is from a damaged file.
-        let form = || self.cuts.as_ref()?.form(&points);
-        (is_known && more < 1000.).then(|| (more.round() as i32, form()))
+        (is_known && self.more(&points) < 1000.).then_some(points)
+    }
+
+    /// In percent.
+    fn more(&self, points: &[Point]) -> f32 {
+        (self.room(points) / self.room(&self.surface.points) - 1.) * 100.
     }
 
     /// The body is open at the neck, the hands and the feet. That is the same for all shapes.

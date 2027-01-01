@@ -1,21 +1,26 @@
 """Bodies with sliders for the made-up world, clothes for them, and what takes the place of BodySlide there.
 
-A body is some tubes for its trunk, legs and arms, without a head. Nothing here comes from a mod."""
+A body is some tubes for its trunk, legs and arms. Head, hands and feet are files of their own, as in the game. Nothing here comes from a mod."""
 import json, math, pathlib, re, struct, sys, time
 
 HERE = str(pathlib.Path(__file__).resolve().parent)
 TOOL, SHAPE = 'CalienteTools/BodySlide/', 'actors\\character\\character assets'
 ROUND = 16
 # Up, half as wide, half as deep. For women and for men.
-TRUNK = {'female': [(62, 12, 9), (70, 14, 10), (78, 12, 8), (86, 10, 7), (94, 12, 9), (102, 13, 8), (108, 12, 7), (113, 5, 5)],
+TRUNK = {'female': [(62, 12, 9), (70, 14, 10), (78, 12, 8), (86, 10, 8), (94, 12, 11), (102, 13, 9), (108, 12, 7), (113, 5, 5)],
          'male': [(62, 12, 9), (70, 13, 10), (78, 13, 9), (86, 13, 9), (94, 15, 10), (102, 17, 10), (108, 15, 8), (113, 6, 6)]}
 LEG = [(3, 3.5), (12, 3.5), (28, 5), (36, 4.8), (50, 7), (66, 8)]
 # How far out too.
 ARM = [(66, 31, 2.2), (72, 28, 2.8), (84, 22, 3.4), (96, 17, 4), (106, 13, 4.4)]
+# The first ring of each is the last one of the body there. How far out, how far to the front, up, half as wide, half as deep.
+PARTS = {'hands_1': [(31, 0, 66, 2.2, 2.2), (32, 0, 63, 2, 3), (34, 1, 58, 1.4, 3.4), (35, 1, 54, .8, 2), (35, 1, 53, .1, .1)],
+         'feet_1': [(6.5, 0, 3, 3.5, 3.5), (6.5, 2, 2, 3.8, 6), (6.5, 4, .8, 4, 8), (6.5, 4, 0, 3.6, 7.6), (6.5, 4, 0, .1, .1)],
+         'head': [(0, 0, 113, 5, 5), (0, 0, 115, 4.6, 5), (0, 1, 118, 5.4, 6.6), (0, 1, 122, 6, 7.4), (0, 0, 126, 5.4, 6.8), (0, 0, 129, 3, 4), (0, 0, 130, .1, .1)]}
 # What each slider makes wider, by the part and how high it is.
 SLIDERS = {'Waist': lambda part, up: part == 0 and math.exp(-((up - 86) / 9) ** 2) * 6,
            'Hips': lambda part, up: part < 2 and math.exp(-((up - 68) / 9) ** 2) * 5,
-           'Arms': lambda part, up: part == 2 and 2,
+           # Not the wrists, where the hands begin.
+           'Arms': lambda part, up: part == 2 and min(up - 66, 8) / 4,
            # To the shape of the body of the game itself, slim and heavy.
            'VanillaSSELo': lambda part, up: part < 2 and -.8, 'VanillaSSEHi': lambda part, up: part < 2 and .8,
            # To the shape that this body and the one of BHUNP have in common.
@@ -53,6 +58,9 @@ def body(sex, values):
                         a, b = start + k, start + (k + 1) % ROUND
                         triangles += [(a - ROUND, b - ROUND, a), (b - ROUND, b, a)]
                 rings.append((part, up, middle, wide, deep))
+            # Closed inside of the body, and open only where a hand, a foot or the head begins.
+            start = (len(rings) - (count + 1 if part == 0 else 1)) * ROUND
+            triangles += [(start, start + k + 1, start + k) if part == 0 else (start, start + k, start + k + 1) for k in range(1, ROUND - 1)]
     points, moves = [], {name: [] for name in SLIDERS}
     for part, up, middle, wide, deep in rings:
         for k in range(ROUND):
@@ -66,6 +74,23 @@ def body(sex, values):
                     place[1] += y * more * values.get(name, 0) / 100
             points.append(place)
     return points, triangles, moves
+
+
+def part(sex, name):
+    """The head, the hands or the feet, as a file by its path in Data."""
+    points, triangles = [], []
+    for side in [0] if name == 'head' else [-1, 1]:
+        for n, (out, front, up, wide, deep) in enumerate(PARTS[name]):
+            if name == 'head' and sex == 'male' and up < 116:
+                wide, deep = wide + 1, deep + 1
+            start = len(points)
+            points += [((side * out + math.cos(k * math.tau / ROUND) * wide, front + math.sin(k * math.tau / ROUND) * deep, up), (k / ROUND, n / 8)) for k in range(ROUND)]
+            for k in range(ROUND if n else 0):
+                a, b = start + k, start + (k + 1) % ROUND
+                # These go down, and a head goes up.
+                triangles += [(a - ROUND, b - ROUND, a), (b - ROUND, b, a)] if name == 'head' else [(b - ROUND, a - ROUND, a), (b, b - ROUND, a)]
+    content = nif([(name, points, triangles, f'textures\\actors\\character\\{sex}\\{sex}{name}.dds', True)], ['NPC Spine [Spn0]'])
+    return {f'meshes/{SHAPE}/{sex}{name}.nif'.replace('\\', '/'): content}
 
 
 def numbers(*all): return struct.pack(f'<{len(all)}I', *all)
@@ -152,7 +177,7 @@ def files_of(mod, name, sex, sliders, presets):
     bones = ['NPC Spine [Spn0]', *(['L Breast01'] if sex == 'female' else [])]
     plain = nif([('Body', points, triangles, f'textures\\actors\\character\\{sex}\\{sex}body_1.dds', True)], bones, ('BODYTRI', f'{SHAPE}\\{sex}body.tri'))
     return {f'{TOOL}SliderSets/{mod}.osp': project.encode(), f'{TOOL}SliderPresets/{mod}.xml': f'<SliderPresets>{each}</SliderPresets>'.encode(), own + 'Body.nif': plain,
-            own + 'Body.osd': osd(moves), path + '_0.nif': plain, path + '_1.nif': plain, path + '.tri': tri(moves)}
+            own + 'Body.osd': osd(moves), path + '_0.nif': plain, path + '_1.nif': plain, path + '.tri': tri(moves), **part(sex, 'hands_1'), **part(sex, 'feet_1')}
 
 
 def worn(name, sex, values, wide=0):
@@ -187,8 +212,9 @@ def archive(files):
 
 
 def packed(all):
-    """An archive with clothes: their folder and name, for whom, and the shape of the body in them, slim and heavy."""
-    return archive({f'meshes/{name}_{weight}.nif': worn(name.rsplit('/', 1)[1], sex, shape[weight]) for name, sex, shape in all for weight in (0, 1)})
+    """The archive of the game: both heads and clothes, which have a folder and a name, for whom they are, and the shape of
+    the body in them, slim and heavy."""
+    return archive({**part('female', 'head'), **part('male', 'head'), **{f'meshes/{name}_{weight}.nif': worn(name.rsplit('/', 1)[1], sex, shape[weight]) for name, sex, shape in all for weight in (0, 1)}})
 
 
 def for_bhunp(mod, names):

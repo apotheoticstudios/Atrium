@@ -5,6 +5,12 @@ mod archives;
 mod blocks;
 mod bodies;
 mod causes;
+#[allow(dead_code)]
+#[path = "../../looks/src/cloth.rs"]
+mod cloth;
+#[allow(dead_code)]
+#[path = "../../looks/src/figure.rs"]
+mod figure;
 mod fit;
 /// Both tools draw a shape in the same way.
 #[allow(dead_code)]
@@ -49,12 +55,16 @@ const HELP: &str = "\
 atrium-outfits plan  <Data folder> [<output folder>]
 atrium-outfits build <Data folder> <output folder>
 atrium-outfits shape <Data folder> <output folder> <mesh> <file>
+atrium-outfits figures <Data folder> <output folder> <list>
+atrium-outfits figure <Data folder> <output folder> <list>
 
 `plan` changes nothing. With the output folder it says whether a new build is needed.
 `build` builds what has changed. For the few outfits that it cannot build itself, it writes the group
 file \"Atrium build.xml\" and starts BodySlide.
 `shape` writes one mesh into the file as a build would make it, to look at it before that. It writes
 nothing if it cannot tell. The mesh is named as for --leave.
+`figures` says as JSON what shapes look like, without skin and in plain underwear. Each line of the list has the
+name of a body, a tab, and the name of a preset. `figure` gives models for a window that turns them.
 
   --body <name>         Another body, if several are installed. Once for women, once for men
   --preset <name>       Another preset, if there are several. Once for each body. With a body in front
@@ -90,6 +100,8 @@ struct Input {
     build: bool,
     /// Only this mesh, into this file.
     shape: Option<(String, PathBuf)>,
+    /// Only what the shapes in this list look like, and whether somebody turns them.
+    figures: Option<(PathBuf, bool)>,
     json: bool,
     beneath: Option<PathBuf>,
     mods: Option<PathBuf>,
@@ -168,13 +180,17 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
     }
     // BodySlide runs in another folder, where a relative path would mean something else.
     let full = |path: &str| absolute(path).map_err(|e| format!("{path}: {e}"));
-    let mut shape = None;
+    let (mut shape, mut figures) = (None, None);
     let (build, data, output) = match plain.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["plan", data] => (false, full(data)?, None),
         ["plan", data, output] => (false, full(data)?, Some(full(output)?)),
         ["build", data, output] => (true, full(data)?, Some(full(output)?)),
         ["shape", data, output, mesh, file] => {
             shape = Some((mesh.replace('/', "\\"), full(file)?));
+            (false, full(data)?, Some(full(output)?))
+        }
+        [what @ ("figures" | "figure"), data, output, list] => {
+            figures = Some((full(list)?, what == "figure"));
             (false, full(data)?, Some(full(output)?))
         }
         _ => return Err(HELP.into()),
@@ -186,6 +202,7 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
     Ok(Input {
         build,
         shape,
+        figures,
         json,
         beneath,
         mods,
@@ -241,6 +258,43 @@ fn mods(file: &Path) -> io::Result<(HashMap<String, Mod>, Vec<String>)> {
     Ok((own.collect(), meshes))
 }
 
+/// What the shapes in this list look like, in its order. Nothing of one that is not there or for another body.
+fn shown(
+    project: &Project,
+    plan: &Plan,
+    data: &Path,
+    asked: &str,
+    turns: bool,
+) -> io::Result<String> {
+    let asked: Vec<_> = asked
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .collect();
+    let mut known = HashMap::new();
+    for build in &plan.builds {
+        let own = asked.iter().filter(|(body, _)| *body == build.body.name);
+        let names: Vec<_> = own.map(|(_, name)| *name).collect();
+        if names.is_empty() {
+            continue;
+        }
+        let read = |file: &str| game::read(project, data, file);
+        let all = size::shown(project, build, &names, read)?.into_iter();
+        known.extend(all.map(|(name, shown)| ((build.body.name, name), shown)));
+    }
+    Ok(json::list(asked.iter().map(|one| {
+        json::map(known.get(one).map(|shown| match shown {
+            size::Shown::Figure(figure) if turns => ("model", json::texts(&figure.model())),
+            size::Shown::Figure(figure) => ("picture", json::text(&figure.picture())),
+            size::Shown::Form(form) => ("form", outline(form)),
+        }))
+    })))
+}
+
+fn outline(form: &form::Form) -> String {
+    let ring = |ring: &form::Ring| json::list(ring.iter().map(|n| n.to_string()));
+    json::list(form.iter().map(|rings| json::list(rings.iter().map(ring))))
+}
+
 fn run(input: Input) -> Result<u8, String> {
     if input.until_closed {
         thread::spawn(|| {
@@ -283,6 +337,13 @@ fn run(input: Input) -> Result<u8, String> {
     let mut state = state.map_err(|e| e.to_string())?;
     answers.before = state.as_ref().map_or(Vec::new(), |s| s.automatic.clone());
     let mut plan = plan(&project, &answers, shaped.contains(&true));
+    if let Some((list, turns)) = &input.figures {
+        let about = |e| format!("{}: {e}", list.display());
+        let asked = fs::read_to_string(list).map_err(about)?;
+        let all = shown(&project, &plan, &input.data, &asked, *turns);
+        println!("{}", all.map_err(|e| e.to_string())?);
+        return Ok(0);
+    }
     // No body matters for a hat.
     let is_hat = |mesh: &str, set: &str| parts::part(mesh, set) == Some("helmet");
     let is_hat = |doubt: &Doubt| doubt.mesh.as_ref().is_some_and(|m| is_hat(m, &doubt.name));
@@ -1024,12 +1085,6 @@ fn as_json(
         let changed = state.map(|s| to_do(b, s, Status::New).len().to_string());
         // Only a hint, so a file that cannot be read is no fault.
         let sizes = size::sizes(project, b).unwrap_or_default();
-        let forms = sizes.iter().filter_map(|size| {
-            let ring = |ring: &form::Ring| list(ring.iter().map(|n| n.to_string()));
-            let parts = size.form.as_ref()?.iter();
-            let parts = parts.map(|rings| list(rings.iter().map(ring)));
-            Some((&size.name, list(parts)))
-        });
         object([
             ("body", text(b.body.name)),
             ("preset", text(&b.preset.name)),
@@ -1044,7 +1099,6 @@ fn as_json(
                 "sizes",
                 json::map(sizes.iter().map(|size| (&size.name, size.more.to_string()))),
             ),
-            ("forms", json::map(forms)),
             ("sets", b.sets.len().to_string()),
             ("changed", or_null(changed)),
         ])

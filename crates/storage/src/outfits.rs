@@ -231,6 +231,26 @@ impl Store {
         self.clothing_model(clothing, target, mesh, true, Some(&file))
     }
 
+    /// The program covers each body before it gives anything away, so nothing here looks at it.
+    pub(crate) fn outfit_figures(
+        &mut self,
+        program: Option<PathBuf>,
+        target: &Target,
+        answers: &Answers,
+        shapes: &[[String; 2]],
+        turns: bool,
+    ) -> Result<Value> {
+        let list = tempfile::NamedTempFile::new()?.into_temp_path();
+        let lines = shapes
+            .iter()
+            .map(|[body, preset]| format!("{body}\t{preset}\n"));
+        fs::write(&list, lines.collect::<String>())?;
+        let ready = self.ready_outfits(program, target, false)?;
+        let mut command = ready.command(if turns { "figure" } else { "figures" }, answers)?;
+        command.arg(&list);
+        PROGRAM.parse(&PROGRAM.ask(&mut command, &FINE, &ready.data, PATIENCE)?)
+    }
+
     /// What a thing with one of these meshes is called in the game, by the path of the mesh in small
     /// letters. Nothing without the program for clothing, which reads the plugins.
     pub(crate) fn outfit_names(
@@ -864,6 +884,20 @@ mod tests {
         world.rows = read_rows(&world.store.0, &target.id).unwrap();
         world.saved();
         Ok(json!(answers))
+    }
+
+    #[test]
+    fn shapes_have_figures() {
+        let mut world = world();
+        let target = world.target();
+        let shapes = ["Mine", "Gone"].map(|name| ["3BA".to_owned(), name.to_owned()]);
+        let mut ask = |turns| {
+            let (store, answers) = (&mut world.store, answers(&["Mine"]));
+            let all = store.outfit_figures(stand_in(), &target, &answers, &shapes, turns);
+            all.unwrap()
+        };
+        assert_eq!(ask(false), json!([{ "picture": "3BA Mine" }, {}]));
+        assert_eq!(ask(true), json!([{ "model": ["3BA Mine", "", ""] }, {}]));
     }
 
     #[test]

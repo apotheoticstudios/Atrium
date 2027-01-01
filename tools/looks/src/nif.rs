@@ -193,8 +193,17 @@ pub struct Surface {
 
 /// The body of all adult women or men, for somebody heavy.
 pub fn body_of(female: bool) -> String {
+    of_adults(female, "body_1")
+}
+
+/// What belongs to that body: the hands, the feet and the head.
+pub fn parts_of(female: bool) -> [String; 3] {
+    ["hands_1", "feet_1", "head"].map(|part| of_adults(female, part))
+}
+
+fn of_adults(female: bool, part: &str) -> String {
     let word = if female { "female" } else { "male" };
-    format!("meshes\\actors\\character\\character assets\\{word}body_1.nif")
+    format!("meshes\\actors\\character\\character assets\\{word}{part}.nif")
 }
 
 /// That of the largest shape with bones, in a mesh for the Special Edition. The layout is the public
@@ -205,7 +214,7 @@ pub fn surface(file: &[u8]) -> Option<Surface> {
         .all
         .iter()
         .filter(|(kind, _)| kind == "NiSkinPartition");
-    let all = parts.filter_map(|(_, block)| surface_of(block));
+    let all = parts.filter_map(|(_, block)| surface_of(block, &blocks.all));
     let largest = all.max_by_key(|surface| surface.points.len())?;
     let count = largest.points.len();
     let mut corners = largest.triangles.iter().flatten();
@@ -214,18 +223,37 @@ pub fn surface(file: &[u8]) -> Option<Surface> {
     (is_whole && numbers.all(|number| number.abs() < 10_000.)).then_some(largest)
 }
 
-fn surface_of(block: &[u8]) -> Option<Surface> {
+/// The places of this many points in a shape that can change while somebody speaks, such as a head. They are the last
+/// thing in it: four numbers each, and before them how many bytes that is.
+fn moving(block: &[u8], count: usize) -> Option<Vec<Point>> {
+    let size = count.checked_mul(16)?;
+    let mut bytes = Bytes(block.get(block.len().checked_sub(size + 4)?..)?);
+    (bytes.size()? == size).then_some(())?;
+    let all = bytes.0.as_chunks::<16>().0.iter();
+    all.map(|point| Bytes(point).point()).collect()
+}
+
+fn surface_of(block: &[u8], others: &[(String, &[u8])]) -> Option<Surface> {
     let mut bytes = Bytes(block);
     let count = bytes.u32()?;
     let (length, size) = (bytes.size()?, bytes.size()?);
     let about = bytes.take(8)?;
-    // Whether each point begins with its place.
-    if size < 12 || about[5] & 0x10 == 0 {
+    if size == 0 {
         return None;
     }
     let all = bytes.take(length)?.chunks_exact(size);
-    let points = all.clone().map(|point| Bytes(point).point());
-    let points: Vec<_> = points.collect::<Option<_>>()?;
+    // Whether each point begins with its place.
+    let points: Vec<_> = if about[5] & 0x10 == 0 {
+        let mut others = others
+            .iter()
+            .filter(|(kind, _)| kind == "BSDynamicTriShape");
+        others.find_map(|(_, block)| moving(block, all.len()))?
+    } else if size < 12 {
+        return None;
+    } else {
+        let points = all.clone().map(|point| Bytes(point).point());
+        points.collect::<Option<_>>()?
+    };
     let at = usize::from(about[1] & 0xF) * 4;
     let has_texture = about[5] & 0x20 != 0;
     let place = |point: &[u8]| {
@@ -314,4 +342,35 @@ pub fn moves(file: &[u8]) -> Option<HashMap<String, Moves>> {
         }
     }
     Some(largest.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_head_has_its_points_in_the_shape() {
+        let places = [[0., 1., 2.], [3., 4., 5.], [6., 7., 8.]];
+        let mut shape = vec![9; 40];
+        shape.extend(48_u32.to_le_bytes());
+        for [x, y, z] in places {
+            shape.extend([x, y, z, 0_f32].into_iter().flat_map(f32::to_le_bytes));
+        }
+        // One part of three points with eight bytes each, none of them a place.
+        let mut part: Vec<u8> = [1_u32, 24, 8]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        part.extend([0; 8 + 24]);
+        part.extend([3_u16, 1, 0, 0, 0].into_iter().flat_map(u16::to_le_bytes));
+        part.extend([0; 4 + 10]);
+        part.extend([0_u16, 1, 2].into_iter().flat_map(u16::to_le_bytes));
+        let named = |kind: &str| (kind.to_owned(), &shape[..]);
+        let found = surface_of(&part, &[named("NiNode"), named("BSDynamicTriShape")]).unwrap();
+        assert_eq!(found.points, places);
+        assert_eq!(found.triangles, [[0, 1, 2]]);
+        assert!(surface_of(&part, &[named("NiNode")]).is_none());
+        let short = ("BSDynamicTriShape".to_owned(), &shape[..60]);
+        assert!(surface_of(&part, &[short]).is_none());
+    }
 }

@@ -5,10 +5,12 @@ mod bodygen;
 mod catalog;
 mod check;
 mod choices;
+mod cloth;
 mod clothes;
 mod colours;
 mod dice;
 mod drawn;
+mod figure;
 mod files;
 mod form;
 mod general;
@@ -23,6 +25,7 @@ mod presets;
 mod racemenu;
 mod rules;
 mod shapes;
+mod shown;
 mod size;
 mod skins;
 mod special;
@@ -78,6 +81,14 @@ atrium-looks picture <Data folder> <file with one texture on each line> <output 
 
 Draws the textures of paints into small PNG files, and prints their names as JSON. `choices` names
 the texture of each paint. One that is there and still right is not drawn again.
+
+atrium-looks figures <Data folder> <shapes.json>
+atrium-looks figure <Data folder> <shapes.json>
+
+Says as JSON what each of these shapes looks like on the installed body, without its skin and in plain underwear:
+a small picture, or with `figure` a model for a window that turns it. Where that body cannot be covered, it says the
+outline for a plain dummy instead. The file is a list of them, each with its name, sex
+and file as `choices` has them.
 
 atrium-looks played <AtriumLooks.log>
 
@@ -165,6 +176,18 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             let pictures = pictures.map_err(named(output))?;
             let json = serde_json::to_string(&pictures).map_err(|e| e.to_string())?;
             println!("{json}");
+            Ok(true)
+        }
+        [what @ ("figures" | "figure"), folder, list] if skins.is_empty() && mods.is_none() => {
+            let asks = fs::read(list).map_err(named(list))?;
+            let asks: Vec<shown::Ask> =
+                serde_json::from_slice(&asks).map_err(|e| format!("{list}: {e}"))?;
+            let shown = shown::shown(&data(folder)?, &asks, what == "figure");
+            let shown = shown.map_err(named(folder))?;
+            println!(
+                "{}",
+                serde_json::to_string(&shown).map_err(|e| e.to_string())?
+            );
             Ok(true)
         }
         ["played", log] if skins.is_empty() && mods.is_none() && over.is_none() => {

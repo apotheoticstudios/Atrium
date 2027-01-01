@@ -11,6 +11,9 @@ const GROUPS: [&str; 2] = ["Guards", "Farmers"];
 
 fn main() {
     let mut args: Vec<_> = env::args().skip(1).collect();
+    if args[0].starts_with("figure") {
+        return figures(&args);
+    }
     if args[0] == "picture" {
         return pictures(&args);
     }
@@ -190,6 +193,17 @@ fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
         "rules": counts, "left_out": 1, "notes": [], "needs": needs,
         "problems": needs.iter().map(problem).collect::<Vec<_>>(), "npcs": npcs
     })
+}
+
+/// The names of the shape and its file instead of what it looks like.
+fn figures(args: &[String]) {
+    let shapes: Vec<Value> = serde_json::from_slice(&fs::read(&args[2]).unwrap()).unwrap();
+    let figure = |shape: &Value| match (&*args[0], shape["name"].as_str().unwrap()) {
+        (_, "Gone") => json!({}),
+        ("figure", name) => json!({ "model": [name, "", ""] }),
+        (_, name) => json!({ "picture": format!("{name} {}", shape["file"].as_str().unwrap()) }),
+    };
+    println!("{}", shapes.iter().map(figure).collect::<Value>());
 }
 
 /// Writes the number of the texture instead of a picture.

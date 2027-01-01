@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { drawn, dummy, modelOf, still } from '../features/dummy'
+import { dots, drawn, dummy, modelOf, still } from '../features/dummy'
 import { around, unpack } from '../features/model'
 import type { Form, Ring } from '../looks'
 
@@ -102,6 +102,18 @@ test('the picture of a dummy is as wide as the dummy, with soft edges and no hol
     return last - first
   })
   expect(wider! - plain!).toBeGreaterThan(8)
+})
+
+test('a picture from the program has each dot in its place', () => {
+  // 200 empty ones, two that are there, 3 empty ones, and one at the edge that is half there.
+  const pixels = dots(btoa(String.fromCharCode(0, 200, 255, 90, 255, 100, 0, 3, 128, 70)))
+  expect(pixels).toHaveLength(160 * 280 * 4)
+  const there = [...pixels.entries()].filter(([i, n]) => i % 4 === 3 && n)
+  expect(there.map(([i, n]) => [(i - 3) / 4, pixels[i - 1], n])).toEqual([
+    [200, 90, 255],
+    [201, 100, 255],
+    [205, 70, 128],
+  ])
 })
 
 test('a shape is drawn once, however often the window asks for it', async () => {

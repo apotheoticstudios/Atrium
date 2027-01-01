@@ -87,6 +87,24 @@ impl Setup {
         serde_json::from_slice(&output.stdout).unwrap()
     }
 
+    /// What a page gets for these shapes of women: `figures` for pictures, `figure` to turn one.
+    fn shown(&self, what: &str, names: &[&str]) -> Value {
+        let asks = names.iter().map(|name| {
+            let file = format!("CalienteTools/BodySlide/SliderPresets/{name}.xml");
+            json!({ "name": name, "sex": "female", "file": file })
+        });
+        self.write(
+            "../asks.json",
+            Value::from_iter(asks).to_string().as_bytes(),
+        );
+        let mut program = Command::new(env!("CARGO_BIN_EXE_atrium-looks"));
+        let data = self.0.data();
+        let output = program.args([what.as_ref(), data.as_os_str()]);
+        let output = output.arg(data.join("../asks.json")).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
     fn texture(&self, file: &str) {
         self.write(&format!("textures/{}", file.replace('\\', "/")), b"DDS ");
     }
@@ -317,11 +335,13 @@ fn a_shape_says_how_much_larger_it_is() {
     let expected = [Some(30), Some(-12), Some(0), Some(6), None, None];
     assert_eq!(sizes(), named(expected));
 
-    // A page draws a plain dummy from the outlines of the trunk, a leg and an arm. A cube has no limbs.
+    // No figure can be made of a few boxes, so a page draws a plain dummy from the outlines of the trunk, a leg and an
+    // arm. A cube has no limbs.
     let form = |name: &str| {
-        let found = setup.choices();
-        let mut all = found["presets"].as_array().unwrap().iter();
-        all.find(|one| one["name"] == name).unwrap()["form"].clone()
+        let [pictures, models] = ["figures", "figure"].map(|what| setup.shown(what, &[name]));
+        assert_eq!(pictures, models);
+        assert_eq!(pictures[0]["picture"], Value::Null);
+        pictures[0]["form"].clone()
     };
     assert_eq!(form("Wider"), Value::Null);
     let limbs = cube::body();
@@ -346,9 +366,9 @@ fn a_shape_says_how_much_larger_it_is() {
         [[975, 0, 0, 51], [525, 0, 0, 74]]
     );
     assert_eq!([&same[1], &same[2]], [&wider[1], &wider[2]]);
-    for other in ["Elbow", "Unlike"] {
-        assert_eq!(form(other), Value::Null);
-    }
+    // Nothing in it is for this body.
+    assert_eq!(form("Elbow"), Value::Null);
+    assert_eq!(form("Gone"), Value::Null);
 
     setup.write(&tri, &cube::wider(BODY.shape)[..60]);
     assert_eq!(sizes(), named([None; 6]));

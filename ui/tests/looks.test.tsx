@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
-import type { Form, Looks, LooksPlayed, LooksRule, LooksRules, Ring, Sex } from '../looks'
+import type { Form, Looks, LooksPlayed, LooksRule, LooksRules, Ring, Sex, Shown } from '../looks'
 import type { Card } from '../people'
 import type { Desk } from '../requests'
 import { put, together } from '../features/Person'
@@ -405,6 +405,9 @@ let ownSex: Sex | null = null
 /** How often NPC clothing was asked who gets what. */
 let clothing = 0
 /** The window with this answer, and the rules that it sent. */
+type Asked = { name: string; sex: Sex; file: string }
+/** What the program says about how a shape looks. */
+let figure: (shape: Asked, turns: boolean) => Shown = () => ({})
 async function made(
   answer: (rules: LooksRules) => Rough | string,
   first = true,
@@ -427,6 +430,10 @@ async function made(
       return (body as unknown as { textures: string[] }).textures.map((texture) => ({
         ...{ texture, file: texture === 'elm.dds' ? null : 'picture of ' + texture, why: null },
       }))
+    if (type === 'shapeFigures') {
+      const { shapes, turns } = body as unknown as { shapes: Asked[]; turns: boolean }
+      return shapes.map((one) => figure(one, turns))
+    }
     if (type === 'looksPlayed') return played
     if (type === 'ownSex') return ownSex
     if (type === 'keepLooks') throw { code: 'LOOKS', message: 'The disk is full.' }
@@ -2052,7 +2059,7 @@ test('the user knows better what a look is, and whom it is for', async () => {
   expect(sent.at(-1)!.types).toBeUndefined()
 })
 
-test('a shape is on a plain dummy, which can be turned around', async () => {
+test('a shape is on a body, which can be turned around', async () => {
   const { getContext, toDataURL } = HTMLCanvasElement.prototype
   // Nothing here can draw, so this only counts what would be drawn.
   let n = 0
@@ -2073,7 +2080,10 @@ test('a shape is on a plain dummy, which can be turned around', async () => {
       ...Array<number>(16).fill(wide),
     ])
   const form: Form = [post(800, 0, 100), post(500, 60, 40), post(750, 170, 30)]
-  const presets = TYPED.presets!.map((one) => ({ ...one, form }))
+  const presets = TYPED.presets!.map((one) => ({ ...one, size: 3 }))
+  // The body of men cannot be covered, so there is a dummy for it.
+  figure = ({ sex }, turns) =>
+    sex === 'male' ? { form } : turns ? { model: ['', '', ''] } : { picture: '/4D/gP+A' }
   try {
     const [hilde, olaf] = TWO.plan!.npcs
     const npcs = [
@@ -2086,7 +2096,7 @@ test('a shape is on a plain dummy, which can be turned around', async () => {
     await go('Your mods')
     const card = () => document.querySelector('.types > li')!
     await until(() => image(card()))
-    expect([image(card()), n > 1000]).toEqual(['data:,dummy', true])
+    expect([image(card()), n > 0]).toEqual(['data:,dummy', true])
     // One person alone is no crowd.
     await go('Guards')
     expect(document.querySelector('.crowd')).toBeNull()
@@ -2114,6 +2124,7 @@ test('a shape is on a plain dummy, which can be turned around', async () => {
     expect(image(document.querySelector('.turned')!)).toBe('data:,dummy')
   } finally {
     Object.assign(HTMLCanvasElement.prototype, { getContext, toDataURL })
+    figure = () => ({})
   }
 })
 

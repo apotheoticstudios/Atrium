@@ -20,6 +20,19 @@ fn main() {
         }
         return;
     }
+    if args[0].starts_with("figure") {
+        let list = fs::read_to_string(args.last().unwrap()).unwrap();
+        let figure = |line: &str| match (&*args[0], line.replace('\t', " ")) {
+            (_, name) if name.ends_with("Gone") => json!({}),
+            ("figure", name) => json!({ "model": [name, "", ""] }),
+            (_, name) => json!({ "picture": name }),
+        };
+        println!(
+            "{}",
+            list.lines().map(figure).collect::<serde_json::Value>()
+        );
+        return;
+    }
     let alone = args.iter().any(|arg| arg == "--alone");
     let program = after("--bodyslide").is_some_and(|file| Path::new(file).is_file());
     assert!(args[0] == "plan" || alone != program);

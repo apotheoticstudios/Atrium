@@ -1,4 +1,5 @@
 //! How a preset changes the body, as a few numbers. The names of presets rarely say that.
+use crate::figure::{Figure, Mesh};
 use crate::files::{Files, below};
 use crate::form::{Cuts, Form, Parts};
 use crate::kinds::Build;
@@ -8,31 +9,82 @@ use crate::shapes::Slider;
 use std::collections::{BTreeSet, HashMap};
 use std::io;
 
+/// A mesh, and what moves it.
+type Moved = (Surface, HashMap<String, Moves>);
+
 /// The body that is installed, for somebody heavy.
 pub struct Body {
     surface: Surface,
-    cuts: Option<Cuts>,
     morphs: HashMap<String, Moves>,
     is_man: bool,
+}
+
+/// Its hands, feet and head, as far as they can be read.
+pub struct Ends([Option<Moved>; 3]);
+
+impl Ends {
+    pub fn read(files: &Files, sex: Sex) -> io::Result<Self> {
+        let [hands, feet, head] = nif::parts_of(sex == Sex::Female);
+        Ok(Self([
+            moved(files, hands)?,
+            moved(files, feet)?,
+            moved(files, head)?,
+        ]))
+    }
+}
+
+/// `None` if this cannot read the mesh. Many have nothing that moves them.
+fn moved(files: &Files, mesh: String) -> io::Result<Option<Moved>> {
+    let mut all = None;
+    files.read_all(&BTreeSet::from([mesh]), |_, file| {
+        let morphs = nif::read(file).and_then(|mesh| mesh.morphs);
+        all = nif::surface(file).map(|surface| (surface, morphs));
+    })?;
+    let Some((surface, morphs)) = all else {
+        return Ok(None);
+    };
+    let mut moves = None;
+    if let Some(morphs) = morphs {
+        let morphs = BTreeSet::from([below("meshes", &morphs)]);
+        files.read_all(&morphs, |_, file| moves = nif::moves(file))?;
+    }
+    Ok(Some((surface, moves.unwrap_or_default())))
+}
+
+/// Between somebody slim and somebody heavy.
+fn between(slider: &Slider) -> f32 {
+    f32::midpoint(slider.slim, slider.heavy)
+}
+
+/// Whether at least one of the sliders is for this mesh.
+fn move_by(
+    morphs: &HashMap<String, Moves>,
+    points: &mut [Point],
+    all: &[Slider],
+    share: fn(&Slider) -> f32,
+) -> bool {
+    let mut is_known = false;
+    for slider in all {
+        let Some(moves) = morphs.get(&slider.name.to_lowercase()) else {
+            continue;
+        };
+        is_known = true;
+        let share = share(slider);
+        for (at, far) in moves {
+            if let Some(point) = points.get_mut(usize::from(*at)) {
+                (0..3).for_each(|i| point[i] += far[i] * share);
+            }
+        }
+    }
+    is_known
 }
 
 impl Body {
     /// `None` without a body that has morphs, or if this cannot read it.
     pub fn read(files: &Files, sex: Sex) -> io::Result<Option<Self>> {
-        let mesh = nif::body_of(sex == Sex::Female);
-        let mut body = None;
-        files.read_all(&BTreeSet::from([mesh]), |_, file| {
-            let morphs = nif::read(file).and_then(|mesh| mesh.morphs);
-            body = morphs.zip(nif::surface(file));
-        })?;
-        let Some((morphs, surface)) = body else {
-            return Ok(None);
-        };
-        let mut moves = None;
-        let morphs = BTreeSet::from([below("meshes", &morphs)]);
-        files.read_all(&morphs, |_, file| moves = nif::moves(file))?;
-        Ok(moves.map(|morphs| Self {
-            cuts: Cuts::of(&surface.points, &surface.triangles),
+        let body = moved(files, nif::body_of(sex == Sex::Female))?;
+        let body = body.filter(|(_, morphs)| !morphs.is_empty());
+        Ok(body.map(|(surface, morphs)| Self {
             surface,
             morphs,
             is_man: sex == Sex::Male,
@@ -43,8 +95,7 @@ impl Body {
     /// another body.
     fn with(&self, sliders: &[Slider]) -> Option<Vec<Point>> {
         let mut points = self.surface.points.clone();
-        let middle = |slider: &Slider| f32::midpoint(slider.slim, slider.heavy);
-        let is_known = self.move_by(&mut points, sliders, middle);
+        let is_known = move_by(&self.morphs, &mut points, sliders, between);
         (is_known || sliders.is_empty()).then_some(points)
     }
 
@@ -55,34 +106,38 @@ impl Body {
         const FAR: f32 = 0.5;
         let is_this = |sliders: &Vec<Slider>| {
             let mut points = start.to_vec();
-            self.move_by(&mut points, sliders, |slider| slider.heavy);
+            move_by(&self.morphs, &mut points, sliders, |slider| slider.heavy);
             let mut both = points.iter().zip(&self.surface.points);
             both.all(|(a, b)| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>() < FAR * FAR)
         };
         (start.len() == self.surface.points.len()).then(|| !built.iter().any(is_this))
     }
 
-    /// Whether at least one of the sliders is for this body.
-    fn move_by(&self, points: &mut [Point], all: &[Slider], share: fn(&Slider) -> f32) -> bool {
-        let mut is_known = false;
-        for slider in all {
-            let Some(moves) = self.morphs.get(&slider.name.to_lowercase()) else {
-                continue;
-            };
-            is_known = true;
-            let share = share(slider);
-            for (at, far) in moves {
-                if let Some(point) = points.get_mut(usize::from(*at)) {
-                    (0..3).for_each(|i| point[i] += far[i] * share);
-                }
-            }
-        }
-        is_known
+    /// Somebody with these sliders. `None` if they are for another body, or if this cannot cover it.
+    pub fn figure(&self, sliders: &[Slider], parts: &Ends) -> Option<Figure> {
+        let parts = parts.0.iter().flatten().map(|(surface, morphs)| {
+            let mut points = surface.points.clone();
+            move_by(morphs, &mut points, sliders, between);
+            (points, surface)
+        });
+        let parts: Vec<_> = parts.collect();
+        let parts = parts.iter().map(|(points, surface)| Mesh {
+            points,
+            triangles: &surface.triangles,
+        });
+        let parts: Vec<_> = parts.collect();
+        let now = self.with(sliders)?;
+        let body = Mesh {
+            points: &self.surface.points,
+            triangles: &self.surface.triangles,
+        };
+        Figure::of(body, &now, &parts, !self.is_man)
     }
 
     /// For a plain dummy with these sliders. `None` if something of the body is missing.
     pub fn form(&self, sliders: &[Slider]) -> Option<Form> {
-        self.cuts.as_ref()?.form(&self.with(sliders)?)
+        let cuts = Cuts::of(&self.surface.points, &self.surface.triangles);
+        cuts?.form(&self.with(sliders)?)
     }
 
     /// How much more there is of the body with these sliders, in percent of what it is now. `None` if
@@ -148,5 +203,22 @@ impl Body {
                 + a[2] * (b[0] * c[1] - b[1] * c[0])
         });
         parts.sum::<f32>().abs()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_adults_have_a_body_here() {
+        for female in [false, true] {
+            let all = crate::nif::parts_of(female)
+                .into_iter()
+                .chain([crate::nif::body_of(female)]);
+            for file in all {
+                let name = file.rsplit('\\').next().unwrap();
+                assert!(name.starts_with(if female { "female" } else { "male" }));
+                assert!(!atrium_plugins::childish(&file), "{file}");
+            }
+        }
     }
 }

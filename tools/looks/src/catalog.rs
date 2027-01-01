@@ -25,8 +25,6 @@ pub struct About {
     pub out: Option<&'static str>,
     /// Of a shape: how much larger it makes the body, in percent of all of it, or smaller if below zero.
     pub size: Option<i32>,
-    /// Of a shape: what a page draws it from.
-    pub form: Option<crate::form::Form>,
     /// The file of Data that it is from, to know its mod.
     pub file: Option<String>,
 }
@@ -127,7 +125,6 @@ pub fn shapes(data: &Data, bodies: &Bodies, all: &[&Preset], special: &Special) 
                 .or((presets::is_plain(preset) || !changes).then_some("has no shape"))
                 .or(is_for_clothes.then_some("is for clothes")),
             size: build.map(|build| build.size),
-            form: built.and_then(|(body, all)| body.form(&all)),
         }
     };
     in_parallel(all, about)
@@ -153,7 +150,6 @@ pub fn skin(files: &Files, skin: &Skin, colour: Option<&str>, special: &Special)
             all.any(|file| !is_texture(&file)).then_some(DAMAGED)
         }),
         size: None,
-        form: None,
     }
 }
 
@@ -195,7 +191,6 @@ pub fn paints(files: &Files, all: &Paints, special: &Special) -> io::Result<Vec<
                     is_damaged.then_some(DAMAGED)
                 }),
             size: None,
-            form: None,
         }
     };
     Ok(all.iter().map(about).collect())

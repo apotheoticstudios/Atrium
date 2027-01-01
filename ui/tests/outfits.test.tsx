@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
-import type { Form, Ring } from '../looks'
+import type { Form, Ring, Shown } from '../looks'
 import type { OutfitAnswers, Outfits, Part, Why } from '../outfits'
 import type { Desk } from '../requests'
 import {
@@ -337,6 +337,8 @@ test('a copy of the profile knows the answers', async () => {
   expect(chosen('Shape for 3BA')).toBe('Other')
 })
 
+/** What the program says about how a shape looks, by its body and its name. */
+let figure: (shape: [string, string], turns: boolean) => Shown = () => ({})
 const of = (body: string, ...presets: string[]) => ({
   ...{ body, presets, preset: presets[0]!, automatic: { name: presets[0]!, why: null } },
   ...{ from: {}, sizes: {}, sets: 1, changed: 0 },
@@ -395,6 +397,10 @@ async function show(plan: Outfits | string, first = true, called?: Record<string
     if (type === 'clothingPictures') {
       const { things } = body as unknown as { things: string[] }
       return things.map((id) => ({ id, women: /[>+]/.test(id) ? `data:,${id}` : undefined }))
+    }
+    if (type === 'outfitFigures') {
+      const { shapes, turns } = body as unknown as { shapes: [string, string][]; turns: boolean }
+      return shapes.map((one) => figure(one, turns))
     }
     if (type === 'outfitNames') {
       if (!called) throw { code: 'CLOTHING', message: 'It broke.' }
@@ -1043,7 +1049,7 @@ const posts = (hips: number): Form => {
   return [post(800, 0, hips), post(500, 60, 40), post(750, 170, 30)]
 }
 
-test('a measured shape is on a plain dummy, which can be turned around', async () => {
+test('a measured shape is on the body, which can be turned around', async () => {
   const { getContext, toDataURL } = HTMLCanvasElement.prototype
   // Nothing here can draw, so this only keeps how much of the picture would not be empty.
   let much = 0
@@ -1058,9 +1064,15 @@ test('a measured shape is on a plain dummy, which can be turned around', async (
   const sizes = { Mine: 0, Other: 5 }
   // Two bodies can have a shape with one name.
   const builds = [
-    { ...of('3BA', 'Mine', 'Other'), sizes, forms: { Mine: posts(100) } },
-    { ...of('HIMBO', 'Mine', 'Other'), sizes, forms: { Mine: posts(260) } },
+    { ...of('3BA', 'Mine', 'Other'), sizes },
+    { ...of('HIMBO', 'Mine', 'Other'), sizes },
   ]
+  // The body of women is there as it is, and that of men cannot be covered.
+  figure = ([body, name], turns) => {
+    if (name !== 'Mine') return {}
+    if (body === 'HIMBO') return { form: posts(260) }
+    return turns ? { model: ['', '', ''] } : { picture: '/4D/gP+A' }
+  }
   try {
     await show({ ...PLAN, builds })
     const tile = (label: string, name: string) =>
@@ -1070,7 +1082,7 @@ test('a measured shape is on a plain dummy, which can be turned around', async (
     const image = (at: Element) => at.querySelector('img')?.getAttribute('src')
     await until(() => image(tile('Shape for 3BA', 'Mine')))
     const hers = image(tile('Shape for 3BA', 'Mine'))
-    // One without measures keeps its sign.
+    // One that cannot be seen keeps its sign.
     expect(tile('Shape for 3BA', 'Other').querySelector('.figure')).not.toBeNull()
     // Automatic shows the one that it picks.
     expect(image(tile('Shape for 3BA', 'Automatic'))).toBe(hers)
@@ -1086,6 +1098,7 @@ test('a measured shape is on a plain dummy, which can be turned around', async (
     // To look at one is not to choose it.
     expect(chosen('Shape for 3BA')).toBe('Automatic')
   } finally {
+    figure = () => ({})
     Object.assign(HTMLCanvasElement.prototype, { getContext, toDataURL })
   }
 })

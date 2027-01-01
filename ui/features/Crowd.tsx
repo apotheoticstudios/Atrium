@@ -26,7 +26,8 @@ const few = <One extends { id: string }>(all: One[], round: number, room = ROOM)
     .map(({ one }) => one)
 /** Some people who get a shape that can be drawn. */
 export function someOf(people: Gets[], presets: Looks['presets'], round = 0) {
-  const drawn = new Set(presets.flatMap(({ name, sex, form }) => (form ? [sex + name] : [])))
+  const sized = presets.filter(({ size }) => size !== undefined)
+  const drawn = new Set(sized.map(({ name, sex }) => sex + name))
   const has = (sex: Sex, shape?: string | null) => drawn.has(sex + shape)
   const all = people.flatMap((one) => {
     const shape = one.example ?? one.shape

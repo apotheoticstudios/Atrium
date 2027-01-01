@@ -1,6 +1,10 @@
 import type { ClothingModel } from '../clothing'
 
-export type Model = Extract<ClothingModel, { shapes: unknown }>
+export type Model = Extract<ClothingModel, { shapes: unknown }> & {
+  /** Somebody as the program for looks makes them: each normal is as long as there is light. All of them have one
+   * size, so that a wider one looks wider. */
+  person?: boolean
+}
 /** How somebody looks at it. */
 export type View = {
   /** To the side and from above, as angles. */
@@ -14,7 +18,7 @@ export type View = {
 /** As in the pictures. */
 export const FRONT: View = { turn: 0.42, tilt: 0, zoom: 1, move: [0, 0] }
 
-function bytes(text: string) {
+export function bytes(text: string) {
   const all = atob(text)
   // A loop, since there can be many millions of them.
   const numbers = new Uint8Array(all.length)
@@ -28,6 +32,8 @@ export const unpack = {
 }
 /** The middle of all points, and how far the last one is from it. */
 export type Frame = { middle: [number, number, number]; far: number }
+/** Of a person, in the units of the game. */
+const STANDING: Frame = { middle: [0, 0, 64], far: 69 }
 export function around(all: Float32Array[]): Frame {
   const low = [Infinity, Infinity, Infinity]
   const high = [-Infinity, -Infinity, -Infinity]
@@ -64,9 +70,18 @@ void main() {
 const COLOURS = `#version 300 es
 precision highp float;
 in vec3 at; in vec3 way; in vec2 spot;
-uniform sampler2D image; uniform bool painted; uniform bool smooth_; uniform float hole;
+uniform sampler2D image; uniform bool painted; uniform bool smooth_; uniform bool person; uniform float hole;
 out vec4 colour;
 void main() {
+  if (person) {
+    // The same light as in figure.rs.
+    vec3 to = normalize(way);
+    float main_ = max(dot(to, vec3(-.4, .56, .72)) * .5 + .5, 0.);
+    float fill = max(dot(to, vec3(.81, .05, .58)), 0.);
+    float edge = pow(1. - max(to.z, 0.), 3.) * (to.y * .5 + .5);
+    colour = vec4(vec3((.14 + .66 * main_ * main_ * main_ + .12 * fill + .14 * edge) * length(way)), 1.);
+    return;
+  }
   vec3 own = vec3(.75);
   if (painted) {
     vec4 here = texture(image, spot);
@@ -83,7 +98,7 @@ void main() {
  * models with the same `frame` are as large as the first one, so that one can compare them. */
 export async function paint(
   canvas: HTMLCanvasElement,
-  { shapes, textures }: Model,
+  { shapes, textures, person }: Model,
   frame: { current?: Frame } = {},
 ) {
   const gl = canvas.getContext('webgl2', { antialias: true })
@@ -140,7 +155,9 @@ export async function paint(
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, triangles, gl.STATIC_DRAW)
     return { ...shape, own, points, count: triangles.length }
   })
-  const { middle, far } = (frame.current ??= around(all.map(({ points }) => points)))
+  const { middle, far } = (frame.current ??= person
+    ? STANDING
+    : around(all.map(({ points }) => points)))
   return ({ turn, tilt, zoom, move }: View) => {
     const [wide, high] = [canvas.clientWidth, canvas.clientHeight].map((side) =>
       Math.round(side * devicePixelRatio),
@@ -154,6 +171,7 @@ export async function paint(
     gl.uniform4f(to('turn'), Math.sin(turn), Math.cos(turn), Math.sin(tilt), Math.cos(tilt))
     gl.uniform3f(to('scale'), scale / wide, scale / high, 0.99 / far)
     gl.uniform2fv(to('move'), move)
+    gl.uniform1i(to('person'), +!!person)
     for (const { own, normals, places, texture, hole, count } of all) {
       const image = texture === null || !places ? undefined : images[texture]
       gl.bindVertexArray(own)

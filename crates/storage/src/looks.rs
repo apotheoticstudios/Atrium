@@ -44,6 +44,15 @@ pub(crate) const SKINS: &str = "skins.txt";
 /// Its engine writes this in the game, new at each start.
 const LOG: &str = "AtriumLooks.log";
 
+/// A shape that the program named, as it named it.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shape {
+    name: String,
+    sex: String,
+    file: String,
+}
+
 /// Only the program knows what is in the rules of the user, which count from top to bottom.
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -320,6 +329,25 @@ impl Store {
             *file = in_window(&folder.join(&*file))?;
         }
         Ok(all)
+    }
+
+    /// The program covers each body before it gives anything away, so nothing here looks at it.
+    pub(crate) fn shape_figures(
+        &mut self,
+        program: Option<PathBuf>,
+        target: &Target,
+        shapes: &[Shape],
+        turns: bool,
+    ) -> Result<Value> {
+        let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, false)?;
+        let list = ready.folder.path().join("shapes.json");
+        let text = serde_json::to_vec(shapes).map_err(|e| PROGRAM.failed(e.to_string()))?;
+        fs::write(&list, text)?;
+        let mut command = Command::new(&ready.program);
+        command.arg(if turns { "figure" } else { "figures" });
+        command.arg(&ready.data).arg(list);
+        command.arg("--over").arg(ready.folder.path().join(OVER));
+        ready.parse(&ready.ask(command)?)
     }
 
     /// What the engine did when Skyrim ran last, in the words of the program, and when that was.
@@ -878,6 +906,25 @@ mod tests {
         let played = played.unwrap();
         assert_eq!(played["people"], 2);
         assert!(played["at"].as_u64().unwrap() > 1_700_000_000_000);
+    }
+
+    #[test]
+    fn shapes_have_figures() {
+        let mut world = world();
+        let (target, shape) = (world.target(), |name: &str| Shape {
+            name: name.into(),
+            sex: "female".into(),
+            file: "Fair.ESP".into(),
+        });
+        let shapes = [shape("Slim"), shape("Gone")];
+        let mut ask = |turns| {
+            let all = world
+                .store
+                .shape_figures(stand_in(), &target, &shapes, turns);
+            all.unwrap()
+        };
+        assert_eq!(ask(false), json!([{ "picture": "Slim Fair.ESP" }, {}]));
+        assert_eq!(ask(true), json!([{ "model": ["Slim", "", ""] }, {}]));
     }
 
     #[test]

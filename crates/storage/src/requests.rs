@@ -231,6 +231,13 @@ pub enum Request {
         answers: outfits::Answers,
         mesh: String,
     },
+    /// What these shapes look like, each a body and a preset: small pictures, or models if somebody `turns` them.
+    OutfitFigures {
+        target: Target,
+        answers: outfits::Answers,
+        shapes: Vec<[String; 2]>,
+        turns: bool,
+    },
     /// What the outfits are called in the game, by their meshes.
     OutfitNames {
         target: Target,
@@ -285,6 +292,12 @@ pub enum Request {
     TattooPictures {
         target: Target,
         textures: Vec<String>,
+    },
+    /// What these shapes look like on the installed body: small pictures, or models if somebody `turns` them.
+    ShapeFigures {
+        target: Target,
+        shapes: Vec<looks::Shape>,
+        turns: bool,
     },
     /// What the looks did when Skyrim ran last.
     LooksPlayed,
@@ -685,6 +698,12 @@ impl Store {
                 let programs = [outfits::PROGRAM, clothing::PROGRAM].map(|own| own.find());
                 self.outfit_model(programs, &target, &answers, &mesh)?
             }
+            Request::OutfitFigures {
+                target,
+                answers,
+                shapes,
+                turns,
+            } => self.outfit_figures(outfits::PROGRAM.find(), &target, &answers, &shapes, turns)?,
             Request::OutfitNames { target } => {
                 json!(self.outfit_names(clothing::PROGRAM.find(), &target)?)
             }
@@ -725,6 +744,11 @@ impl Store {
             Request::TattooPictures { target, textures } => {
                 json!(self.tattoo_pictures(looks::PROGRAM.find(), &target, &textures)?)
             }
+            Request::ShapeFigures {
+                target,
+                shapes,
+                turns,
+            } => self.shape_figures(looks::PROGRAM.find(), &target, &shapes, turns)?,
             Request::OwnSex { target } => {
                 let is_woman = saves::plays_woman(&self.1, &target.id);
                 json!(is_woman.map(|is| if is { "female" } else { "male" }))

@@ -55,11 +55,10 @@ test('what is not there any more takes nothing from the others', () => {
 })
 
 test('a row shows some of the people, always the same ones', () => {
-  const form = [[], [], []] as unknown as Looks['presets'][0]['form']
   const presets = [
-    { name: 'Slim', sex: 'female', fits: true, kind: 'slim', form },
+    { name: 'Slim', sex: 'female', fits: true, kind: 'slim', size: -5 },
     { name: 'Slim', sex: 'male', fits: true, kind: 'slim' },
-    { name: 'Wide', sex: 'male', fits: true, kind: 'heavy', form },
+    { name: 'Wide', sex: 'male', fits: true, kind: 'heavy', size: 9 },
   ] as Looks['presets']
   const one = (id: string, shape: string | null, woman: boolean | null, example?: string) =>
     ({ id, name: id, shape, woman, example }) as NonNullable<Looks['plan']>['npcs'][0]

@@ -25,9 +25,6 @@ struct PresetChoice {
     /// How much larger it makes the body, in percent of all of it, or smaller if below zero.
     #[serde(skip_serializing_if = "Option::is_none")]
     size: Option<i32>,
-    /// Its outline at each height, for a plain dummy.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    form: Option<crate::form::Form>,
     #[serde(flatten)]
     about: ForPage,
 }
@@ -230,7 +227,6 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
             sex: presets::sex(preset),
             fits,
             size: about.size.filter(|_| fits),
-            form: about.form.clone().filter(|_| fits),
             about: about.into(),
         }
     });
