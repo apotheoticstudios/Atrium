@@ -1,6 +1,7 @@
 import { useMemo, useState, type KeyboardEvent } from 'react'
 import type { IconName } from '../icons'
 import type { Looks, Sex } from '../looks'
+import type { TagNames } from '../people'
 import { Part } from './Bench'
 import { Picture, type Pictures } from './Garments'
 import { hint } from './Hint'
@@ -8,9 +9,17 @@ import { hint } from './Hint'
 /** As many figures as fit in one row of the smallest window. */
 const ROOM = 12
 type Gets = NonNullable<Looks['plan']>['npcs'][number]
+/** If they have one of these tags of each kind, as the programs for NPCs see it. */
+export function fits(one: Gets, tags: string[], names: TagNames | undefined) {
+  const kindOf = (id: string) =>
+    Object.entries(names ?? {}).find(([, all]) => all.some(([own]) => own === id))?.[0]
+  return tags.every((id) =>
+    tags.some((other) => kindOf(other) === kindOf(id) && one.tags?.includes(other)),
+  )
+}
 /** A guard who is an orc is on both pages. */
-export const isIn = (one: Gets, group: string, tag?: string) =>
-  tag ? !!one.tags?.includes(tag) : one.group === group || one.race === group
+export const isIn = (one: Gets, group: string, tags?: string[], names?: TagNames) =>
+  tags ? fits(one, tags, names) : one.group === group || one.race === group
 
 /** The same number for the same text each time. */
 const dice = (text: string) => {
@@ -122,23 +131,24 @@ export function Row({
 export function Crowd({
   is,
   group,
-  tag,
+  tags,
   ...row
 }: {
   is: Looks
-  /** Only these, or those with this tag. */
+  /** Only these, or those with these tags. */
   group?: string
-  tag?: string
+  tags?: string[]
   pictures: Pictures
   go: (one: Figure) => void
 }) {
   const all = useMemo(() => {
     const people = is.plan?.npcs ?? []
-    const own = group === undefined ? people : people.filter((one) => isIn(one, group, tag))
+    const own =
+      group === undefined ? people : people.filter((one) => isIn(one, group, tags, is.kinds.tags))
     return someOf(own, is.presets).all.map(({ one, shape, isWoman }) => ({
       ...{ id: one.id, name: one.name, of: weighing(shape, one.weight), about: shape },
       ...{ woman: isWoman, isExample: !!one.example },
     }))
-  }, [is, group, tag])
+  }, [is, group, tags])
   return <Row {...row} all={all} icon="figure" />
 }

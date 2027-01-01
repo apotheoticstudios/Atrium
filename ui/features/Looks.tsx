@@ -239,6 +239,8 @@ export function Looks({
       groups: [] as LooksRule[],
       /** The choices for single people that were turned off with all others. */
       single: [] as LooksRule[],
+      /** Each tag by itself, always the same list. */
+      tags: {} as Record<string, string[]>,
       /** Those whose page was open. */
       people: {} as Record<string, Chosen>,
       /** What each person gets with the list that is saved. */
@@ -333,14 +335,17 @@ export function Looks({
   const gone = shared.filter(({ name }) => !usual.some((group) => group.name === name))
   const isRace = (name: string) => is.groups.some((one) => one.name === name && one.is_race)
   const tagNames = Object.values(is.kinds.tags ?? {}).flat()
-  /** All cooks can have a page too. Guards have one already, as a group. */
-  const tagOf = (name: string) =>
-    is.groups.some((one) => one.name === name)
-      ? undefined
-      : tagNames.find((one) => one[1] === name)?.[0]
+  /** All cooks can have a page too, or all with the tags of a rule. Guards have one already, as a group. */
+  const tagsOf = (name: string) => {
+    const own = shared.find((rule) => rule.name === name)?.who
+    if (own ? !own.tags : is.groups.some((one) => one.name === name)) return
+    const id = tagNames.find((one) => one[1] === name)?.[0]
+    return own?.tags ?? (id ? (past.tags[id] ??= [id]) : undefined)
+  }
+  const isHere = (one: Gets, name: string) => isIn(one, name, tagsOf(name), is.kinds.tags)
   const empty = (name: string) => ({
     name,
-    npcs: tagged.get(tagOf(name) ?? '') ?? 0,
+    npcs: tagsOf(name) ? sizeOf(lines.filter((one) => isHere(one, name))) : 0,
     is_race: isRace(name),
   })
   const groups: Answer['groups'] = [...usual, ...gone.map(({ name }) => empty(name))]
@@ -394,10 +399,10 @@ export function Looks({
     const types = { ...all.types, [key]: Object.keys(now).length ? now : undefined }
     choose({ ...all, types: Object.values(types).some(Boolean) ? types : undefined })
   }
-  const ofTag = tagOf(at)
+  const ofTags = tagsOf(at)
   const plain = {
     ...{ name: at, presets: [], skins: [], paints: [] },
-    who: ofTag ? { tags: [ofTag] } : { groups: [at] },
+    who: ofTags ? { tags: ofTags } : { groups: [at] },
   }
   /** Without anything of its own, a group gets what everybody gets. */
   const change = (now: Partial<LooksRule>) => {
@@ -568,7 +573,7 @@ export function Looks({
   const crowd = (group?: string) => (
     <Crowd
       {...{ is, group }}
-      tag={group && tagOf(group)}
+      tags={group ? tagsOf(group) : undefined}
       pictures={figures}
       go={({ name }) => visit(name)}
     />
@@ -582,7 +587,7 @@ export function Looks({
       upper(looking ? about(one) : ownFirst(one, alone.get(one.id))),
     ])
   /** Those with a choice of their own come first, since they do not get what the group gets. */
-  const here = lines.filter((one) => isIn(one, at, ofTag))
+  const here = lines.filter((one) => isHere(one, at))
   const chosenIn = here.filter((one) => alone.has(one.id))
   const members = [...chosenIn, ...here.filter((one) => !alone.has(one.id))]
   const firstJob = shared.find(({ name }) => !isRace(name))
@@ -651,7 +656,7 @@ export function Looks({
     [name, mod, made_for, typeName(is, [kind, ...tags].join('/'))].join('\n')
   /** "58 of 120 people" */
   const getting = (name: string) => {
-    const some = lines.filter((one) => isIn(one, name, tagOf(name)) && gets(one))
+    const some = lines.filter((one) => isHere(one, name) && gets(one))
     const size = groups.find((one) => one.name === name)?.npcs ?? 0
     return plan && !looking && `${some.length.toLocaleString('en-US')} of ${people(size)}`
   }
@@ -1254,7 +1259,7 @@ export function Looks({
             </div>
           )}
           {at === MODS && <Find text="Find a type or a look" value={wanted} set={setWanted} />}
-          {group && !ofTag && (everybody || rule || past.rules[at]) && (
+          {group && !ofTags && (everybody || rule || past.rules[at]) && (
             <Switch
               label={`A look for ${group.name}`}
               on={rule ? !rule.stay : everybody}

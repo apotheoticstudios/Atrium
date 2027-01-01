@@ -132,7 +132,7 @@ fn kinds() -> Value {
         "tags": {
             "work": [["cook", "Cooks"], ["smith", "Smiths"], ["guard", "Guards"]],
             "standing": [["rich", "Rich people"], ["common", "Common people"]],
-            "origin": [["nord", "Nords"]], "fights": [], "age": []
+            "origin": [["nord", "Nords"]], "fights": [], "age": [], "being": [], "role": []
         }
     })
 }

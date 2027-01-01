@@ -1933,6 +1933,35 @@ test('all cooks can get a look, and the user can say who is one', async () => {
   await until(() => first() === 'Smith · Common · Nord')
 })
 
+test('a rule can be for several tags, with one of each kind', async () => {
+  const none = { role: [], being: [], standing: [], fights: [], age: [] }
+  KINDS.tags = {
+    ...none,
+    work: [
+      ['cook', 'Cooks'],
+      ['smith', 'Smiths'],
+    ],
+    origin: [['nord', 'Nords']],
+  }
+  const npcs = [
+    { ...person('Hilde'), woman: true, tags: ['cook', 'nord'] },
+    { ...person('Gerda'), woman: true, tags: ['smith', 'nord'] },
+    { ...person('Anna'), woman: true, tags: ['cook'] },
+    { ...person('Olaf'), woman: false, tags: ['nord'] },
+  ]
+  const who = { tags: ['cook', 'smith', 'nord'] }
+  const own = { name: 'Nords who work', who, presets: ['A'], skins: [], paints: [], chance: 100 }
+  const saved = { everybody: false, player: null, rules: [own] }
+  const sent = await made(() => ({ ...TYPED, saved, plan: { ...TYPED.plan!, npcs } }))
+  await looked()
+  await go('Nords who work')
+  expect(lines('Who they are').map(([name]) => name)).toEqual(['Gerda', 'Hilde'])
+  await choose('Shape of women for Nords who work', 'B')
+  await looked()
+  expect(sent.at(-1)!.rules).toEqual([{ ...own, presets: ['A', 'B'] }])
+  delete KINDS.tags
+})
+
 test('a list from before there were sliders gives nobody a tattoo', async () => {
   const saved = { everybody: true, player: null, rules: [] }
   const sent = await made(() => ({ ...TYPED, saved, needed: false }))
