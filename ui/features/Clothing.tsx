@@ -1868,7 +1868,7 @@ export function Clothing({
     ]
     return (
       <>
-        {dressed > 0 && !looking && (
+        {dressed > 0 && !looking && (worn > 0 || !mod.worn) && (
           <span>
             <Icon name="people" />
             {worn

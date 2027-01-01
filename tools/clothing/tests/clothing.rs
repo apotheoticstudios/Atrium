@@ -3619,13 +3619,15 @@ fn merchants_sell_what_people_wear() {
         .record("FACT", 0xD81, "TailorShop", &vendor(0xD91, 0xD71))
         .record("FACT", 0xD82, "MageShop", &vendor(0xD92, 0xD72));
     let chests = placed(0xDA0, &[(0xD90, 0xDB0), (0xD91, 0xDB1), (0xD92, 0xDB2)]);
-    let new: [Wear; 5] = [
+    let new: [Wear; 6] = [
         ("Mail", 0x4, HEAVY, 3000, 300, ARMOR),
         ("Suit", 0x4, NO_ARMOUR, 0, 150, CLOTHES),
         ("GrandRobe", 0x4, NO_ARMOUR, 0, 500, CLOTHES),
         ("Shirt", 0x4, NO_ARMOUR, 0, 5, CLOTHES),
         // Nothing says that somebody buys it, so the game would not show it.
         ("Tunic", 0x4, NO_ARMOUR, 0, 5, 0),
+        // Somebody wears it, and nobody sells it.
+        ("Guard Armor", 0x4, HEAVY, 3000, 300, ARMOR),
     ];
     let folder = Folder::new("clothing-sold");
     folder.plugins(&[
@@ -3646,6 +3648,8 @@ fn merchants_sell_what_people_wear() {
             .map(|goods| goods.split(',').collect())
             .unwrap_or_default()
     };
+    let mut worn = looks(&plan).into_iter().flat_map(|look| look.2);
+    assert!(worn.any(|piece| piece == "Guard Armor"));
     assert_eq!(plan["shops"], 3);
     assert_eq!(lines.len(), 3);
     assert_eq!(sells("DB0"), BTreeSet::from(["New.esp|C00~1"]));

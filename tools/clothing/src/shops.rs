@@ -2,7 +2,7 @@
 //! starts and changes no save, and what a chest has already it does not add again.
 use crate::kinds::{Kinds, OF_THE_GAME};
 use crate::rules::{Plan, by_chance};
-use crate::types::Main;
+use crate::types::{For, Main, OWNERS};
 use atrium_plugins::{Data, Game, Id, Shop};
 use std::collections::BTreeSet;
 use std::io;
@@ -20,9 +20,15 @@ pub fn lines(game: &Game, data: &Data, kinds: &Kinds, plan: &Plan) -> io::Result
         let of_game = |name: &str| OF_THE_GAME.iter().any(|one| one.eq_ignore_ascii_case(name));
         let is_new = game.home(id).is_some_and(|home| !of_game(&home.name));
         let main = kinds.kind(id).unwrap_or_default().main;
+        // Nobody sells the uniform of a hold, or what was made for one person.
+        let for_all = match kinds.tag(id).and_then(|tag| tag.owner) {
+            None => true,
+            Some(For::Some(owner)) => !OWNERS[owner].races.is_empty(),
+            Some(_) => false,
+        };
         let armor = game
             .armor(id)
-            .filter(|_| is_new && main != Some(Main::Under))?;
+            .filter(|_| is_new && for_all && main != Some(Main::Under))?;
         Some((armor, main, name(game, id)?))
     });
     let worn: Vec<_> = worn.collect();

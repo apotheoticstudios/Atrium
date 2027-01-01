@@ -624,6 +624,9 @@ test('it only offers groups that are in the game, and finds somebody in a long l
   await looked()
   expect(sent.at(-1)).toEqual({ rules: [], clothes: {}, general: ALL })
   expect(status()).toBe('150 people get new clothes once you save.')
+  await open('Your mods')
+  // No "Nobody gets it", because somebody does.
+  expect(wardrobe()[1]).toEqual(['Worn', 'Heavy armor: 1,200', '1 person may wear it already'])
   await open('Guards')
   expect(lines()).toHaveLength(100)
   expect(text('.at-pane')).not.toContain('Who keeps their own clothes')
