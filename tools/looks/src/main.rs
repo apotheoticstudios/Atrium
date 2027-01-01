@@ -681,11 +681,14 @@ fn write(
     if clothes.stiff.len() > SHOWN {
         pieces.push(format!("and {} more", clothes.stiff.len() - SHOWN));
     }
+    let whose = if clothes.people == shaped.len() {
+        people(clothes.people, "", "").trim_end().to_owned()
+    } else {
+        let [some, all] = [clothes.people, shaped.len()].map(with_commas);
+        format!("{some} of {all} people")
+    };
     let title = format!(
-        "The clothes of {} of {} people may not fit their new shape yet. Build them in \
-         Outfit builder",
-        with_commas(clothes.people),
-        with_commas(shaped.len())
+        "The clothes of {whose} may not fit their new shape yet. Build them in Outfit builder"
     );
     if !pieces.is_empty() {
         plan.problem(&title, pieces);

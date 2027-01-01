@@ -420,7 +420,8 @@ async function made(
       const is = answer(body.rules)
       if (typeof is === 'string') throw { code: 'LOOKS', message: is }
       const some = body.rules.everybody || body.rules.heights || body.rules.rules.length
-      return whole(some ? is : { ...is, plan: null, needed: false })
+      const adults = is.plan?.npcs.map((one) => ({ ...one, shape: null, skin: null, paints: [] }))
+      return whole(some ? is : { ...is, plan: null, adults, needed: false })
     }
     if (type === 'tattooPictures')
       return (body as unknown as { textures: string[] }).textures.map((texture) => ({
@@ -1009,6 +1010,20 @@ test('a choice for one person that comes to nothing says so', async () => {
   expect(text('.at-pane .part')).toBe(
     'Not all of it countsGone is not in this profile, so they get what their group gets.',
   )
+})
+
+test('one person can get a look without one for everybody', async () => {
+  const sent = await made(() => TWO)
+  await find('hilde')
+  await press('Hilde')
+  await press('Choose a look: Hilde')
+  await choose('Shape of Hilde', 'Slim')
+  await looked()
+  const { everybody, rules } = sent.at(-1)!
+  expect([everybody, rules.map(({ name, presets }) => [name, presets])]).toEqual([
+    false,
+    [['Hilde', ['Slim']]],
+  ])
 })
 
 test('a look for one person says what comes of it', async () => {

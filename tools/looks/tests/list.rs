@@ -2438,6 +2438,19 @@ fn people_who_never_change_and_followers_are_left_out() {
     assert!(!gets(&list, "A11") && gets(&list, "A01"), "{list}");
     let line = "1 person stays as they are, since they can follow you and Followers is off";
     assert!(said.contains(line) && !said.contains("You chose"), "{said}");
+    // What is chosen for one of them alone counts all the same, and nothing else does.
+    let who = json!({ "npcs": ["0xA11~Skyrim.esm"] });
+    let alone = json!({ "name": "Hulda", "who": who, "presets": ["Slim"] });
+    let (_, said, list) = setup.list(json!({ "heights": 5, "rules": [alone, rule] }));
+    let line = list.lines().find(|line| line.starts_with("npc\tA11\t"));
+    let number = line.and_then(|line| line.split('\t').nth(2)).unwrap();
+    let looks: Vec<_> = list.split("\nlook\t").skip(1).collect();
+    let look = looks[number.parse::<usize>().expect(&list)];
+    let first = look.lines().next().unwrap();
+    assert!(!first.ends_with("\t-".repeat(2).as_str()), "{list}");
+    let all = look.split("\nplugin").next().unwrap();
+    assert!(!all.contains("paints") && !all.contains("height"), "{list}");
+    assert!(!said.contains("follow you"), "{said}");
     let (_, said, list) = setup.list(with(json!({ "followers": true })));
     assert!(gets(&list, "A11") && gets(&list, "A01"), "{list}");
     assert!(!said.contains("follow you"), "{said}");

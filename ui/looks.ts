@@ -180,6 +180,8 @@ export type Looks = {
       group?: string | null
     })[]
   } | null
+  /** The same people without rules, as long as there is no plan. */
+  adults?: NonNullable<Looks['plan']>['npcs']
   /** The rules that the looks in the profile were made with. */
   saved: LooksRules | null
   people: People

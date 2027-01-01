@@ -479,7 +479,7 @@ The rules, from top to bottom:
 - `"heights": 4` beside `rules` makes each adult up to 4 percent smaller or taller, always the same for each of them. It can be 1 to 10, and `true` from older lists is 4. Only whom the rules can be about, so not who shall stay as they are, and never your own character. Only our own engine can do this.
 - `"player": "Slim"` beside `rules` gives your own character this preset, if the sex fits. Without it the character has the plain body. It is only the shape, never for a child race, and with OBody NG or AutoBody AE their menu is used instead.
 - Files of the user and of other mods are only read. Settings for OBody NG and OSkin NG that are there count for our own engine too: those for single NPCs before these rules, those for groups after them.
-- `"people": { "never": ["0x1A696~Skyrim.esm"], "followers": true }` beside `rules`: whom `never` names stays as they are, whatever else is set. **Without `followers` no rule is about anybody who can follow the player.**
+- `"people": { "never": ["0x1A696~Skyrim.esm"], "followers": true }` beside `rules`: whom `never` names stays as they are, whatever else is set. **Without `followers` only a rule that names them in `npcs` is about somebody who can follow the player.**
 - Whoever has the body UBE stays as they are too.
 - Who has a shape from RaceMenu by the files of a mod (BodyGen) keeps it.
 - Write the files again when the mods have changed.

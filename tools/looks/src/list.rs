@@ -389,7 +389,7 @@ pub fn make<'a, 'n>(
             }
         }
         all.push(look);
-        if rules.heights > 0 && kept.is_none() {
+        if rules.heights > 0 && kept.is_none() && !rules.leaves_out(game, npc) {
             let _ = writeln!(paint, "height\t{}", rules.heights);
         }
         // Whoever was chosen for a shape gets exactly this one.

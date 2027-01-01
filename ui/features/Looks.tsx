@@ -1043,11 +1043,7 @@ export function Looks({
         )}
         {!single.length && !crowds.length && (!some.length || !wanted) && (
           <p className="t-small muted" role="status">
-            {!plan
-              ? 'Give everyone a look first. Then you find each person here.'
-              : wanted
-                ? 'No adult has this name.'
-                : 'There is nobody in this profile.'}
+            {wanted ? 'No adult has this name.' : 'There is nobody in this profile.'}
           </p>
         )}
       </>
@@ -1181,7 +1177,7 @@ export function Looks({
           off={why}
           supply={missing && supply(missing.page, missing.name)}
           first={
-            everybody || shared.length
+            everybody || all.rules.length || all.player
               ? undefined
               : shapes || skins
                 ? { name: 'Give everyone a look', go: () => turnAll(true) }
@@ -1464,7 +1460,7 @@ export function Looks({
             {(!zero || is.people.followers) && (
               <Part
                 title="Followers"
-                about="They can get a look too. NPC clothing has the same switch."
+                about="If this is off, a follower only gets a look that you choose for them alone. NPC clothing has the same switch."
                 aside={
                   <Switch
                     label="A look for followers"
@@ -1624,7 +1620,7 @@ const without = (all: string[], name: string) => all.filter((one) => one !== nam
 
 /** Those who get something come first. Whoever never changes stays in their place in the list. */
 function inOrder(is?: Answer) {
-  const all = is?.plan?.npcs ?? []
+  const all = is?.plan?.npcs ?? is?.adults ?? []
   const never = new Set(is?.people.never)
   const isFirst = all.map((one) => gets(one) || never.has(one.id))
   const lines = [...all.filter((_, i) => isFirst[i]), ...all.filter((_, i) => !isFirst[i])]

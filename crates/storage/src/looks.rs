@@ -105,6 +105,10 @@ pub struct Looks {
     choices: Choices,
     /// None without rules.
     plan: Option<Plan>,
+    /// All who are surely adults, if there is no plan that says it. So somebody can choose a look for one
+    /// person without one for everybody.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    adults: Vec<Person>,
     /// The rules that the looks in the profile were made with.
     saved: Option<Rules>,
     people: People,
@@ -255,11 +259,18 @@ impl Store {
         rules.people = Some(people.clone());
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, false)?;
         let (choices, written) = thread::scope(|scope| {
-            let written = scope.spawn(|| write(&ready, &rules));
+            let written = scope.spawn(|| {
+                let adults = match rules.is_empty() {
+                    true => plan_of(&ready, &rules)?.npcs,
+                    false => Vec::new(),
+                };
+                write(&ready, &rules).map(|(plan, files)| (plan, files, adults))
+            });
             let choices = ready.ask(ready.command("choices"));
             (choices, written.join())
         });
-        let (plan, files) = written.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        let written = written.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        let (plan, files, adults) = written?;
         let (needed, saved) = self.compare_made(target, SUBJECT, files, LIST)?;
         // On another computer it came with a collection, and is no mod that Atrium made there.
         let brought = || {
@@ -278,6 +289,7 @@ impl Store {
             needed,
             choices,
             plan,
+            adults,
             saved,
             people_before: self.people_before(&target.id, SUBJECT)?,
             people,
@@ -374,12 +386,8 @@ impl Store {
     }
 }
 
-/// Who gets what, and the files for it by their keys. None of these without rules. If nobody gets
-/// anything, the list has to be there for later, and the files still say who stays as they are.
-fn write(ready: &Ready, rules: &Rules) -> Result<(Option<Plan>, Files)> {
-    if rules.is_empty() {
-        return Ok(Default::default());
-    }
+/// What the program says about these rules. It writes the files for them beside the list.
+fn plan_of(ready: &Ready, rules: &Rules) -> Result<Plan> {
     let [list, output] = [LIST, "output"].map(|name| ready.folder.path().join(name));
     let text = serde_json::to_vec(rules).map_err(|e| PROGRAM.failed(e.to_string()))?;
     fs::write(&list, text)?;
@@ -398,7 +406,17 @@ fn write(ready: &Ready, rules: &Rules) -> Result<(Option<Plan>, Files)> {
              earlier one. The reason: {why}"
         ))
     })?;
-    let mut plan: Plan = PROGRAM.parse(&said)?;
+    PROGRAM.parse(&said)
+}
+
+/// Who gets what, and the files for it by their keys. None of these without rules. If nobody gets
+/// anything, the list has to be there for later, and the files still say who stays as they are.
+fn write(ready: &Ready, rules: &Rules) -> Result<(Option<Plan>, Files)> {
+    if rules.is_empty() {
+        return Ok(Default::default());
+    }
+    let mut plan = plan_of(ready, rules)?;
+    let [list, output] = [LIST, "output"].map(|name| ready.folder.path().join(name));
     let made = atrium_scan::list(&output, |_| false, |_| true);
     let made = made.map_err(|failure| Failure {
         code: failure.code,
@@ -506,6 +524,13 @@ mod tests {
             (&none["needed"], &none["plan"], &none["saved"]),
             (&json!(false), &Value::Null, &Value::Null)
         );
+        // Each person is there before anybody has a look.
+        let first = &none["adults"][0];
+        assert_eq!(
+            (&first["name"], &first["shape"]),
+            (&json!("First of the Guards"), &Value::Null)
+        );
+        assert_eq!(ask(&mut world, &guards()).unwrap().get("adults"), None);
         let farmers = json!({ "name": "Farmers", "npcs": 2, "women": 1, "men": 1 });
         assert_eq!(none["groups"][1], farmers);
         let rough = json!({

@@ -259,13 +259,11 @@ impl Rules {
         if is_ube(game, npc) {
             return Some(Kept::Ube);
         }
-        // Whoever only may be able to counts too.
-        let follows = can_follow(&game.sources(npc, Part::Factions)) != Some(false);
-        if follows && !self.people.followers {
+        let rules = self.about(game, npc);
+        if rules.is_empty() && self.leaves_out(game, npc) {
             return Some(Kept::Follower);
         }
-        let rules = self.rules.iter().enumerate();
-        let mut rules = rules.filter(|(_, rule)| rule.is_for(game, npc)).peekable();
+        let mut rules = rules.into_iter().peekable();
         if let Some((at, _)) = rules.next_if(|(_, first)| first.stay) {
             return Some(Kept::Rule(at));
         }
@@ -279,9 +277,23 @@ impl Rules {
         if self.kept(game, npc).is_some() {
             return Vec::new();
         }
-        let rules = self.rules.iter().enumerate();
-        let rules = rules.filter(|(_, rule)| rule.is_for(game, npc));
+        let rules = self.about(game, npc).into_iter();
         rules.take_while(|(_, rule)| !rule.stay).collect()
+    }
+
+    /// They can follow the player, and the user wants nothing for all of these.
+    pub fn leaves_out(&self, game: &Game, npc: &Npc) -> bool {
+        // Whoever only may be able to counts too.
+        let follows = || can_follow(&game.sources(npc, Part::Factions)) != Some(false);
+        !self.people.followers && follows()
+    }
+
+    /// What the user chose for one of these alone still counts.
+    fn about(&self, game: &Game, npc: &Npc) -> Vec<(usize, &Rule)> {
+        let is_left_out = self.leaves_out(game, npc);
+        let rules = self.rules.iter().enumerate();
+        let rules = rules.filter(|(_, rule)| !is_left_out || rule.is_for_single());
+        rules.filter(|(_, rule)| rule.is_for(game, npc)).collect()
     }
 }
 
