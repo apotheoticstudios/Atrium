@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import type { Choice, Outfits as Plan, Why } from '../outfits'
 import { Bench, Choices, FEW, Find, Part, Tiles, type Tile } from './Bench'
 import { Arrow, type IconName } from '../icons'
@@ -24,6 +24,10 @@ function grouped<T>(all: T[], of: (one: T) => string) {
   }
   return groups
 }
+/** The second press of a double click would hit what came into the place of the button. */
+const once = (act: () => void) => (e: MouseEvent) => void (e.detail < 2 && act())
+/** Outfit 2 comes before Outfit 10. */
+const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 /** What a file is called that only says which kind of clothes it has. Its folder says more. */
 const VAGUE =
   /^(cuirass|torso|outfit|body|gloves|gauntlets|boots|shoes|robes?|dress|armou?r|clothes)/i
@@ -51,7 +55,7 @@ const personOf = (mesh: string) => titled(folderOf(mesh) ?? mesh)
 /** Pieces of the same mod in one line. Those of no mod have the name of their file, and its folder. */
 function byMod({ mods }: Plan, meshes: string[]): Line[] {
   const lines = [...grouped(meshes, (mesh) => mods[mesh] ?? '')].sort(([a], [b]) =>
-    a.localeCompare(b),
+    order.compare(a, b),
   )
   return lines.flatMap(([mod, own]): Line[] =>
     mod
@@ -72,6 +76,7 @@ export function Outfits({
   off,
   percent,
   deploy,
+  update,
   browse,
   resolve,
   looks,
@@ -89,6 +94,8 @@ export function Outfits({
   percent?: number
   /** Puts the profile into the game first. It is there already without this. */
   deploy?: () => void
+  /** The same, if the profile has changed since the last time. */
+  update?: () => void
   /** Opens Browse, where whoever has no body for the outfits finds one. */
   browse: () => void
   /** Opens Conflicts, where another mod can win over the outfits. */
@@ -156,6 +163,12 @@ export function Outfits({
   const changed = builds.reduce((sum, build) => sum + build.changed, 0)
   const total = builds.reduce((sum, { sets }) => sum + sets, 0)
   const good = total - failed.length
+  /** Nothing else has to be done, but the game does not have the newest changes. */
+  const waits =
+    !!update &&
+    !(needed || building || looking || percent !== undefined) &&
+    (!!plan || error?.code === 'NO_SETS')
+  const later = waits ? ' Your latest changes are not deployed yet.' : ''
   const state = deploy ? (
     (off ?? `Deploy ${name} to build its outfits.`)
   ) : restoring ? (
@@ -176,7 +189,7 @@ export function Outfits({
   ) : percent !== undefined ? (
     'Deploying'
   ) : !plan ? (
-    (error?.message ?? 'Checking outfits')
+    ((error && error.message + later) ?? 'Checking outfits')
   ) : looking ? (
     'Checking outfits'
   ) : needed ? (
@@ -193,24 +206,36 @@ export function Outfits({
         `${good > 0 ? failed.length.toLocaleString('en-US') : count(failed.length, 'outfit')} failed`,
     ]
       .filter(Boolean)
-      .join(', ') + '.'
+      .join(', ') +
+    '.' +
+    later
   ) : (
-    'Nothing to build.'
+    'Nothing to build.' + later
   )
-  const more = (
+  const put = (
+    <button
+      className="at-btn t-strong primary"
+      disabled={!!off}
+      {...hint(off)}
+      onClick={deploy ?? update}
+    >
+      Deploy
+    </button>
+  )
+  const more = waits ? (
+    put
+  ) : (
     <button className="at-btn t-strong primary" onClick={browse}>
       Browse mods
     </button>
   )
   const buttons = deploy ? (
-    <button className="at-btn t-strong primary" disabled={!!off} onClick={deploy}>
-      Deploy
-    </button>
+    put
   ) : building ? (
     // Half of an old build is no use to anybody.
     !restoring &&
     !finishing && (
-      <button className="at-btn t-strong" onClick={stop}>
+      <button className="at-btn t-strong" onClick={once(stop)}>
         Stop
       </button>
     )
@@ -244,7 +269,7 @@ export function Outfits({
           className={'at-btn t-strong' + (needed ? ' primary' : '')}
           disabled={!!off || looking}
           {...hint(off)}
-          onClick={build}
+          onClick={once(build)}
         >
           {!needed
             ? 'Retry failed'
@@ -255,6 +280,7 @@ export function Outfits({
                 : 'Remove old outfits'}
         </button>
       )}
+      {waits && put}
     </>
   )
   const note = (
@@ -335,7 +361,7 @@ export function Outfits({
   /** Those of all mods, enabled or not. */
   const all = [...(pieces as Piece[]), ...left]
     .map((one) => ({ ...one, mod: one.mod ?? plan.mods[one.mesh] ?? null }))
-    .sort((a, b) => nameFor(a).localeCompare(nameFor(b)))
+    .sort((a, b) => order.compare(nameFor(a), nameFor(b)))
   /** The bodies for each name. Clothes for women and for men are often called the same. */
   const bodiesOf = new Map<string, Set<string>>()
   for (const one of all) {
@@ -522,7 +548,10 @@ export function Outfits({
             }),
           // Where nothing told which one is right, somebody should look first.
           ...[...choices]
-            .sort((a, b) => +!!a.automatic.why - +!!b.automatic.why)
+            .sort(
+              (a, b) =>
+                +!!a.automatic.why - +!!b.automatic.why || order.compare(a.chosen, b.chosen),
+            )
             .map((one): Line => {
               const { mesh, chosen, automatic, sets, versions, from } = one
               // The line has the name already, so a version only needs what is different.
@@ -573,7 +602,10 @@ export function Outfits({
         own: pieces.some(({ set, parts = {} }) =>
           Object.keys(parts).some((one) => isOff(set, one)),
         ),
-        lines: pieces.filter(({ parts }) => parts).map(partsOf),
+        lines: pieces
+          .filter(({ parts }) => parts)
+          .sort((a, b) => order.compare(a.set, b.set))
+          .map(partsOf),
       },
       {
         title: 'Failed',
@@ -662,7 +694,7 @@ export function Outfits({
           ...here.flatMap(({ doubt, ...one }) => (doubt ? { ...one, why: doubt } : [])),
         ]
           .filter(({ mesh }) => !mesh || !isGone({ mesh }) || here.some(isOne(mesh)))
-          .sort((a, b) => a.set.localeCompare(b.set))
+          .sort((a, b) => order.compare(a.set, b.set))
           .map(({ set, why = '', mesh }) => ({
             ...{ key: mesh ? mesh + why : undefined, of: mesh ?? undefined },
             ...{ name: set, more: capital(why) },
@@ -859,7 +891,7 @@ export function Outfits({
                     ? plan.left.length
                       ? `No other outfits are enabled for ${who.body}.`
                       : `None of your mods has outfits for ${who.body}.`
-                    : `${plan.saved ? 'Fitted' : 'Building fits them'} to the body ${who.body}${shapes[0] === PLAIN ? '' : ' and the shape below'}.`,
+                    : `${needed && !plan.saved ? 'Building fits them' : 'Fitted'} to the body ${who.body}${shapes[0] === PLAIN ? '' : ' and the shape below'}.`,
                   // Without this, nobody knows where hundreds of them come from.
                   vanilla > 0 &&
                     `${vanilla.toLocaleString('en-US')} of them ${vanilla > 1 ? 'are' : 'is'} from Skyrim itself.`,
@@ -1177,7 +1209,7 @@ function Toggle({
       disabled={disabled}
       // Holding the key down or a double click would take it back at once.
       onKeyDown={(e) => e.repeat && e.preventDefault()}
-      onClick={(e) => e.detail < 2 && set(!on)}
+      onClick={once(() => set(!on))}
     >
       {words[on ? 0 : 1]}
     </button>
@@ -1218,7 +1250,7 @@ function Mods({
     })
     .filter(({ those }) => those.length)
     // Those of no mod come last.
-    .sort((a, b) => +!a.mod - +!b.mod || a.mod.localeCompare(b.mod))
+    .sort((a, b) => +!a.mod - +!b.mod || order.compare(a.mod, b.mod))
   /** Whatever is searched for shows at once. */
   const isShown = !!text || mods.size === 1
   const [flipped, setFlipped] = useState<string[]>([])

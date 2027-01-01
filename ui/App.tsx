@@ -1722,6 +1722,7 @@ export function App(props: AppProps) {
               off={running.includes('game') ? 'Close Skyrim to build outfits.' : (held ?? off)}
               percent={frame.percent}
               deploy={current ? undefined : () => void deploy.press()}
+              update={current && !done ? () => void deploy.press() : undefined}
               browse={frame.browse}
               resolve={() => go('conflicts')}
               looks={opener('looks')}

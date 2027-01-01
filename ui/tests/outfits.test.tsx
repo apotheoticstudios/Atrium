@@ -185,6 +185,27 @@ test('changes of the profile are deployed first', async () => {
   expect((await profile()).rows.map(({ enabled }) => enabled)).toEqual([false, true, true])
 })
 
+test('a new mod that is not deployed yet is one press away', async () => {
+  await open()
+  await press(build()!.textContent!)
+  await until(() => status() === '2 outfits up to date.')
+  const { id, revision, rows } = await profile()
+  await dispatch({
+    type: 'save',
+    target: { id, revision },
+    rows: [...rows, mod(3, 'More', { 'readme.txt': 'hello' })],
+  })
+  await mount()
+  await builder()
+  const waits = '2 outfits up to date. Your latest changes are not deployed yet.'
+  await until(() => status() === waits)
+  expect(status()).toBe(waits)
+  await press('Deploy')
+  await until(() => status() === '2 outfits up to date.')
+  expect(status()).toBe('2 outfits up to date.')
+  expect(button('Deploy')).toBeUndefined()
+})
+
 test('a question before the build is asked in the window, and not behind it', async () => {
   await open()
   await choose('Shape for 3BA', 'Mine')
@@ -613,8 +634,8 @@ test('single parts of an outfit can be taken off, and put on again', async () =>
   const off = () => sent.at(-1)!.answers!.off
   // Only those that have any.
   expect(await lines('Parts')).toEqual([
-    ['Coat', 'Robes 1.0', 'None off'],
     ['Cape', 'Robes 1.0', 'None off'],
+    ['Coat', 'Robes 1.0', 'None off'],
   ])
   await press('Parts of Coat: None off')
   await flip('Hood of Coat')
@@ -787,6 +808,17 @@ test('an outfit is found by its name in the game', async () => {
   await show(plan, false)
   const [, , tunic] = await lines('All outfits')
   expect(tunic!.slice(0, 2)).toEqual(['Tunic', 'Up to date'])
+})
+
+test('outfit 2 comes before outfit 10', async () => {
+  const piece = (set: string) => ({ set, mesh: `Meshes\\${set}`, mod: 'Robes', body: '3BA' })
+  const pieces = [piece('Robe 10'), piece('Robe 2')].map((one) => {
+    return { ...one, parts: { hood: 'Hood' } }
+  })
+  await show({ ...PLAN, guessed: [], pieces })
+  const names = async (page: string) => (await lines(page)).map(([name]) => name)
+  expect((await names('All outfits')).slice(1)).toEqual(['Robe 2', 'Robe 10'])
+  expect(await names('Parts')).toEqual(['Robe 2', 'Robe 10'])
 })
 
 test('clothes of the game have their names from there, and say for whom they are', async () => {
@@ -1306,6 +1338,11 @@ test('nothing else changes the game folder during a build, which can be stopped'
   expect(document.querySelectorAll('.at-bench [role=progressbar]')).toHaveLength(1)
   expect(labelled('Shape for 3BA').querySelectorAll('button:not(:disabled)')).toHaveLength(0)
   expect(build()).toBeUndefined()
+  // The second press of a double click on Build lands here.
+  await act(async () =>
+    button('Stop')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })),
+  )
+  expect(stopped()).toBe(0)
   await press('Stop')
   expect(stopped()).toBe(1)
   await wait()

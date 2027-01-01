@@ -254,9 +254,12 @@ impl Store {
             JOIN managed_files m ON m.path_key IN (f.path_key,'data/'||f.path_key)
             WHERE f.variant_id=?1 AND f.path_key LIKE '%.nif' AND m.digest<>f.digest
             AND NOT EXISTS (SELECT 1 FROM variant_files p
-                WHERE p.variant_id=?2 AND p.path_key=f.path_key AND p.digest=m.digest)";
+                WHERE p.variant_id=?2 AND p.path_key=f.path_key AND p.digest=m.digest)
+            -- Before the next deploy, it can also be one of an older build.
+            AND EXISTS (SELECT 1 FROM variant_files o JOIN profile_mods USING (variant_id)
+                WHERE profile_id=?3 AND o.path_key=f.path_key AND o.digest=m.digest)";
         let mut find = self.0.prepare(sql)?;
-        let args = params![ready.on, patched.map(|(id, _)| id)];
+        let args = params![ready.on, patched.map(|(id, _)| id), target.id];
         let mut all = BTreeMap::new();
         for key in find.query_map(args, |r| r.get::<_, String>(0))? {
             let key = key?;
@@ -1112,6 +1115,17 @@ mod tests {
         assert_eq!(read(&world, IRON), "iron");
         let hidden = &ask(&world, &["Mine"]).unwrap()["hidden"];
         assert_eq!(hidden, &json!({ "meshes\\iron\\robe": "Iron 1" }));
+        // A build that is not deployed yet is hidden by nobody.
+        world
+            .store
+            .0
+            .execute("DELETE FROM file_winners", [])
+            .unwrap();
+        deploy(&mut world);
+        build(&world, &["Other"]).unwrap();
+        keep(&mut world);
+        assert_eq!(read(&world, IRON), "Mine: iron");
+        assert_eq!(ask(&world, &["Other"]).unwrap()["hidden"], json!({}));
     }
 
     #[test]
