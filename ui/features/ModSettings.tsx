@@ -387,7 +387,7 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   if (!isFromFile && !isLoud && !startsShort) return name
   const words = inCapitals(
     (isLoud ? name.toLowerCase() : name)
-      .replace(/^([bfirsu]|str|db)(?=[A-Z])/, '')
+      .replace(/^([bfirsu]|str|db)(?=\d?[A-Z])/, '')
       .replace(/_+/g, ' ')
       .replace(/([a-z]|\d(?=[A-Z][a-z]))(?=[A-Z])/g, '$1 ')
       .replace(/([A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])(?!Sync)/g, '$1 ')

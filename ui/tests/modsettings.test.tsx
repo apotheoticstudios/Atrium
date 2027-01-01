@@ -1801,7 +1801,14 @@ test('names from files become words, and all others stay as they are', () => {
     ...{ GamepadModifier1: 'Gamepad modifier 1', Slot12: 'Slot 12', iCost1H: 'Cost 1H' },
     ...{ LODObjectGamma: 'LOD object gamma', NPCsMakeMeals: 'NPCs make meals' },
     ...{ UILimitVSyncOff: 'UI limit VSync off', SUMMON_ANY_2: 'Summon any 2' },
-    ...{ npc: 'NPC', fSkillXPMult: 'Skill XP multiplier', dbMax: 'Max', xp: 'XP', oil: 'Oil' },
+    ...{
+      npc: 'NPC',
+      fSkillXPMult: 'Skill XP multiplier',
+      dbMax: 'Max',
+      b2HWeapon: '2H weapon',
+      xp: 'XP',
+      oil: 'Oil',
+    },
     ...{ HdrUIBrightness: 'HDR UI brightness', bUseIDs: 'Use IDs' },
   }
   for (const [name, shown] of Object.entries(words))

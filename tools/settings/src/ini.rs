@@ -83,9 +83,25 @@ pub fn entries(text: &str) -> Vec<Entry<'_>> {
     all
 }
 
-/// An explanation can be for the next settings too, as in `Set LampX and LampY to 0 to 100`, or if it
-/// has their letters, as in `X is right and left, Y is up and down`.
+/// An explanation can be for the next settings too, as in `Set LampX and LampY to 0 to 100`. That
+/// above `LampX` is also for `LampY`, if it has its letter, or says nothing about one direction.
 fn explain_next(all: &mut [Entry]) {
+    const WAYS: [&str; 14] = [
+        "x",
+        "y",
+        "z",
+        "left",
+        "right",
+        "up",
+        "down",
+        "horizontal",
+        "horizontally",
+        "vertical",
+        "vertically",
+        "height",
+        "width",
+        "depth",
+    ];
     let axis = |key: &str| key.ends_with(['X', 'Y', 'Z']).then(|| key.len() - 1);
     let keys: HashSet<_> = all.iter().map(|one| one.key.to_lowercase()).collect();
     for at in 1..all.len() {
@@ -103,10 +119,12 @@ fn explain_next(all: &mut [Entry]) {
             let mut between = words[a.min(b)..a.max(b)].iter();
             between.all(|word| ["and", "or"].contains(word) || keys.contains(*word))
         });
+        let is_one_way = words.iter().any(|word| WAYS.contains(word));
         let is_beside = axis(one.key).is_some_and(|end| {
             above.key.get(..end) == one.key.get(..end)
                 && axis(above.key) == Some(end)
-                && place(&one.key[end..]).is_some()
+                && !words.is_empty()
+                && (place(&one.key[end..]).is_some() || !is_one_way)
         });
         if is_list || is_beside {
             one.comment.clone_from(&above.comment);

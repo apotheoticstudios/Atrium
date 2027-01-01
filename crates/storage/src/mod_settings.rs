@@ -850,8 +850,8 @@ fn is_settings(key: &str, known: &Known) -> bool {
     }
 }
 
-/// `Lamp.json`, `Lamp/Lamp.json` and `Lamp/Settings.ini` beside `Lamp.dll`. `of_plugin` in
-/// `tools/settings/src/plugins.rs` is the same rule.
+/// `Lamp.json`, `Lamp/Lamp.json`, `Lamp/Settings.ini` and `Lamp/Profiles/Oil.ini` beside `Lamp.dll`.
+/// `of_plugin` in `tools/settings/src/plugins.rs` is the same rule, but shows only the profile in use.
 fn is_of_plugin(name: &str, plugins: &HashSet<String>) -> bool {
     let Some((path, end)) = name.rsplit_once('.') else {
         return false;
@@ -859,7 +859,11 @@ fn is_of_plugin(name: &str, plugins: &HashSet<String>) -> bool {
     let is_own = match path.split_once('/') {
         Some((folder, file)) => {
             let is_named = file == folder || WORDS.iter().any(|word| file.contains(word));
-            plugins.contains(folder) && !file.contains('/') && is_named
+            let is_own = match file.split_once('/') {
+                Some((folder, file)) => folder == "profiles" && end == "ini" && !file.contains('/'),
+                None => is_named,
+            };
+            plugins.contains(folder) && is_own
         }
         None => plugins.contains(path),
     };
@@ -1678,6 +1682,10 @@ mod tests {
             ("oil.can/config.json", true),
             ("lamp/rules.json", false),
             ("lamp/deep/settings.json", false),
+            ("lamp/profiles/oil.ini", true),
+            ("lamp/profiles/oil.json", false),
+            ("lamp/profiles/deep/oil.ini", false),
+            ("other/profiles/oil.ini", false),
             ("other/settings.json", false),
             ("other.json", false),
             ("lamp/settings.txt", false),

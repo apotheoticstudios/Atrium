@@ -883,6 +883,7 @@ fn files_of_common_plugins_read_as_they_are_meant() {
                ; Gamepad button for the next lamp.\nNext = 275\n\n\
                ; Set WickMode and OilMode. 0 - slow, 1 - fast, 2 - both\nWickMode = 0\nOilMode = 2\nGlassMode = 2\n\n\
                ; X is right and left, Y is up and down.\nPlaceX = 3\nPlaceY = 4\nPlaceZ = 5\n\n\
+               ; Where the light is, seen from the lamp\nLightX = 3\nLightY = 4\nLightZ = 5\nb2Wicks = 0\nb2 = 0\n\n\
                ; Where it stands:\n; \"all\"  = everywhere\n; \"home\" = at home\nWhere = all\n\n\
                ; - Oil - burns long,\n;   and smells\n; - Wax - does not\nBurns = Oil\nToggleKeys = 0x23\nMaxKeys = 3\n\
                [Colors]\nFlame = 0xFF8C00\nGlass = 3\n";
@@ -906,6 +907,9 @@ fn files_of_common_plugins_read_as_they_are_meant() {
     assert_eq!(short("GlassMode"), json!(["number", 2, false]));
     assert_eq!(short("PlaceY"), json!(["number", 4, true]));
     assert_eq!(short("PlaceZ"), json!(["number", 5, false]));
+    assert_eq!(short("LightZ"), json!(["number", 5, true]));
+    assert_eq!(short("b2Wicks"), json!(["toggle", false, false]));
+    assert_eq!(short("b2"), json!(["number", 0, false]));
     assert_eq!(of("Where")["words"], json!(["all", "home"]));
     assert_eq!(of("Burns")["words"], json!(["Oil", "Wax"]));
     assert_eq!(short("ToggleKeys"), json!(["key", 35, false]));
@@ -1232,6 +1236,54 @@ fn a_folder_of_a_plugin_has_defaults_too_and_so_have_its_looks() {
     data.run("set", &[modex, "Open Menu Modifier", "0"])
         .unwrap();
     assert!(data.text(modex).contains("\"Open Menu Modifier\": 0\n"));
+}
+
+#[test]
+fn of_the_profiles_of_a_plugin_the_one_in_use_is_shown() {
+    let (data, first) = (Data::new("profiles"), Data::new("profiles-first"));
+    let first_folder = first.0.to_str().unwrap();
+    data.write("SKSE/Plugins/Cam.dll", "");
+    data.write("SKSE/Plugins/Cam/Cam.ini", "ProfileName=oil.ini\n");
+    data.write("SKSE/Plugins/Cam/Profiles/Oil.ini", "fGlow=2.000000\n");
+    data.write("SKSE/Plugins/Cam/Profiles/Wax.ini", "fGlow=3.000000\n");
+    // A plugin can have this name, and its files are its own.
+    data.write("SKSE/Plugins/Profiles.dll", "");
+    data.write("SKSE/Plugins/Profiles/Settings.ini", "iDrops=1\n");
+    // The mod brought both, and says another one.
+    first.write("skse/plugins/cam/cam.ini", "ProfileName=Wax.ini\n");
+    first.write("skse/plugins/cam/profiles/oil.ini", "fGlow=1.000000\n");
+    first.write("skse/plugins/cam/profiles/wax.ini", "fGlow=1.000000\n");
+    let titles = || -> Value {
+        let list = data.run("list", &[first_folder]).unwrap();
+        let list: Value = serde_json::from_str(&list).unwrap();
+        assert_eq!(list["problems"], json!([]));
+        let mods = list["mods"].as_array().unwrap().iter().map(|one| {
+            let setting = &one["pages"][0]["settings"][0];
+            json!([
+                one["title"],
+                setting["value"],
+                setting["default"],
+                setting["words"]
+            ])
+        });
+        mods.collect()
+    };
+    let other = json!(["Profiles: Settings", 1, null, null]);
+    let cam = json!(["Cam", "oil.ini", "Wax.ini", ["Oil.ini", "Wax.ini"]]);
+    let lamp = json!(["Lamp", true, true, null]);
+    let oil = json!(["Cam: Profile Oil", 2.0, 1.0, null]);
+    assert_eq!(titles(), json!([lamp, cam, oil, other]));
+    let set = |name: &str, id: &str, input: &str| {
+        data.run("set", &[name, id, input, first_folder]).unwrap();
+    };
+    set("Cam/Profiles/Oil.ini", "fGlow", "1.5");
+    assert_eq!(
+        data.text("SKSE/Plugins/Cam/Profiles/Oil.ini"),
+        "fGlow=1.5\n"
+    );
+    set("Cam/Cam.ini", "ProfileName", "Wax.ini");
+    let wax = json!(["Cam: Profile Wax", 3.0, 1.0, null]);
+    assert_eq!(titles()[2], wax);
 }
 
 const SEEN: &str = "SKSE/Plugins/AtriumSettings.menus.txt";

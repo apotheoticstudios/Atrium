@@ -121,6 +121,17 @@ pub fn read(
         }
         note_held(&mut settings);
         name_by_section(&mut settings);
+        if let Some((folder, _)) = name.split_once('/') {
+            let all = profiles(&path(data, folder))?;
+            for one in &mut settings {
+                // The profile is a choice of those that are there.
+                if all.len() > 1 && all.iter().any(|file| is_named(one, file)) {
+                    let names = all.iter().filter_map(|file| file.file_name());
+                    let names = names.map(|name| name.to_string_lossy().into_owned());
+                    one.look.words = names.collect();
+                }
+            }
+        }
         if !settings.is_empty() {
             let pages = vec![Page {
                 title: String::new(),
@@ -173,8 +184,8 @@ fn named<'a>(files: &'a [PathBuf], name: &str) -> Option<&'a PathBuf> {
     files.iter().find(has)
 }
 
-/// The path below the folder for plugins, with at most one folder in it, or the one in Data that
-/// starts with `Interface/`.
+/// The path below the folder for plugins, such as `Lamp/Settings.ini` or `Lamp/Profiles/Oil.ini`, or
+/// the one in Data that starts with `Interface/`.
 fn name(file: &Path) -> String {
     let mut parts = file.iter().rev().map(|part| part.to_string_lossy());
     let mut next = || parts.next().unwrap_or_default();
@@ -183,6 +194,8 @@ fn name(file: &Path) -> String {
         file.into()
     } else if above.eq_ignore_ascii_case("Interface") {
         format!("{LOOKS}{folder}/{file}")
+    } else if folder.eq_ignore_ascii_case("Profiles") && !above.eq_ignore_ascii_case("Plugins") {
+        format!("{above}/{folder}/{file}")
     } else {
         format!("{folder}/{file}")
     }
@@ -197,13 +210,17 @@ pub fn path(data: &Path, name: &str) -> PathBuf {
     }
 }
 
-/// `Lamp/Settings.ini` as "Lamp: Settings", and `Lamp/Lamp.ini` as "Lamp".
+/// `Lamp/Settings.ini` as "Lamp: Settings", `Lamp/Profiles/Oil.ini` as "Lamp: Profile Oil", and
+/// `Lamp/Lamp.ini` as "Lamp".
 pub fn title(name: &str) -> String {
     let name = name.strip_prefix(LOOKS).unwrap_or(name);
     let name = name.rsplit_once('.').map_or(name, |(name, _)| name);
     match name.split_once('/') {
         Some((folder, file)) if folder.eq_ignore_ascii_case(file) => folder.into(),
         Some((folder, file)) => {
+            if let Some((_, profile)) = file.split_once('/') {
+                return format!("{folder}: Profile {profile}");
+            }
             let (first, rest) = file.split_at(file.chars().next().map_or(0, char::len_utf8));
             format!("{folder}: {}{rest}", first.to_uppercase())
         }
@@ -212,8 +229,8 @@ pub fn title(name: &str) -> String {
 }
 
 /// The files with these endings that belong to a plugin by their names: beside `Lamp.dll`, those are
-/// `Lamp.json`, `Lamp/Lamp.json` and `Lamp/Settings.json`. Others can be anything. `is_of_plugin` in
-/// `crates/storage/src/mod_settings.rs` is the same rule. The plugins are those in `of`, because
+/// `Lamp.json`, `Lamp/Lamp.json` and `Lamp/Settings.json`, and [`profile`]. Others can be anything.
+/// `is_of_plugin` in `crates/storage/src/mod_settings.rs` is the same rule. The plugins are those in `of`, because
 /// `folder` can have nothing but settings.
 pub fn of_plugin(folder: &Path, of: &Path, ends: &[&str]) -> io::Result<Vec<PathBuf>> {
     const WORDS: [&str; 6] = [
@@ -239,10 +256,41 @@ pub fn of_plugin(folder: &Path, of: &Path, ends: &[&str]) -> io::Result<Vec<Path
                 file.is_file() && (name == folder || WORDS.iter().any(|word| name.contains(word)))
             };
             files.extend(entries(&path)?.into_iter().filter(is_own));
+            files.extend(profile(&path, of)?);
         }
     }
     files.retain(|file| ends.iter().any(|end| has_end(file, end)));
     Ok(files)
+}
+
+/// The files in the folder `Profiles` of a plugin.
+fn profiles(own: &Path) -> io::Result<Vec<PathBuf>> {
+    let is_it = |path: &PathBuf| stem(path) == "profiles" && path.is_dir();
+    let folder = entries(own)?.into_iter().find(is_it);
+    let files = folder.map(|folder| entries(&folder)).transpose()?;
+    let mut files = files.unwrap_or_default();
+    files.retain(|file| has_end(file, "ini") && file.is_file());
+    Ok(files)
+}
+
+/// Improved Camera has most of its settings in `Profiles/Default.ini`, because its own file says
+/// `ProfileName=Default.ini`. Another profile does not count, so it is not shown.
+fn profile(own: &Path, of: &Path) -> io::Result<Option<PathBuf>> {
+    let mut all = profiles(own)?;
+    if all.is_empty() {
+        return Ok(None);
+    }
+    let name = own.file_name().unwrap_or_default().to_string_lossy();
+    let main = as_spelled(path(of, &format!("{name}/{name}.ini")));
+    let main = merged(&[text(&main).unwrap_or_default()], false);
+    all.retain(|file| main.iter().any(|one| is_named(one, file)));
+    Ok(all.pop())
+}
+
+fn is_named(setting: &Setting, file: &Path) -> bool {
+    let name = file.file_name().unwrap_or_default();
+    let value = setting.value.as_str();
+    value.is_some_and(|value| name.eq_ignore_ascii_case(value))
 }
 
 /// How a menu that a plugin draws itself looks: `Interface/Lamp/styles.ini` of `Lamp.dll` or
@@ -672,8 +720,13 @@ fn kind((section, key): (&str, &str), raw: &str, toml: bool, help: &str) -> Opti
         key.strip_prefix(with)
             .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
     };
-    let on = raw.eq_ignore_ascii_case("true") || raw == "1" && starts(&['b']);
-    if on || raw.eq_ignore_ascii_case("false") || raw == "0" && starts(&['b']) {
+    // `b2HWeapon` too, but `b1` can be the blue of a colour.
+    let is_bool = starts(&['b'])
+        || key.starts_with('b')
+            && key[1..].starts_with(|c: char| c.is_ascii_digit())
+            && key[2..].starts_with(|c: char| c.is_ascii_uppercase());
+    let on = raw.eq_ignore_ascii_case("true") || raw == "1" && is_bool;
+    if on || raw.eq_ignore_ascii_case("false") || raw == "0" && is_bool {
         return Some((Kind::Toggle, on.into()));
     }
     // `iColor=100000` is a number, and `0x100000` is not.

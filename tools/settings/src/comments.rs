@@ -400,7 +400,11 @@ const SWITCHES: [&str; 12] = [
     "bool",
 ];
 /// The same, but others can be numbers.
-const OFF: [&str; 12] = [
+const OFF: [&str; 16] = [
+    "turn this on",
+    "turn this off",
+    "enabled by default",
+    "disabled by default",
     "set to 1",
     "set to 0",
     "set it to 1",
@@ -593,7 +597,10 @@ fn ranges(line: &str) -> Vec<(&str, &str)> {
             || words.contains(&word)
             || before.ends_with(['(', '[', '.', ',', ';', ':', '=']);
         let after = line[last..].trim_start_matches('%').trim_end();
-        let is_end = after.is_empty()
+        let is_end = ["value between", "values between"]
+            .iter()
+            .any(|end| before.ends_with(end))
+            || after.is_empty()
             || after == "."
             || [". ", ")", "]", ",", ";", " ("]
                 .iter()
@@ -885,6 +892,7 @@ mod tests {
             ("0.05 - 1.0", "0.05 1 0.01"),
             ("(1.0-24.0)", "1 24 0.1"),
             ("For unusual lamps. 0.0 - 1.0.", "0 1 0.01"),
+            ("Valid values between 0.0 and 1.0 for a lamp", "0 1 0.01"),
         ] {
             let l = limits(help, false).expect(help);
             assert_eq!(
@@ -909,6 +917,7 @@ mod tests {
             "Falls from 5 - 10 metres",
             "(5-0)",
             "Up 3 and 5",
+            "Burns between 3 and 5 hours",
             "Fire 5",
             "(0-)",
         ] {
@@ -1020,6 +1029,12 @@ mod tests {
             ("Lamp:Main", "1 = near", false),
             ("Lamp:Main", "1 = show the lamp, 3 = show all lamps", false),
             ("LampSpeed:Main", "1 = burns like a candle", false),
+            (
+                "Lamp:Main",
+                "Turn this on at night. Disabled by default.",
+                true,
+            ),
+            ("LampCount:Main", "Turn this off at night", false),
         ] {
             assert_eq!(is_switch(id, help), expected, "{id} {help}");
         }
