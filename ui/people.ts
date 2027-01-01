@@ -19,14 +19,17 @@ export type Tags = {
   being?: Tag
   role?: Tag[]
   standing: Tag
+  place?: Tag[]
   origin?: Tag
   fights?: Tag
   old?: Tag
 }
 /** All tags that there are, with what people who have them are called, such as "Cooks". */
-export type TagNames = Record<
-  'work' | 'being' | 'role' | 'standing' | 'origin' | 'fights' | 'age',
-  [id: string, name: string][]
+export type TagNames = Partial<
+  Record<
+    'work' | 'being' | 'role' | 'standing' | 'place' | 'origin' | 'fights' | 'age',
+    [id: string, name: string][]
+  >
 >
 /** What the user knows better about somebody. Without a word it is as the program finds. */
 export type Said = { work?: string; standing?: string }

@@ -1904,7 +1904,7 @@ test('all cooks can get a look, and the user can say who is one', async () => {
   await go('People')
   const who = () => labelled<HTMLSelectElement>('Which people')
   expect([...who().options].map((one) => one.text)).toEqual([
-    ...['Everybody', 'Cooks (1)', 'Guards (1)', 'Common people (2)', 'Nords (2)'],
+    ...['Everybody', 'Cooks (1)', 'Guards (1)', 'Nords (2)'],
   ])
   await select('Which people', 'cook')
   expect(lines().map(([name]) => name)).toEqual(['First of the Farmers', 'Second of the Farmers'])
@@ -1926,11 +1926,11 @@ test('all cooks can get a look, and the user can say who is one', async () => {
     [...document.querySelectorAll('.at-pane .people > li')]
       .find((li) => li.textContent!.startsWith('First of the Guards'))!
       .querySelector('.tags')!.textContent
-  expect(first()).toBe('Guard · Common · Nord')
+  expect(first()).toBe('Guard · Nord')
   await until(() => document.querySelector('.card .known'))
   expect(text('.card .known')).toContain('Wears "Rags"')
   await select('Work of First of the Guards', 'smith')
-  await until(() => first() === 'Smith · Common · Nord')
+  await until(() => first() === 'Smith · Nord')
 })
 
 test('a rule can be for several tags, with one of each kind', async () => {
@@ -1959,6 +1959,19 @@ test('a rule can be for several tags, with one of each kind', async () => {
   await choose('Shape of women for Nords who work', 'B')
   await looked()
   expect(sent.at(-1)!.rules).toEqual([{ ...own, presets: ['A', 'B'] }])
+  // The list of people can make one too, and fewer people come first.
+  await go('People')
+  await type(labelled<HTMLSelectElement>('Which people'), 'cook')
+  await type(labelled<HTMLSelectElement>('Which people'), 'nord')
+  await press('Choose a look for all of them')
+  expect(text('.at-logbar h2')).toBe('Nord cooks')
+  expect(lines('Who they are').map(([name]) => name)).toEqual(['Hilde'])
+  await choose('Shape of women for Nord cooks', 'B')
+  await looked()
+  expect(sent.at(-1)!.rules.map(({ name, who }) => [name, who])).toEqual([
+    ['Nord cooks', { tags: ['cook', 'nord'] }],
+    ['Nords who work', who],
+  ])
   delete KINDS.tags
 })
 

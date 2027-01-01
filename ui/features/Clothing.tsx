@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
+import type { TagNames } from '../people'
 import type {
   Clothing as Answer,
   ClothingMod,
@@ -60,8 +61,6 @@ import {
   type Side,
 } from './Kinds'
 import {
-  ByTag,
-  byTags,
   apart,
   begin,
   Earlier,
@@ -84,7 +83,6 @@ import {
   several,
   ShowMore,
   signOf,
-  sizeOf,
   together,
   type Chosen,
   type Line,
@@ -94,6 +92,7 @@ import {
 import { RailLine } from './Rail'
 import { Turned } from './Turned'
 import { people, same, type Wardrobe } from './dress'
+import { ByTag, calledAs, fits, howMany, placeOf, sizeOf } from './Tags'
 import { count, isFound, list } from './words'
 
 /** What else a group gets if the mods do not have this type. */
@@ -188,12 +187,12 @@ export function Clothing({
 }) {
   const { is, looking, error, saving, busy, rules: all, choose } = maker
   const { neverChange, tagPeople, person, followersToo, played } = maker
-  const [first] = useState(() => who && together(all.rules, who))
-  const [at, setAt] = useState(first ? ONE + first.ids[0] : EVERYONE)
+  const [first] = useState(() => (who && !who.tags ? together(all.rules, who) : undefined))
+  const [at, setAt] = useState(first ? ONE + first.ids[0] : who ? PEOPLE : EVERYONE)
   const [query, setQuery] = useState('')
   const [wanted, setWanted] = useState('')
-  /** Only people who are this are in the list. */
-  const [tag, setTag] = useState('')
+  /** Only people who are all of this are in the list. */
+  const [tags, setTags] = useState(who?.tags ?? [])
   /** The type that is looked through. */
   const [kind, setKind] = useState('')
   /** The group whose clothes are chosen one by one, as long as none is. */
@@ -236,6 +235,8 @@ export function Clothing({
       single: [] as ClothingRule[],
       /** Those whose page was open. */
       people: {} as Record<string, Chosen>,
+      /** What the people of a page have in common, by its name. */
+      tags: {} as Record<string, string[]>,
     })
     if (first) past.people[ONE + first.ids[0]] = first
     return past
@@ -246,8 +247,6 @@ export function Clothing({
     () => new Map(everybody.flatMap(({ id, group }) => (group ? [[id, group] as const] : []))),
     [everybody],
   )
-  /** How many people have each tag. */
-  const tagged = useMemo(() => byTags(everybody), [everybody])
   const everyName = useMemo(() => new Set(everybody.map(({ name }) => name)), [everybody])
   const { covered } = all
   /** What covers too little, by its ID. */
@@ -376,15 +375,25 @@ export function Clothing({
   }
   const { towns = [], idle: lost = [] } = is
   const fixed = [...is.groups, ...towns.map(({ npcs, rule }) => ({ name: rule.name, npcs }))]
-  /** All cooks can have a page too. Guards have one already, as a group. */
-  const byTag = Object.values(types.tags ?? {}).flatMap((all) =>
-    all.flatMap(([id, name]) =>
-      fixed.some((one) => one.name === name) ? [] : [{ id, name, npcs: tagged.get(id) ?? 0 }],
-    ),
-  )
-  const named = [...fixed, ...byTag]
-  const tagOf = (name: string) => byTag.find((one) => one.name === name)?.id
-  const size = (group: string) => named.find(({ name }) => name === group)?.npcs ?? 0
+  const tagNames = Object.values(types.tags ?? {}).flat()
+  /** Names that no rule for single people can have. */
+  const taken = [
+    ...[...fixed, ...shared].map(({ name }) => name),
+    ...tagNames.map(([, name]) => name),
+  ]
+  /** All cooks can have a page too, or all with several tags. Guards have one already, as a group. */
+  const tagsOf = (name: string) => {
+    const own = shared.find((rule) => rule.name === name)?.who
+    if (own ? !own.tags : fixed.some((one) => one.name === name)) return
+    const id = tagNames.find((one) => one[1] === name)?.[0]
+    return own?.tags ?? (id ? (past.tags[name] ??= [id]) : past.tags[name])
+  }
+  const size = (group: string) => {
+    const tags = tagsOf(group)
+    return tags
+      ? sizeOf(everybody.filter((one) => fits(one, tags, types.tags)))
+      : (fixed.find(({ name }) => name === group)?.npcs ?? 0)
+  }
   // Skyrim does not have all groups if it is another version.
   const usual = everyone.filter(({ name }) => size(name) > 0)
   const isOwn = (rule?: ClothingRule) => {
@@ -400,8 +409,15 @@ export function Clothing({
   const keeps = all.general?.keeps ?? []
   const isTown = ({ name }: { name: string }) => towns.some(({ rule }) => rule.name === name)
   // What somebody does says more than where they live, and that more than that they live somewhere.
-  const place = (rule: { name: string }) =>
-    isTown(rule) ? everyone.length - 1.5 : everyone.findIndex(({ name }) => name === rule.name)
+  // Somebody alone comes before all, and then those with tags.
+  const place = (rule: { name: string; who?: ClothingRule['who'] }) =>
+    rule.who?.npcs
+      ? -99
+      : rule.who?.tags
+        ? placeOf(rule.who.tags, types.tags)
+        : isTown(rule)
+          ? everyone.length - 1.5
+          : everyone.findIndex(({ name }) => name === rule.name)
   const groups = [...usual, ...shared.filter((rule) => !isUsual(rule) && !isTown(rule))]
   const guest = past.people[at]
   const theirs = guest && ruleOf(personal, guest.ids)
@@ -419,7 +435,7 @@ export function Clothing({
     groups.push(
       past.rules[at] ?? {
         ...{ name: at, mods: [NEW], kinds: [] },
-        who: tagOf(at) ? { tags: [tagOf(at)!] } : { groups: [at] },
+        who: tagsOf(at) ? { tags: tagsOf(at) } : { groups: [at] },
       },
     )
   const rule = shared.find((one) => one.name === at)
@@ -514,7 +530,6 @@ export function Clothing({
     setRules(rules.map((one) => (one === rule ? { ...one, ...now } : one)))
   /** Single people get their own choice again too, if they have no other one by now. */
   const back = () => {
-    const taken = named.map(({ name }) => name)
     const all = rest(past.single, personal).reduce(
       (all, one) => put(all, one, true, taken),
       personal,
@@ -547,7 +562,6 @@ export function Clothing({
   }
   /** Exactly these clothes for the people of a rule, or what others get without any. */
   const give = (rule: ClothingRule, outfits: string[]) => {
-    const taken = named.map(({ name }) => name)
     // What was turned off before does not come back any more.
     past.single = rest(past.single, [rule])
     setRules(put(rules, { ...rule, outfits }, outfits.length > 0, taken))
@@ -555,7 +569,6 @@ export function Clothing({
   /** Now this rule is about these people. */
   const share = (rule: ClothingRule, name: string, ids: string[]) => {
     const others = rules.filter((one) => one !== rule)
-    const taken = named.map(({ name }) => name)
     setRules(put(others, { ...rule, name, who: { npcs: ids } }, true, taken))
   }
   const waiting = plan?.gone ?? []
@@ -603,9 +616,11 @@ export function Clothing({
     one.group ?? one.other_records.map((id) => grouped.get(id)).find(Boolean)
   /** Those with a choice of their own come first. */
   const membersOf = (group: string) => {
-    const tag = tagOf(group)
+    const tags = tagsOf(group)
     const isMember = (one: Somebody) =>
-      tag ? one.tags?.includes(tag) : [one.group, one.town, !one.group && one.rule].includes(group)
+      tags
+        ? fits(one, tags, types.tags)
+        : [one.group, one.town, !one.group && one.rule].includes(group)
     return everybody.filter(isMember).sort((a, b) => +alone.has(b.rule) - +alone.has(a.rule))
   }
   const lines = (all: Somebody[], group: boolean) =>
@@ -657,7 +672,8 @@ export function Clothing({
   const few = (group?: string) => (
     <Few
       {...{ everybody, group, thing, pictures }}
-      tag={group && tagOf(group)}
+      tags={group ? tagsOf(group) : undefined}
+      names={types.tags}
       go={(name) => {
         const all = everybody.filter((one) => one.name === name)
         const ids = all.flatMap(({ id, other_records }) => [id, ...other_records])
@@ -1123,7 +1139,7 @@ export function Clothing({
         about: wear(usual.kinds),
         picture: like(usual.kinds, from),
       })
-    const isPart = isTown(group) || !!tagOf(name)
+    const isPart = isTown(group) || !!tagsOf(name)
     if (all.general || isPart)
       first.unshift({
         value: GENERAL,
@@ -1279,7 +1295,7 @@ export function Clothing({
   const isForTowns = (rule: ClothingRule) =>
     isUsual(rule) && !towns[0]?.rule.except?.groups?.includes(rule.name)
   const isOn = (name: string) =>
-    !!tagOf(name) ||
+    !!tagsOf(name) ||
     shared.some((rule) => rule.name === name) ||
     (!keeps.includes(name) && (!!all.general || (isTown({ name }) && shared.some(isForTowns))))
   /** A town that does not wear what others wear. */
@@ -1288,16 +1304,15 @@ export function Clothing({
   const quietOnes = usual.filter(({ name }) => !isOn(name))
   /** What the groups wear, and the people who are not only one of many. */
   function everybodyHere() {
-    const names = Object.values(types.tags ?? {}).flat()
-    /** What those with the chosen tag are called. */
-    const [, they] = names.find(([id]) => id === tag) ?? []
-    const shown = tag ? everybody.filter((one) => one.tags?.includes(tag)) : everybody
+    /** What those with the chosen tags are called. */
+    const they = tags.length && types.tags ? calledAs(tags, types.tags) : ''
+    const shown = they ? everybody.filter((one) => fits(one, tags, types.tags)) : everybody
     const those = lines(shown, true)
-    const { single, crowds } = divided(those, query)
+    const { single, crowds } = divided(those, query, types.tags)
     const wanted = query.trim()
     const homes = towns.map(({ rule }) => rule).filter((one) => wanted || isOther(one))
-    const some = tag ? [] : [...groups, ...homes].filter(({ name }) => isFound(name, wanted))
-    const last = wanted || tag ? [] : (played?.near ?? [])
+    const some = they ? [] : [...groups, ...homes].filter(({ name }) => isFound(name, wanted))
+    const last = wanted || they ? [] : (played?.near ?? [])
     const near = lines(
       everybody.filter(({ name }) => last.includes(name)),
       false,
@@ -1307,9 +1322,16 @@ export function Clothing({
         {they && (
           <Part
             title={they}
-            about={`${people(sizeOf(shown))}. If somebody is wrong here, press the name and choose what is right.`}
+            about={howMany(shown)}
             aside={
-              <button className="at-btn t-small" disabled={saving} onClick={() => go(they)}>
+              <button
+                className="at-btn t-small"
+                disabled={saving}
+                onClick={() => {
+                  past.tags[they] = tags
+                  go(they)
+                }}
+              >
                 Choose clothes for all of them
               </button>
             }
@@ -1875,14 +1897,16 @@ export function Clothing({
           {mod && turnMod(mod)}
           {at === PEOPLE && (
             <div className="every">
-              {types.tags && <ByTag names={types.tags} sizes={tagged} value={tag} set={setTag} />}
+              {types.tags && (
+                <ByTag names={types.tags} all={everybody} value={tags} set={setTags} />
+              )}
               <Find text="Find people or clothes" value={query} set={setQuery} />
             </div>
           )}
           {at === MODS && mods.length > 0 && (
             <Find text="Find a mod or an item" value={wanted} set={setWanted} />
           )}
-          {((group && !tagOf(group.name)) || (at === EVERYONE && !zero)) && (
+          {((group && !tagsOf(group.name)) || (at === EVERYONE && !zero)) && (
             <Switch
               label={`New clothes for ${group?.name ?? 'everyone'}`}
               on={group ? isOn(group.name) : shared.length > 0 || !!general}
@@ -2205,15 +2229,17 @@ function Long<T>({ all, children }: { all: T[]; children: (one: T) => ReactNode 
 function Few({
   everybody,
   group,
-  tag,
+  tags,
+  names: tagNames,
   thing,
   pictures,
   go,
 }: {
   everybody: Somebody[]
-  /** Only these, or those with this tag. */
+  /** Only these, or those with these tags. */
   group?: string
-  tag?: string
+  tags?: string[]
+  names?: TagNames
   thing: (gets: Worn, more: Worn[]) => Thing
   pictures: Pictures
   go: (name: string) => void
@@ -2222,13 +2248,13 @@ function Few({
     () =>
       everybody.flatMap((one) => {
         if (!('gets' in one) || one.what === 'piece') return []
-        if (tag ? !one.tags?.includes(tag) : group && ![one.group, one.town].includes(group))
+        if (tags ? !fits(one, tags, tagNames) : group && ![one.group, one.town].includes(group))
           return []
         const { id, name, woman, or = [] } = one
         const { name: about, of } = thing(one.gets, one.also)
         return [{ id, name, of, about, woman, isExample: or.length > 0 }]
       }),
-    [everybody, group, tag],
+    [everybody, group, tags],
   )
   if (new Set(all.map(({ of }) => of)).size < 2) return null
   return <Row all={all} room={8} icon="clothing" pictures={pictures} go={({ name }) => go(name)} />

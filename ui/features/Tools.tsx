@@ -3,7 +3,7 @@ import { Icon, type IconName } from '../icons'
 import type { OpenRun } from '../history'
 import { BESIDE, isOwn, type LaunchAction, type LaunchState } from '../launcher'
 import type { Tool as Program, ToolOffer } from '../launcher'
-import type { Person } from '../people'
+import type { Person, TagNames } from '../people'
 import { Menu, type MenuAt } from './Dialog'
 import { people } from './dress'
 import { failure } from './failure'
@@ -11,10 +11,11 @@ import { useDrag, land } from './drag'
 import { useList, type Column } from './List'
 import type { Note } from './Notice'
 import { move } from './order'
-import { search, type Open } from './Person'
+import { search, type Chosen, type Open } from './Person'
 import type { ProgramsShelf } from './programs'
 import { Release } from './RunReport'
 import { walk } from './select'
+import { searchTags } from './Tags'
 import { below, Tool } from './Toolbar'
 import type { Desk } from '../requests'
 import { ToolEdit } from './ToolEdit'
@@ -147,6 +148,7 @@ export function Tools({
   act,
   waits,
   everybody,
+  tags,
   look,
 }: {
   tools: Program[]
@@ -176,6 +178,7 @@ export function Tools({
   waits: Partial<Record<string, Waits>>
   /** Whom the search finds too. Nobody before a program has looked. */
   everybody: Person[]
+  tags: TagNames
   look: Open
 }) {
   const table = useRef<HTMLDivElement>(null)
@@ -219,7 +222,10 @@ export function Tools({
     void attempt(() => sort(ids))
   })
   // One letter is in nearly every name.
-  const found = rows.query.length > 1 ? search(everybody, rows.query) : []
+  const found: Chosen[] =
+    rows.query.length > 1
+      ? [...searchTags(everybody, tags, rows.query), ...search(everybody, rows.query)]
+      : []
   const pins = tools.filter((tool) => tool.pinned).length
   const full = pins >= MOST
   const editing = tools.find((tool) => tool.id === edited)
@@ -424,7 +430,12 @@ export function Tools({
           )
         })}
         {found.slice(0, SOME).map((who) => (
-          <div key={who.name} role="row" aria-label={who.name} className="at-mod">
+          <div
+            key={who.name + (who.tags ?? '')}
+            role="row"
+            aria-label={who.name}
+            className="at-mod"
+          >
             <span role="cell" />
             <span role="cell" />
             <span role="cell">
@@ -436,7 +447,7 @@ export function Tools({
               {who.name}
             </span>
             <span role="cell" className="status t-small muted">
-              {people(who.size!)}
+              {(who.tags ? 'Tag, ' : '') + people(who.size!)}
             </span>
             <span role="cell" />
             <span role="cell" />

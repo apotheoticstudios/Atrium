@@ -68,7 +68,9 @@ fn main() {
                 .flat_map(|group| people(group))
                 .map(|mut one| {
                     let (work, standing) = is(&one["id"], &tags);
-                    one["tags"] = json!([work, standing, "nord"]);
+                    // Nobody is told that somebody is like most others.
+                    let all = [work, standing, "nord".to_owned()];
+                    one["tags"] = all.into_iter().filter(|tag| tag != "common").collect();
                     one
                 })
                 .collect();
@@ -280,7 +282,7 @@ fn names() -> Value {
     json!({
         "work": [["cook", "Cooks"], ["smith", "Smiths"], ["guard", "Guards"]],
         "standing": [["rich", "Rich people"], ["common", "Common people"]],
-        "origin": [["nord", "Nords"]], "fights": [], "age": []
+        "origin": [["nord", "Nords"]], "fights": [], "age": [], "being": [], "role": [], "place": []
     })
 }
 

@@ -27,8 +27,6 @@ import {
 } from './LookTypes'
 import {
   apart,
-  ByTag,
-  byTags,
   Earlier,
   Everybody,
   NOBODY,
@@ -48,7 +46,6 @@ import {
   People,
   pressed,
   signOf,
-  sizeOf,
   together,
   type Chosen,
   type Line,
@@ -56,6 +53,7 @@ import {
 } from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
+import { ByTag, calledAs, fits, howMany, placeOf, sizeOf } from './Tags'
 import { nameOf, Picture, Sign, turnOf, usePictures } from './Garments'
 import { seen, turnable } from './dummy'
 import { Turned } from './Turned'
@@ -163,10 +161,10 @@ export function Looks({
   // The program says it too, but only after a while.
   const is = useMemo(() => maker.is && corrected(maker.is, all.types), [maker.is, all.types])
   const { neverChange, tagPeople, person, followersToo, played } = maker
-  /** Only people who are this are in the list. */
-  const [tag, setTag] = useState('')
-  const [first] = useState(() => who && together(all.rules, who))
-  const [at, setAt] = useState(first ? ONE + first.ids[0] : EVERYONE)
+  /** Only people who are all of this are in the list. */
+  const [chosen, setChosen] = useState(who?.tags ?? [])
+  const [first] = useState(() => (who && !who.tags ? together(all.rules, who) : undefined))
+  const [at, setAt] = useState(first ? ONE + first.ids[0] : who ? PEOPLE : EVERYONE)
   const [query, setQuery] = useState('')
   const [wanted, setWanted] = useState('')
   const works = percent ?? (is ? saving || looking : !error && !deploy)
@@ -175,7 +173,6 @@ export function Looks({
   const none = error.startsWith('Atrium cannot read your choices.') ? NONE : all
   const acts = { maker, none, idle: nothing && !is?.saved, off, deploy }
   const { lines, dressed } = useMemo(() => inOrder(is), [is])
-  const tagged = useMemo(() => byTags(lines), [lines])
   useEffect(() => {
     if (!is || looking || saving) return
     const rules = foundAgain(all.rules, lines)
@@ -239,7 +236,7 @@ export function Looks({
       groups: [] as LooksRule[],
       /** The choices for single people that were turned off with all others. */
       single: [] as LooksRule[],
-      /** Each tag by itself, always the same list. */
+      /** What the people of a page have in common, by its name. */
       tags: {} as Record<string, string[]>,
       /** Those whose page was open. */
       people: {} as Record<string, Chosen>,
@@ -327,7 +324,13 @@ export function Looks({
   }
   const why = off ?? (needs.length ? 'Install what is missing first' : undefined)
 
-  const place = ({ name }: { name: string }) => is.groups.findIndex((one) => one.name === name)
+  // Somebody alone comes before all, and then those with tags.
+  const place = ({ name, who }: { name: string; who?: LooksRule['who'] }) =>
+    who?.npcs
+      ? -99
+      : who?.tags
+        ? placeOf(who.tags, is.kinds.tags)
+        : is.groups.findIndex((one) => one.name === name)
   const usual = is.groups.filter(({ npcs }) => npcs > 0)
   /** The looks of single people. All other rules are about groups. */
   const personal = rules.filter(({ who }) => who.npcs)
@@ -340,7 +343,7 @@ export function Looks({
     const own = shared.find((rule) => rule.name === name)?.who
     if (own ? !own.tags : is.groups.some((one) => one.name === name)) return
     const id = tagNames.find((one) => one[1] === name)?.[0]
-    return own?.tags ?? (id ? (past.tags[id] ??= [id]) : undefined)
+    return own?.tags ?? (id ? (past.tags[name] ??= [id]) : past.tags[name])
   }
   const isHere = (one: Gets, name: string) => isIn(one, name, tagsOf(name), is.kinds.tags)
   const empty = (name: string) => ({
@@ -1039,25 +1042,26 @@ export function Looks({
     )
   }
   function everybodyHere() {
-    /** What those with the chosen tag are called. */
-    const [, they] = tagNames.find(([id]) => id === tag) ?? []
-    const shown = tag ? lines.filter((one) => one.tags?.includes(tag)) : lines
-    const { single, crowds } = parted(told(shown), query)
+    /** What those with the chosen tags are called. */
+    const tagged = is!.kinds.tags
+    const they = chosen.length && tagged ? calledAs(chosen, tagged) : ''
+    const shown = they ? lines.filter((one) => fits(one, chosen, tagged)) : lines
+    const { single, crowds } = parted(told(shown), query, tagged)
     const wanted = query.trim().toLowerCase()
-    const some = tag ? [] : groups.filter(({ name }) => name.toLowerCase().includes(wanted))
+    const some = they ? [] : groups.filter(({ name }) => name.toLowerCase().includes(wanted))
     const parts = [
       ['Factions and groups', some.filter(({ is_race }) => !is_race)],
       ['Races', some.filter(({ is_race }) => is_race)],
     ] as const
     const followers =
-      !tag && 'followers'.includes(wanted)
+      !they && 'followers'.includes(wanted)
         ? lines
             .filter(({ follows }) => follows)
             .sort((a, b) => +alone.has(b.id) - +alone.has(a.id) || byName(a, b))
         : []
     const names = new Set(lines.map(({ name }) => name))
     /** Whoever is not in the plugins any more is left out. */
-    const near = (tag ? [] : (played?.met ?? []))
+    const near = (they ? [] : (played?.met ?? []))
       .filter(({ name }) => names.has(name) && name.toLowerCase().includes(wanted))
       .slice(0, MOST)
       .flatMap(({ name, look }) =>
@@ -1068,9 +1072,16 @@ export function Looks({
         {they && (
           <Part
             title={they}
-            about={`${people(sizeOf(shown))}. If somebody is wrong here, press the name and choose what is right.`}
+            about={howMany(shown)}
             aside={
-              <button className="at-btn t-small" disabled={saving} onClick={() => go(they)}>
+              <button
+                className="at-btn t-small"
+                disabled={saving}
+                onClick={() => {
+                  past.tags[they] = chosen
+                  go(they)
+                }}
+              >
                 Choose a look for all of them
               </button>
             }
@@ -1253,7 +1264,7 @@ export function Looks({
           {at === PEOPLE && (
             <div className="every">
               {is.kinds.tags && (
-                <ByTag names={is.kinds.tags} sizes={tagged} value={tag} set={setTag} />
+                <ByTag names={is.kinds.tags} all={lines} value={chosen} set={setChosen} />
               )}
               <Find text="Find people" value={query} set={setQuery} />
             </div>

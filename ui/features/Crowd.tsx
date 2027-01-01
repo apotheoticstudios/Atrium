@@ -5,18 +5,11 @@ import type { TagNames } from '../people'
 import { Part } from './Bench'
 import { Picture, type Pictures } from './Garments'
 import { hint } from './Hint'
+import { fits } from './Tags'
 
 /** As many figures as fit in one row of the smallest window. */
 const ROOM = 12
 type Gets = NonNullable<Looks['plan']>['npcs'][number]
-/** If they have one of these tags of each kind, as the programs for NPCs see it. */
-export function fits(one: Gets, tags: string[], names: TagNames | undefined) {
-  const kindOf = (id: string) =>
-    Object.entries(names ?? {}).find(([, all]) => all.some(([own]) => own === id))?.[0]
-  return tags.every((id) =>
-    tags.some((other) => kindOf(other) === kindOf(id) && one.tags?.includes(other)),
-  )
-}
 /** A guard who is an orc is on both pages. */
 export const isIn = (one: Gets, group: string, tags?: string[], names?: TagNames) =>
   tags ? fits(one, tags, names) : one.group === group || one.race === group

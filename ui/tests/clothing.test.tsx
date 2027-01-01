@@ -5,6 +5,7 @@ import { expect, test } from 'vitest'
 import type { AppProps } from '../App'
 import type { Clothing, ClothingRules, ClothingTypes, Garment } from '../clothing'
 import type { LooksPlayed } from '../looks'
+import type { TagNames } from '../people'
 import type { Desk } from '../requests'
 import type { NexusSource } from '../types'
 import {
@@ -580,8 +581,12 @@ test('it says when a fault of the last game is repaired already', async () => {
 
 test('the search in Tools finds people, and opens them in the window for their clothes', async () => {
   const names = ['Farmer 10', 'Farmer 2', 'Olaf', 'Old Farmer']
-  const npcs = names.map((name, id) => ({ id: `${id}`, other_records: [], name, woman: false }))
-  await made(() => ({ ...PLAN, npcs }))
+  const npcs = names.map((name, id) => ({
+    ...{ id: `${id}`, other_records: [], name, woman: false },
+    tags: name.includes('Farmer') ? ['farmer', 'nord'] : ['nord'],
+  }))
+  const tags: TagNames = { work: [['farmer', 'Farmers']], origin: [['nord', 'Nords']] }
+  await made(() => ({ ...PLAN, npcs, types: { ...PLAN.types, tags } }))
   await press('Close')
   const rows = () =>
     [...document.querySelectorAll<HTMLElement>('.at-toollist .at-mod')].map((row) =>
@@ -594,12 +599,22 @@ test('the search in Tools finds people, and opens them in the window for their c
   await type(query<HTMLInputElement>('[type=search]')!, 'olaf')
   expect(rows()).toEqual([['Olaf', '1 person', 'ClothesLooks']])
   await type(query<HTMLInputElement>('[type=search]')!, 'farmer')
-  expect(rows().map(([name]) => name)).toEqual(['Farmer 2', 'Farmer 10', 'Old Farmer'])
+  expect(rows().map(([name]) => name)).toEqual(['Farmers', 'Farmer 2', 'Farmer 10', 'Old Farmer'])
   await type(query<HTMLInputElement>('[type=search]')!, 'nobody at all')
   expect(text('.at-toollist .at-none')).toBe('No tools or people match.')
   await type(query<HTMLInputElement>('[type=search]')!, 'olaf')
   await press('Clothes of Olaf')
   await until(() => labelled('Clothes for Olaf'))
+  await press('Close')
+  // A tag opens the list of all who have it.
+  await type(query<HTMLInputElement>('[type=search]')!, 'farmers')
+  expect(rows()).toEqual([['Farmers', 'Tag, 3 people', 'ClothesLooks']])
+  await press('Clothes of Farmers')
+  await until(() => text('.at-logbar h2') === 'People')
+  expect(select('Which people').selectedOptions[0]!.text).toBe('Farmers')
+  expect(lines('Individual people').map(([name]) => name)).toEqual([
+    ...['Farmer 2', 'Farmer 10', 'Old Farmer'],
+  ])
   await press('Close')
   await type(query<HTMLInputElement>('[type=search]')!, '')
   expect(rows()).toHaveLength(tools)
@@ -2064,7 +2079,7 @@ test('somebody shows what they are and why, and the user can say it better', asy
   await open('People')
   const first = () => document.querySelector('.at-pane .people > li .tags')?.textContent
   await find('guards')
-  await until(() => first() === 'Guard · Common · Nord')
+  await until(() => first() === 'Guard · Nord')
   await press('First of the Guards (Guards)')
   const known = () =>
     [...document.querySelectorAll('.card .known dd')].map((one) => one.lastChild!.textContent)
@@ -2077,7 +2092,7 @@ test('somebody shows what they are and why, and the user can say it better', asy
   const work = () => select('Work of First of the Guards')
   expect(work().selectedOptions[0]!.text).toBe('Automatic: Guard')
   await type(work(), 'smith')
-  await until(() => first() === 'Smith · Common · Nord')
+  await until(() => first() === 'Smith · Nord')
   expect(work().value).toBe('smith')
   expect(known()[0]).toMatch(/^You chose it/)
   // It is in the profile, for each record of this person.
@@ -2087,7 +2102,7 @@ test('somebody shows what they are and why, and the user can say it better', asy
   await until(() => first() === 'Guard · Rich · Nord')
   await press('Dress everyone')
   await press('Undo changes')
-  await until(() => first() === 'Guard · Common · Nord')
+  await until(() => first() === 'Guard · Nord')
 })
 
 test('the list of people can be of one tag, and all of them can get a choice', async () => {
@@ -2096,7 +2111,7 @@ test('the list of people can be of one tag, and all of them can get a choice', a
   const who = () => select('Which people')
   await until(() => who())
   expect([...who().options].map((one) => one.text)).toEqual([
-    ...['Everybody', 'Cooks (1)', 'Guards (1)', 'Common people (2)', 'Nords (2)'],
+    ...['Everybody', 'Cooks (1)', 'Guards (1)', 'Nords (2)'],
   ])
   await type(who(), 'cook')
   expect(lines('Individual people').map(([name]) => name)).toEqual([
@@ -2119,6 +2134,70 @@ test('the list of people can be of one tag, and all of them can get a choice', a
   await open('Cooks')
   await choose('Clothes for Cooks', 'As everywhere')
   await until(() => status().startsWith('Everybody gets their own'))
+})
+
+test('tags of several kinds go together, and a choice is for exactly these people', async () => {
+  const tags: TagNames = {
+    work: [
+      ['guard', 'Guards'],
+      ['smith', 'Smiths'],
+    ],
+    place: [['whiterun', 'Whiterun']],
+    origin: [['nord', 'Nords']],
+  }
+  const person = (name: string, ...tags: string[]) => ({
+    ...{ id: `${name}~Skyrim.esm`, other_records: [], name, woman: false, tags },
+  })
+  const npcs = [
+    person('Anna', 'guard', 'whiterun', 'nord'),
+    person('Bo', 'guard', 'whiterun'),
+    person('Carl', 'guard', 'nord'),
+    person('Dora', 'smith', 'whiterun', 'nord'),
+  ]
+  const types = { ...SHOP.types, tags }
+  const saved: ClothingRules = { rules: [PLAN.everyone[1]!], clothes: {} }
+  const sent = await made(() => ({
+    ...SHOP,
+    npcs,
+    types,
+    saved,
+    plan: { ...PLAN.plan!, npcs: [] },
+  }))
+  await open('People')
+  const who = () => select('Which people')
+  const options = () => [...who().options].map(({ text }) => text)
+  const here = () => lines('Individual people').map(([name]) => name)
+  expect(options()).toEqual(['Everybody', 'Guards (3)', 'Smiths (1)', 'Whiterun (3)', 'Nords (3)'])
+  await type(who(), 'guard')
+  await type(who(), 'nord')
+  // Another one of the same kind takes the place of this one, so its number is as without it.
+  expect(options()).toEqual([
+    ...['Nord guards', 'Everybody', '✓ Guards (2)', 'Smiths (1)', 'Whiterun (1)', '✓ Nords (2)'],
+  ])
+  expect(here()).toEqual(['Anna', 'Carl'])
+  await type(who(), 'whiterun')
+  expect(here()).toEqual(['Anna'])
+  expect(text('.at-pane')).toMatch(/^Nord guards in Whiterun.*1 person\. /)
+  await press('Choose clothes for all of them')
+  expect(text('.at-logbar h2')).toBe('Nord guards in Whiterun')
+  await choose('Clothes for Nord guards in Whiterun', 'Fine clothes')
+  await looked()
+  // Fewer people are meant, so it comes before the rule for all guards.
+  expect(sent.at(-1)!.rules.map(({ name, who }) => [name, who])).toEqual([
+    ['Nord guards in Whiterun', { tags: ['guard', 'nord', 'whiterun'] }],
+    ['Guards', PLAN.everyone[1]!.who],
+  ])
+  // The same press again takes one back.
+  await open('People')
+  await type(who(), 'guard')
+  expect(here()).toEqual(['Anna', 'Dora'])
+  await type(who(), '')
+  expect(here()).toHaveLength(4)
+  // The search knows them as one and as many.
+  await find('smiths')
+  expect(here()).toEqual(['Dora'])
+  await find('smith')
+  expect(here()).toEqual(['Dora'])
 })
 
 /** A mod with clothes of several types, for the sliders. */

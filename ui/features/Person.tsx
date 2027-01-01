@@ -8,6 +8,7 @@ import { failure } from './failure'
 import { nameOf, Picture, type Pictures } from './Garments'
 import { hint } from './Hint'
 import type { LooksPlayed } from '../looks'
+import { best, sizeOf, tagged } from './Tags'
 import { isFound, list, moment } from './words'
 
 /** How many lines there are at first. */
@@ -19,23 +20,6 @@ type Craft = Pick<Wardrobe | Mirror, 'saving' | 'neverChange' | 'person'> & {
   tagPeople?: Wardrobe['tagPeople']
   is: { needed: boolean; people: Choices }
 }
-/** What one person is called who has a tag, if it is not the ID of it. */
-const ONE_WITH: Record<string, string> = {
-  hostler: 'Stable hand',
-  alikr: "Alik'r",
-  reach: 'From the Reach',
-  'dark-elf': 'Dark Elf',
-  'high-elf': 'High Elf',
-  'wood-elf': 'Wood Elf',
-  'snow-elf': 'Snow Elf',
-  magic: 'Fights with magic',
-  bow: 'Archer',
-  stealth: 'Sneaks',
-  heavy: 'Heavy armor',
-  light: 'Light armor',
-}
-export const tagged = (id: string) => ONE_WITH[id] ?? begin(id.replace('-', ' '))
-
 /** One thing that somebody gets, with the ID that a picture is of. If it has several pieces, `parts`
  * says what they are, such as "Shoes: Fur Boots". */
 export type Thing = { name: string; of: string; parts?: string[] }
@@ -44,7 +28,14 @@ export type Thing = { name: string; of: string; parts?: string[] }
 export type Line = [one: Person, name: string, more: string, things?: Thing[]]
 export const OWN = 'Own choice: '
 /** Everybody with one name in the list, whether they are all women or men, and how many they are. */
-export type Chosen = { name: string; ids: string[]; woman?: boolean | null; size?: number }
+export type Chosen = {
+  name: string
+  ids: string[]
+  woman?: boolean | null
+  size?: number
+  /** All with these tags instead, in the list of everybody. */
+  tags?: string[]
+}
 /** What a button does that opens the window of another tool, maybe at one place or person. */
 export type Open = (kind: string, at?: string, who?: Chosen) => (() => void) | undefined
 /** How many people the page is about, and the button that opens them in the other window for people. */
@@ -328,7 +319,7 @@ export const sexOf = (all: Person[]) =>
   all.every(({ woman }) => woman === all[0]!.woman) ? all[0]?.woman : undefined
 
 /** All with one name, such as bandits, are one line, because a press counts for all of them. */
-function named(lines: Line[], query: string) {
+function named(lines: Line[], query: string, names: TagNames = {}) {
   const all = new Map<string, Line[]>()
   for (const line of lines) {
     const same = all.get(line[1])
@@ -336,13 +327,18 @@ function named(lines: Line[], query: string) {
     else all.set(line[1], [line])
   }
   const wanted = query.trim()
+  const called = new Map(Object.values(names).flat())
   const words = ([{ tags = [] }, name, more, things = []]: Line) =>
-    [name, more, ...tags.map(tagged), ...things.flatMap(({ parts = [] }) => parts)].join(' ')
+    [
+      ...[name, more, ...things.flatMap(({ parts = [] }) => parts)],
+      // "Smith" and "Smiths".
+      ...tags.flatMap((id) => [tagged(id), called.get(id)]),
+    ].join(' ')
   return [...all].filter(([, all]) => all.some((line) => isFound(words(line), wanted)))
 }
 /** Those whom a search finds: single people, and those who share their name with others. */
-export function parted(lines: Line[], query: string) {
-  const all = named(lines, query).map(([, all]) => all)
+export function parted(lines: Line[], query: string, names?: TagNames) {
+  const all = named(lines, query, names).map(([, all]) => all)
   const isOne = (all: Line[]) => sizeOf(all.map(([one]) => one)) === 1
   return { single: all.filter(isOne).flat(), crowds: all.filter((one) => !isOne(one)).flat() }
 }
@@ -401,7 +397,7 @@ export function Everybody({
   craft: Craft
 }) {
   const [card, setCard] = useState<{ id: string; is?: Card; error?: string }>()
-  const found = named(lines, query)
+  const found = named(lines, query, names)
   // Another search starts at the top again.
   const at = query + lines.length
   const [long, setLong] = useState({ at, most: MOST })
@@ -481,7 +477,7 @@ export function Everybody({
                         : 'One of these, by your list: ') + few(things.map(({ name }) => name))}
                 </span>
                 {shared.length > 0 && (
-                  <span className="tags t-small muted">{shared.map(tagged).join(' · ')}</span>
+                  <span className="tags t-small muted">{best(shared).map(tagged).join(' · ')}</span>
                 )}
                 {(stays || many) && (
                   <span className={'t-small' + (stays ? '' : ' muted')}>
@@ -615,55 +611,6 @@ export function Everybody({
   )
 }
 
-/** How many people have each tag. */
-export function byTags(everybody: Person[]) {
-  const all = new Map<string, Person[]>()
-  for (const one of everybody)
-    for (const tag of one.tags ?? []) {
-      const same = all.get(tag)
-      if (same) same.push(one)
-      else all.set(tag, [one])
-    }
-  return new Map([...all].map(([tag, all]) => [tag, sizeOf(all)]))
-}
-const TAGS = {
-  ...{ work: 'Work', role: 'Role', being: 'What they are' },
-  ...{ standing: 'Standing', origin: 'Where they are from' },
-  ...{ fights: 'How they fight', age: 'Age' },
-}
-/** Everybody, or only those with one tag, such as all cooks. */
-export const ByTag = ({
-  names,
-  sizes,
-  value,
-  set,
-}: {
-  names: TagNames
-  sizes: Map<string, number>
-  value: string
-  set: (tag: string) => void
-}) => (
-  <select
-    className="t-small"
-    aria-label="Which people"
-    value={value}
-    onChange={(e) => set(e.currentTarget.value)}
-  >
-    <option value="">Everybody</option>
-    {(Object.keys(TAGS) as (keyof typeof TAGS)[]).map((part) => (
-      <optgroup key={part} label={TAGS[part]}>
-        {names[part]
-          .filter(([id]) => sizes.has(id) || id === value)
-          .map(([id, name]) => (
-            <option key={id} value={id}>
-              {name} ({(sizes.get(id) ?? 0).toLocaleString('en-US')})
-            </option>
-          ))}
-      </optgroup>
-    ))}
-  </select>
-)
-
 /** What somebody is and why, and what the user can say better. It counts in both tools. */
 function Known({
   name,
@@ -685,15 +632,15 @@ function Known({
   const tags = own
     ? { work: own.work, standing: [own.standing] }
     : { work: pick(names.work), standing: pick(names.standing) }
-  function pick(some: [string, string][]): Tag[] {
+  function pick(some: [string, string][] = []): Tag[] {
     return some.flatMap(([id]) => ((found as string[]).includes(id) ? [{ id, why: '' }] : []))
   }
   const why = ({ id, why }: Tag) => `${tagged(id)}, ${why}`
-  const choose = (what: keyof Said, title: string, none: [string, string][]) => {
+  const choose = (what: 'work' | 'standing', title: string, none: [string, string][]) => {
     const { [what]: now, ...others } = said
     const all = tags[what]
     const auto = all.map(({ id }) => tagged(id)).join(', ')
-    const choices = names[what].map(([id]): [string, string] => [id, tagged(id)])
+    const choices = (names[what] ?? []).map(([id]): [string, string] => [id, tagged(id)])
     return (
       <div>
         <dt className="muted">{title}</dt>
@@ -722,6 +669,7 @@ function Known({
   const more: [string, Tag?][] = [
     ['They are', own?.being],
     ...(own?.role ?? []).map((tag): [string, Tag] => ['Role', tag]),
+    ...(own?.place ?? []).map((tag): [string, Tag] => ['At home', tag]),
     ['From', own?.origin],
     ['Fights', own?.fights],
     ['Age', own?.old],
@@ -752,10 +700,6 @@ export const ShowMore = ({ left, go }: { left: number; go: () => void }) =>
     </button>
   )
 
-/** The same for all records of one person. Ulfric has one for each place where he is. */
-const whose = ({ id, other_records }: Person) => [id, ...other_records].sort()[0]
-/** How many people these are. */
-export const sizeOf = (all: Person[]) => new Set(all.map(whose)).size
 /** How many people have a choice of their own. Several can share one. */
 export function ownOnes(rules: { who: { npcs?: string[] } }[], all: Person[]) {
   const ids = new Set(rules.flatMap(({ who }) => who.npcs ?? []))

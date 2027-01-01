@@ -132,7 +132,7 @@ fn kinds() -> Value {
         "tags": {
             "work": [["cook", "Cooks"], ["smith", "Smiths"], ["guard", "Guards"]],
             "standing": [["rich", "Rich people"], ["common", "Common people"]],
-            "origin": [["nord", "Nords"]], "fights": [], "age": [], "being": [], "role": []
+            "origin": [["nord", "Nords"]], "fights": [], "age": [], "being": [], "role": [], "place": []
         }
     })
 }
@@ -184,10 +184,16 @@ fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
             let by = if gets { by } else { "you chose it" };
             let said = &rules["people"]["tags"][&ids[at]];
             let is = |what: &str, found: &str| said[what].as_str().unwrap_or(found).to_owned();
+            let all = [
+                is("work", work),
+                is("standing", "common"),
+                "nord".to_owned(),
+            ];
+            let tags: Vec<_> = all.into_iter().filter(|tag| tag != "common").collect();
             npcs.push(json!({
                 "id": ids[at], "other_records": [ids[1 - at]],
                 "name": format!("{name} of the {group}"), "group": group, "woman": at == 0,
-                "tags": [is("work", work), is("standing", "common"), "nord".to_owned()],
+                "tags": tags,
                 "shape": shape.as_ref().filter(|_| gets), "shape_by": by,
                 "example": shape.as_ref().filter(|_| gets), "is_rolled": gets,
                 "skin": skin.as_ref().filter(|_| gets), "skin_by": by,

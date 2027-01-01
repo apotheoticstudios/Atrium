@@ -1683,6 +1683,7 @@ export function App(props: AppProps) {
               act={act}
               waits={waits}
               everybody={clothing.is?.npcs ?? looks.is?.plan?.npcs ?? []}
+              tags={clothing.is?.types.tags ?? looks.is?.kinds.tags ?? {}}
               look={opener}
             />
           )}
