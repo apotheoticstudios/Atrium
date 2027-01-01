@@ -174,6 +174,32 @@ test('views, search, filters and links ask Nexus Mods again', async () => {
   expect(text('.at-page h2')).toBe('Mod 777')
 })
 
+test('of the two ticks for adult mods only one is on, and none shows both kinds', async () => {
+  const own = nexus()
+  await browse(own)
+  await press('Filters')
+  const ticks = () => [
+    ...document.querySelectorAll<HTMLInputElement>('[aria-label="Content options"] input'),
+  ]
+  expect(ticks().map((one) => one.parentElement!.textContent)).toEqual([
+    'Hide adult content',
+    'Show only adult content',
+  ])
+  const steps = [
+    [0, [true, false], false, 'No adult content'],
+    [1, [false, true], true, 'Adult content only'],
+    [1, [false, false], null, undefined],
+  ] as const
+  for (const [at, on, adult, chip] of steps) {
+    await act(async () => ticks()[at].click())
+    await settle()
+    expect(ticks().map((one) => one.checked)).toEqual(on)
+    expect(own.asked.at(-1)!.adult).toBe(adult)
+    for (const text of ['No adult content', 'Adult content only'])
+      expect(!!button('Remove ' + text)).toBe(text === chip)
+  }
+})
+
 test('without a connection there is one way on, and it comes back', async () => {
   let online = false
   const works = nexus()
@@ -598,7 +624,7 @@ test('Library shows the picture of a mod once it is there, and Settings hide adu
   await settle()
   expect(own.asked.at(-1)!.adult).toBe(false)
   await press('Filters')
-  expect(text('.at-filters')).not.toContain('Adult content')
+  expect(text('.at-filters')).not.toContain('adult content')
   // A link to such a mod says why it does not open.
   expect(text('.at-page')).toContain('you have chosen to hide that')
   await press('Open Settings')

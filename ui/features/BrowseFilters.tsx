@@ -57,11 +57,6 @@ const DATES = [
   ['365', 'Last year'],
   ['x', 'Custom'],
 ]
-const ADULT = [
-  ['show', 'Show'],
-  ['hide', 'Hide'],
-  ['only', 'Show only'],
-]
 /** The tag that Nexus Mods has for these. */
 const TRANSLATION = 'Translation'
 const DAY = 24 * 60 * 60
@@ -164,6 +159,27 @@ export function date(at: number): string {
   return day.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year })
 }
 
+const tick = (label: string, on: boolean, go: (on: boolean) => void) => (
+  <label key={label} className="tk t-small">
+    <input type="checkbox" checked={on} onChange={(e) => go(e.currentTarget.checked)} />
+    <span>{label}</span>
+  </label>
+)
+/** Ticking one unticks the other. With none, both kinds show. */
+export const AdultTicks = ({
+  value,
+  set,
+}: {
+  value: Filters['adult']
+  set: (value: Filters['adult']) => void
+}) => (
+  <div className="f" role="group" aria-label="Content options">
+    <span className="t-small muted">Content options</span>
+    {tick('Hide adult content', value === 'hide', (on) => set(on ? 'hide' : 'show'))}
+    {tick('Show only adult content', value === 'only', (on) => set(on ? 'only' : 'show'))}
+  </div>
+)
+
 export function BrowseFilters({
   api,
   adult,
@@ -194,12 +210,6 @@ export function BrowseFilters({
     }
   }, [api, adult, tries])
 
-  const tick = (label: string, on: boolean, go: (on: boolean) => void) => (
-    <label key={label} className="tk t-small">
-      <input type="checkbox" checked={on} onChange={(e) => go(e.currentTarget.checked)} />
-      <span>{label}</span>
-    </label>
-  )
   const group = (label: string, key: 'categories' | 'languages', extra?: ReactNode) => {
     const names = new Set([...Object.keys(facets?.[key] ?? {}), ...filters[key]])
     return (
@@ -220,22 +230,6 @@ export function BrowseFilters({
       </div>
     )
   }
-  const choice = (label: string, key: 'dates' | 'adult', options: string[][]) => (
-    <label className="f">
-      <span className="t-small muted">{label}</span>
-      <select
-        className="t-small"
-        value={filters[key]}
-        onChange={(e) => change({ [key]: e.currentTarget.value })}
-      >
-        {options.map(([value, text]) => (
-          <option key={value} value={value}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
   const words = (label: string, key: 'description' | 'author' | 'uploader') => (
     <label className="f">
       <span className="t-small muted">{label}</span>
@@ -293,7 +287,20 @@ export function BrowseFilters({
           </button>
         </div>
       )}
-      {choice('Dates', 'dates', DATES)}
+      <label className="f">
+        <span className="t-small muted">Dates</span>
+        <select
+          className="t-small"
+          value={filters.dates}
+          onChange={(e) => change({ dates: e.currentTarget.value })}
+        >
+          {DATES.map(([value, text]) => (
+            <option key={value} value={value}>
+              {text}
+            </option>
+          ))}
+        </select>
+      </label>
       {filters.dates === 'x' && (
         <div className="two days">
           {['From', 'To'].map((side, at) => [
@@ -350,7 +357,7 @@ export function BrowseFilters({
         'languages',
         tick('Hide translations', filters.original, (original) => change({ original })),
       )}
-      {adult && choice('Adult content', 'adult', ADULT)}
+      {adult && <AdultTicks value={filters.adult} set={(adult) => change({ adult })} />}
       {range('File size', 'size', ', MB')}
       {range('Downloads', 'downloads')}
       {range('Endorsements', 'endorsements')}

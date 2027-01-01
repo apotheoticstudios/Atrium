@@ -278,10 +278,10 @@ test('Collections are browsed with filters, and say what is in them', async () =
 
   await press('Filters')
   await act(async () => query('.at-filters input').click())
-  const [version, adult] = [...document.querySelectorAll<HTMLElement>('.at-filters select')]
+  const version = query('.at-filters select')
   expect(version.textContent).toBe('All versions1.6.1170')
   await type(version, '1.6.1170.0')
-  await type(adult, 'hide')
+  await act(async () => query('[aria-label="Content options"] input').click())
   await type(labelled('Search collections, or paste a link to one'), 'night')
   await wait(400)
   expect(own.asked.at(-1)).toMatchObject({
@@ -303,6 +303,32 @@ test('Collections are browsed with filters, and say what is in them', async () =
   expect(
     document.querySelector('[aria-label="Search Nexus Mods, or paste a link to a mod"]'),
   ).toBeTruthy()
+})
+
+test('of the two ticks for adult collections only one is on, and none shows both kinds', async () => {
+  const own = desktop()
+  await browse(own)
+  await press('Filters')
+  const ticks = () => [
+    ...document.querySelectorAll<HTMLInputElement>('[aria-label="Content options"] input'),
+  ]
+  expect(ticks().map((one) => one.parentElement!.textContent)).toEqual([
+    'Hide adult content',
+    'Show only adult content',
+  ])
+  const steps = [
+    [0, [true, false], false, 'No adult content'],
+    [1, [false, true], true, 'Adult content only'],
+    [1, [false, false], null, undefined],
+  ] as const
+  for (const [at, on, adult, chip] of steps) {
+    await act(async () => ticks()[at].click())
+    await wait(400)
+    expect(ticks().map((one) => one.checked)).toEqual(on)
+    expect(own.asked.at(-1)!.adult).toBe(adult)
+    for (const text of ['No adult content', 'Adult content only'])
+      expect(!!button('Remove ' + text)).toBe(text === chip)
+  }
 })
 
 test('Browsing says what went wrong, and hides adult content if the person does', async () => {

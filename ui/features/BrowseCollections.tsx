@@ -16,7 +16,7 @@ import type {
   SetSort,
 } from '../collections'
 import { Arrow, Icon } from '../icons'
-import { Adult, date } from './BrowseFilters'
+import { Adult, AdultTicks, date } from './BrowseFilters'
 import { isLive, setOf, type Shelf } from './collect'
 import { Empty } from './Empty'
 import { failure, type Failure } from './failure'
@@ -39,11 +39,6 @@ const SORTS: [SetSort, string][] = [
 ]
 type Filters = { categories: string[]; version: string; adult: 'show' | 'hide' | 'only' }
 const blank: Filters = { categories: [], version: '', adult: 'show' }
-const ADULT: [Filters['adult'], string][] = [
-  ['show', 'Show'],
-  ['hide', 'Hide'],
-  ['only', 'Show only'],
-]
 /** The paragraphs of a Markdown text, which can have HTML in it. */
 export const described = (markdown: string) =>
   plain(
@@ -480,23 +475,6 @@ function SetFilters({
     .sort(([, a], [, b]) => b - a)
     .map(([name]) => name)
   if (version && !versions.includes(version)) versions.unshift(version)
-  const choice = (
-    label: string,
-    value: string,
-    options: [string, string][],
-    go: (to: string) => void,
-  ) => (
-    <label className="f">
-      <span className="t-small muted">{label}</span>
-      <select className="t-small" value={value} onChange={(e) => go(e.currentTarget.value)}>
-        {options.map(([value, text]) => (
-          <option key={value} value={value}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
   return (
     <div
       className="at-filters"
@@ -535,19 +513,22 @@ function SetFilters({
           ))}
         </div>
       </div>
-      {choice(
-        'Skyrim version',
-        version,
-        [
-          ['', 'All versions'],
-          ...versions.map((name): [string, string] => [name, shortGame(name)]),
-        ],
-        (version) => change({ version }),
-      )}
-      {adult &&
-        choice('Adult content', filters.adult, ADULT, (adult) =>
-          change({ adult: adult as Filters['adult'] }),
-        )}
+      <label className="f">
+        <span className="t-small muted">Skyrim version</span>
+        <select
+          className="t-small"
+          value={version}
+          onChange={(e) => change({ version: e.currentTarget.value })}
+        >
+          <option value="">All versions</option>
+          {versions.map((name) => (
+            <option key={name} value={name}>
+              {shortGame(name)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {adult && <AdultTicks value={filters.adult} set={(adult) => change({ adult })} />}
     </div>
   )
 }
