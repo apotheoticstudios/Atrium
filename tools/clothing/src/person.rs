@@ -87,10 +87,10 @@ pub struct Person<'a> {
     /// The keywords that SPID gives, in lower case.
     pub given: HashMap<String, Fits>,
     // Several if the game picks one by chance.
-    traits: Vec<&'a Npc>,
-    base: Vec<&'a Npc>,
-    stats: Vec<&'a Npc>,
-    factions: Vec<&'a Npc>,
+    pub traits: Vec<&'a Npc>,
+    pub base: Vec<&'a Npc>,
+    pub stats: Vec<&'a Npc>,
+    pub factions: Vec<&'a Npc>,
     pub inventory: Vec<&'a Npc>,
 }
 

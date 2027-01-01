@@ -2,6 +2,7 @@
 use crate::person::{Adults, Fits, Person, same};
 use crate::rules::{Given, Named, Others, by_skypatcher, by_spid, named, sources};
 use crate::spid::What;
+use crate::tags::{self, Tags};
 use atrium_plugins::{Game, Id};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -11,6 +12,8 @@ pub struct Why {
     #[serde(flatten)]
     npc: Named,
     editor_id: String,
+    /// What they are, and what says so.
+    tags: Tags,
     /// The first one that is sure counts. Those before it win in some games or places.
     day: Vec<Reason>,
     /// The same for the night. Empty if no mod gives something for it.
@@ -99,6 +102,7 @@ fn of(game: &Game, adults: &Adults, others: &Others, mut person: Person) -> Why 
             name: person.name().into(),
         },
         editor_id: person.npc.editor_id.clone(),
+        tags: tags::of(game, &person, None),
         day: first(What::Outfit),
         night: first(What::Sleep),
         pieces: spid

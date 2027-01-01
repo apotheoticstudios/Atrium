@@ -60,7 +60,7 @@ pub fn childish(text: &str) -> bool {
     ];
     const ALONE: &[&str] = &[
         "kid", "kids", "kiddo", "teen", "teens", "baby", "infant", "little", "girl", "girls",
-        "boy", "boys", "loli", "lolis",
+        "boy", "boys", "loli", "lolis", "urchin", "urchins",
     ];
     let lower = text.to_lowercase();
     ANYWHERE.iter().any(|word| lower.contains(word))
@@ -68,7 +68,7 @@ pub fn childish(text: &str) -> bool {
 }
 
 /// "RSKid01Race" gives "rs", "kid" and "race".
-fn words(text: &str) -> Vec<String> {
+pub fn words(text: &str) -> Vec<String> {
     let mut all = vec![String::new()];
     let mut before = ' ';
     let mut rest = text.chars().peekable();
@@ -82,6 +82,7 @@ fn words(text: &str) -> Vec<String> {
         }
         before = c;
     }
+    all.retain(|word| !word.is_empty());
     all
 }
 

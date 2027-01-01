@@ -24,6 +24,7 @@ mod rules;
 mod shops;
 mod skypatcher;
 mod spid;
+mod tags;
 mod texture;
 mod types;
 mod warm;
@@ -191,6 +192,10 @@ fn run(args: &[&str]) -> Result<String, String> {
     kinds.turns = turns
         .filter_map(|(id, turn)| Some((game.find(id)?, *turn)))
         .collect();
+    if !rules.people.tags.is_empty() {
+        let records = person::several_records(&game, game.adults());
+        kinds.said = tags::said(&game, &rules.people.tags, &records);
+    }
     let rules = everyone::expand(&game, rules, &others, &kinds, &mut problems);
     let colours = colours.map(Path::new);
     if rules.covered {

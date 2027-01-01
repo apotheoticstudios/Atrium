@@ -12,7 +12,7 @@ use crate::person::{
 };
 use crate::spid::What;
 use crate::types::OWNERS;
-use crate::{combine, everyone, groups, leaders, skypatcher, spid};
+use crate::{combine, everyone, groups, leaders, skypatcher, spid, tags};
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit, Part, Race, Users, childish};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -71,6 +71,8 @@ pub struct People {
     /// If the rules are also about those who can follow the player. SPID puts on what it gave at
     /// each start of the game, so they do not keep what the player gave them.
     pub followers: bool,
+    /// What the user knows better about somebody.
+    pub tags: tags::Corrections,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -150,6 +152,8 @@ pub struct Who {
     pub keywords: Vec<String>,
     /// Groups of factions with a name, such as "Bandits". See `groups.rs`.
     pub groups: Vec<String>,
+    /// What people are, such as `cook`. See `tags.rs`.
+    pub tags: Vec<String>,
     /// The type of clothes that they have now.
     pub wears: Vec<Kind>,
     /// Somebody with a name whose clothes nobody else has.
@@ -168,6 +172,7 @@ impl Who {
             &self.factions,
             &self.keywords,
             &self.groups,
+            &self.tags,
             &self.plugins,
         ];
         !self.npcs.is_empty()
@@ -406,9 +411,11 @@ impl Group<'_> {
         let [races, classes, factions, groups] = &self.forms;
         let forms = [races, classes, factions].map(|ids| one(ids, has));
         let is_member = |id: &Option<Id>| id.map_or(Some(false), |id| person.belongs_to(id));
+        let tags = (!self.who.tags.is_empty()).then(|| self.kinds.tags_of(game, person));
         let others = [
             one(groups, is_member),
             one(&self.keywords, |name| person.is_called(name)),
+            one(&self.who.tags, |tag| Some(tags.as_ref()?.has(tag))),
             one(&self.who.plugins, is_from),
             one(&self.npcs, is),
             one(&self.who.wears, wears),
@@ -2251,6 +2258,9 @@ fn group<'a>(
     let npcs = ids(&who.npcs, "NPC", b"NPC_");
     for name in who.plugins.iter().filter(|name| !is_plugin(name)) {
         problem(format!("The plugin {name} is not there."));
+    }
+    for tag in who.tags.iter().filter(|tag| !tags::is_one(tag)) {
+        problem(format!("There is no tag with the name {tag}."));
     }
     let mut groups = Vec::new();
     for name in &who.groups {

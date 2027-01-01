@@ -22,7 +22,7 @@ mod record;
 mod shops;
 mod strings;
 
-pub use children::{LeftOut, Users, Why, childish};
+pub use children::{LeftOut, Users, Why, childish, words};
 pub use data::Data;
 pub use made::ROOM;
 pub use meshes::below_meshes;

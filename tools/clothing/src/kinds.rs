@@ -7,6 +7,7 @@ use crate::fit::Meshes;
 use crate::person::{Person, all, any, same};
 use crate::rules::{armors, can_give};
 use crate::spid::can_name;
+use crate::tags::{self, Said, Tags};
 pub use crate::types::{For, Kind, Main, is_private, words};
 use crate::types::{
     MODERN, ON_TOP, OWNERS, cloth_of, has, is_for_creatures, is_foreign, is_garment, is_modern,
@@ -15,6 +16,7 @@ use crate::types::{
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, RwLock};
 
 /// What people can wear from the game. Strong armor counts as heavy or light there.
 pub const WORN: [Main; 5] = [
@@ -122,6 +124,10 @@ pub struct Kinds {
     pub owners: Owners,
     /// How often the user wanted something else for one person.
     pub turns: HashMap<Id, usize>,
+    /// What the user says about people.
+    pub said: HashMap<Id, Said>,
+    /// By the IDs of a person. To find them takes some time, and many rules ask.
+    people: RwLock<HashMap<Vec<Id>, Arc<Tags>>>,
     /// Only if the user wants no others.
     pub covering: Option<Covering>,
 }
@@ -137,6 +143,18 @@ impl Kinds {
                 .chain([&thing]);
             !all.any(|id| covering.too_little.contains(&(*id, female)))
         })
+    }
+
+    /// What this person is, as the user says or as the game shows it.
+    pub fn tags_of(&self, game: &Game, person: &Person) -> Arc<Tags> {
+        let known = |all: &HashMap<_, _>| all.get(&person.ids).cloned();
+        if let Some(tags) = known(&self.people.read().unwrap()) {
+            return tags;
+        }
+        let tags = Arc::new(tags::of(game, person, self.said.get(&person.npc.id)));
+        let mut all = self.people.write().unwrap();
+        all.insert(person.ids.clone(), Arc::clone(&tags));
+        tags
     }
 
     pub fn read(game: &Game, decided: &Decided) -> Self {
@@ -156,6 +174,8 @@ impl Kinds {
             meshes: Meshes::default(),
             owners: Owners::new(game),
             turns: HashMap::new(),
+            said: HashMap::new(),
+            people: RwLock::default(),
             covering: None,
         };
         for (name, kind) in decided {

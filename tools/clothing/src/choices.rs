@@ -8,6 +8,7 @@ use crate::rules::{
     Given, Groups, Named, Others, can_give, given, in_parallel, is_no_piece, is_placeholder,
     is_somebody, is_unfit, named,
 };
+use crate::tags;
 use crate::types::{MAINS, ON_TOP, OWNERS, STYLES};
 use atrium_plugins::{Armor, Game, Id, Race};
 use serde::Serialize;
@@ -47,6 +48,8 @@ struct Somebody {
     town: Option<&'static str>,
     /// The outfit that they wear now.
     wears: Option<String>,
+    /// What they are, like `cook` and `nord`, the main work first. `why` has the reasons.
+    tags: Vec<&'static str>,
     /// The game makes others from this one, and nobody meets it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     placeholder: bool,
@@ -103,6 +106,7 @@ struct Thing {
 struct Types {
     mains: Vec<Type>,
     styles: Vec<Type>,
+    tags: tags::Names,
 }
 
 #[derive(Serialize)]
@@ -321,6 +325,10 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
                     group,
                     town,
                     wears: person.outfit().map(|outfit| named(game, outfit).name),
+                    tags: tags::of(game, &person, None)
+                        .all()
+                        .map(|tag| tag.id)
+                        .collect(),
                     placeholder: is_placeholder(game, npc),
                 }),
                 ..Named {
@@ -484,6 +492,7 @@ fn types() -> Types {
                 of: style.of.iter().filter_map(|main| name(*main)).collect(),
             })
             .collect(),
+        tags: tags::names(),
     }
 }
 

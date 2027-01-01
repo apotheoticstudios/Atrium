@@ -1293,24 +1293,9 @@ pub fn is_no_clothes(name: &str, editor_id: &str, meshes: &[&str]) -> bool {
 /// `ClothesFineDress01` is "clothes", "fine" and "dress", and `KSWigs` is "ks" and "wigs". In lower
 /// case.
 pub fn words(text: &str) -> Vec<String> {
-    let mut words = vec![String::new()];
-    let mut before = ' ';
-    let mut letters = text.chars().peekable();
-    while let Some(letter) = letters.next() {
-        let starts =
-            before.is_lowercase() || letters.peek().is_some_and(|next| next.is_lowercase());
-        if !letter.is_alphabetic() || letter.is_uppercase() && starts {
-            words.push(String::new());
-        }
-        if let (true, Some(word)) = (letter.is_alphabetic(), words.last_mut()) {
-            word.extend(letter.to_lowercase());
-        }
-        before = letter;
-    }
-    words.retain(|word| !word.is_empty());
     // The guard for a thigh is no guard of a town.
     let mut all: Vec<String> = Vec::new();
-    for word in words {
+    for word in atrium_plugins::words(text) {
         match all.last_mut() {
             Some(last) if word == "guard" && PARTS.contains(&&**last) => last.push_str(&word),
             _ => all.push(word),
