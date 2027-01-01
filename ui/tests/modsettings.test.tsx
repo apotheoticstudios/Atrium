@@ -1106,6 +1106,34 @@ test('the search looks through all mods', async () => {
   expect(text('.at-mcm')).toContain('Same in all profiles.')
 })
 
+test('a mod is found by the name that its menu has, the one in Atrium, and the one of its file', async () => {
+  const mods = structuredClone(MODS)
+  const one = mods.mods[0]!
+  mods.mods = [
+    { ...one, name: 'cookery_mcm', title: 'CACO', from: 'Complete Cooking' },
+    { ...one, name: 'po3_Tweaks.ini', title: 'Tweaks of a friend' },
+    { ...one, name: 'Moss', title: 'Moss' },
+  ]
+  await open({ mods })
+  const find = document.querySelector<HTMLInputElement>('.at-lograil input')!
+  const names = () =>
+    [...document.querySelectorAll('.cats .ln > span')].map((name) => name.textContent)
+  for (const [query, expected] of [
+    ['caco', 'CACO'],
+    ['complete cook', 'CACO'],
+    ['po3_tweaks.ini', 'Tweaks of a friend'],
+  ]) {
+    await type(find, query!)
+    expect(names()).toEqual([expected])
+  }
+  await type(find, 'cookery_mcm')
+  expect(names()).toEqual([])
+  await type(find, '')
+  expect(lineOf('CACO')!.dataset.hint).toBe('From the mod “Complete Cooking”')
+  expect(lineOf('Tweaks of a friend')!.dataset.hint).toBe('po3_Tweaks.ini')
+  expect(lineOf('Moss')!.dataset.hint).toBeUndefined()
+})
+
 test('what has the name that somebody searches is above what only mentions it', async () => {
   const mods = structuredClone(MODS)
   mods.mods[1].pages[0].settings[0].title = 'Light at night'

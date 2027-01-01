@@ -260,6 +260,7 @@ impl Store {
         }
         drop(managed);
         self.name_plugins(&first.from, &mut all.mods)?;
+        self.note_mods(&analysis, &mut all.mods)?;
         first.keep();
         Ok(all)
     }
@@ -720,8 +721,8 @@ impl Store {
         Ok(())
     }
 
-    /// Files of SKSE plugins do not say which mod they are from. If the plugin wrote its file itself,
-    /// it is the mod with the plugin. Pages of dMenu and the JSON files that are known have a name of
+    /// Files of SKSE plugins do not say which mod they are from. It is the one with the plugin, also
+    /// if the plugin wrote its file itself, or another mod has better settings for it. Pages of dMenu and the JSON files that are known have a name of
     /// their own.
     fn name_plugins(&self, from: &HashMap<String, String>, mods: &mut [Mod]) -> Result<()> {
         let mut names = HashMap::new();
@@ -740,8 +741,8 @@ impl Store {
             let name = one.name.to_lowercase();
             let plugin = name.split(['/', '.']).next().unwrap_or_default();
             let variant = from
-                .get(&name)
-                .or_else(|| from.get(&format!("{plugin}.dll")));
+                .get(&format!("{plugin}.dll"))
+                .or_else(|| from.get(&name));
             variant.filter(|_| one.is_plugin() && !has_name(&one.name))
         };
         let all: Vec<_> = mods.iter().map(of).collect();
@@ -750,14 +751,13 @@ impl Store {
                 let named = &names[variant];
                 // The folder has the name of the mod too, or nearly.
                 let file = one.title.rsplit(": ").next().unwrap_or_default();
-                let words = |name: &str| fold(name).replace([' ', '_', '-'], "");
                 let is_only = all
                     .iter()
                     .flatten()
                     .filter(|other| *other == variant)
                     .count()
                     == 1;
-                one.title = match is_only || words(file) == words(named) {
+                one.title = match is_only || letters(file) == letters(named) {
                     true => named.clone(),
                     false => format!("{named}: {file}"),
                 };
@@ -765,6 +765,37 @@ impl Store {
         }
         Ok(())
     }
+
+    /// A menu has the name that the game shows. Notes the one of its mod too, if it is another one,
+    /// so that a search finds both. It is the first mod with the menu, and not a translation of it.
+    fn note_mods(&self, analysis: &Analysis, mods: &mut [Mod]) -> Result<()> {
+        let menus = mods.iter().enumerate().filter(|(_, one)| !one.is_plugin());
+        let wanted: HashMap<_, _> = menus
+            .flat_map(|(at, one)| {
+                let name = fold(&one.name);
+                let helper = format!("mcm/config/{name}/config.json");
+                [(helper, at), (format!("scripts/{name}.pex"), at)]
+            })
+            .collect();
+        let sql = "SELECT name FROM variants WHERE id=?1";
+        for file in &analysis.files {
+            let key = file.key.strip_prefix("data/").unwrap_or(&file.key);
+            let (Some(at), Some(first)) = (wanted.get(key), file.providers.first()) else {
+                continue;
+            };
+            let name: String = self.0.query_row(sql, [&first.variant_id], |r| r.get(0))?;
+            let one = &mut mods[*at];
+            if letters(&name) != letters(&one.title) {
+                one.rest.insert("from".into(), name.into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A name without what people write in different ways.
+fn letters(name: &str) -> String {
+    fold(name).replace([' ', '_', '-'], "")
 }
 
 /// The name of the SKSE plugin with this path.
@@ -1758,6 +1789,53 @@ mod tests {
                 .any(|own| fold(&own.path) == file)
         };
         assert!(has("skse/plugins/lamp/config.json"));
+    }
+
+    #[test]
+    fn settings_have_the_name_of_their_own_mod_and_not_of_one_that_changes_them() {
+        let mut world = world();
+        let menu = "MCM/Config/Wick/config.json";
+        let file = "SKSE/Plugins/Glow.ini";
+        let ours = [
+            ("SKSE/Plugins/Glow.dll", &b"dll"[..]),
+            (file, b"[A]\na=1\n"),
+        ];
+        world.add("Glowing Lamps", &ours);
+        world.add(
+            "Long Burning Candles",
+            &[(menu, b"{}"), ("Scripts/Moth_MCM.pex", b"")],
+        );
+        world.add("All in German", &[(file, b"[A]\na=2\n"), (menu, b"{ }")]);
+        let target = world.target();
+        deploy(&mut world, Some(target.clone()));
+        let folder = data(&world);
+        let analysis = world.store.checked(&target).unwrap();
+        let first = world.store.originals(&analysis, &folder).unwrap();
+        let one = |name: &str, title: &str, place: &str| {
+            let settings = json!([{ "id": "a", "place": place, "value": 1, "default": null }]);
+            json!({ "name": name, "title": title, "pages": [{ "title": "", "settings": settings }] })
+        };
+        let mut all: Vec<Mod> = serde_json::from_value(json!([
+            one("Glow.ini", "Glow", "plugin"),
+            one("Wick", "LBC", "file"),
+            one("moth_mcm", "long-burning candles", "save"),
+            one("Moss", "Moss", "file"),
+        ]))
+        .unwrap();
+        world.store.name_plugins(&first.from, &mut all).unwrap();
+        world.store.note_mods(&analysis, &mut all).unwrap();
+        let all: Vec<_> = all
+            .iter()
+            .map(|one| (&*one.title, one.rest.get("from").and_then(Value::as_str)))
+            .collect();
+        let expected = [
+            ("Glowing Lamps", None),
+            ("LBC", Some("Long Burning Candles")),
+            // The same, only written in another way.
+            ("long-burning candles", None),
+            ("Moss", None),
+        ];
+        assert_eq!(all, expected);
     }
 
     #[test]

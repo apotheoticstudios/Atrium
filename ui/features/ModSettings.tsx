@@ -253,6 +253,8 @@ const Shown = ({
   )
 }
 /** Menus can have the tags for colours and sizes in a text that the game knows. */
+/** The file of an SKSE plugin, as guides name it. The menus of other mods have none that matters. */
+const fileOf = ({ name }: ModMenu) => (name.includes('.') ? name : undefined)
 const plain = (text: string) =>
   text
     .replace(/<br\b[^>]*>/gi, '\n')
@@ -1030,7 +1032,7 @@ export function ModSettings({
   /** The mods with what the search finds in each, and all of them without one. */
   const found = useMemo(() => {
     const mods = (all?.mods ?? []).map((menu) => {
-      const title = plain(menu.title).toLowerCase()
+      const title = [plain(menu.title), menu.from, fileOf(menu)].join('\n').toLowerCase()
       // As in `skyui font`: what the name of the mod does not have, its settings need.
       const rest = wanted.split(/\s+/).filter((word) => !title.includes(word))
       const own = !rest.length
@@ -1695,6 +1697,7 @@ export function ModSettings({
                   <div key={menu.name}>
                     <RailLine
                       name={plain(menu.title)}
+                      about={menu.from ? `From the mod “${menu.from}”` : fileOf(menu)}
                       here={menu === open?.menu}
                       own={changedOf.get(menu)! > 0}
                       worst={menu.damaged ? DAMAGED : harmed.has(menu.name) ? HARM : undefined}
