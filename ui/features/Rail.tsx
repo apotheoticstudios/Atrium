@@ -30,6 +30,13 @@ function onKeyDown(e: KeyboardEvent<HTMLElement>) {
 
 /** `CraftingInventoryExtender` can go on in the next line at its words, not in the middle of one. */
 const PARTS = /(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=_)/u
+export const inParts = (name: string) =>
+  name.split(PARTS).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ))
 
 /** One of the lines at the left of a page that say what the list beside them shows. */
 export function RailLine({
@@ -66,14 +73,7 @@ export function RailLine({
       onClick={go}
     >
       {icon && <Icon name={icon} className="sign" />}
-      <span>
-        {name.split(PARTS).map((part, i) => (
-          <Fragment key={i}>
-            {i > 0 && <wbr />}
-            {part}
-          </Fragment>
-        ))}
-      </span>
+      <span>{inParts(name)}</span>
       {worst && (
         <b className={worst.color} data-hint={worst.name}>
           <Icon name={worst.icon} />

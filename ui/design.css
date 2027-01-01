@@ -6944,6 +6944,12 @@ body {
   position: relative;
   width: 200px;
 }
+/* In the narrowest window, the name of the mod needs the place more. */
+@container (max-width:700px) {
+  .at-bench .at-logbar > .every > .find {
+    width: 136px;
+  }
+}
 .at-bench > .body > div .find .i {
   position: absolute;
   left: 8px;

@@ -2321,6 +2321,13 @@ test('a page has the two columns of the game, and rows without anything take no 
   ])
 })
 
+test('a long name goes on in the next line at one of its words', async () => {
+  const mods = structuredClone(MODS)
+  mods.mods = [{ ...mods.mods[0], title: 'SmoothCam' }]
+  await open({ mods })
+  expect(query('.at-logbar h2').innerHTML).toBe('Smooth<wbr>Cam')
+})
+
 test('the open mod is in sight with its pages when the search ends', async () => {
   const seen: string[] = []
   Element.prototype.scrollIntoView = function () {

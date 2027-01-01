@@ -36,7 +36,7 @@ import { hint } from './Hint'
 import { chordOf, codeOf, GOOD, isHeld, keyName, kindOf, mouseCode, pressOf } from './keys'
 import { Keyboard, type KeyUse } from './Keyboard'
 import type { Note } from './Notice'
-import { RailLine, railKeys, type Worst } from './Rail'
+import { inParts, RailLine, railKeys, type Worst } from './Rail'
 import { Tool } from './Toolbar'
 import { count, list, moment } from './words'
 
@@ -1633,7 +1633,7 @@ export function ModSettings({
       }
       head={
         <>
-          <h2 className="t-strong">{title ?? 'Settings'}</h2>
+          <h2 className="t-strong">{inParts(title ?? 'Settings')}</h2>
           {(open || every || onKeys) && (
             <div className="every">
               {onKeys && (
