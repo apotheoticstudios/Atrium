@@ -47,6 +47,7 @@ pub use bookmarks::Bookmark;
 pub use library::{
     patient, Archive, ImportResult, LibraryFile, Metadata, NexusFile, Progress, Waiter,
 };
+mod replaced;
 pub mod report;
 pub mod requests;
 mod rows;
@@ -194,7 +195,7 @@ impl From<rusqlite::Error> for Failure {
 }
 type Result<T> = std::result::Result<T, Failure>;
 /// The version of the catalogue.
-const VERSION: i64 = 15;
+const VERSION: i64 = 16;
 /// The catalogue, the folder of the library and the record of events.
 pub struct Store(Connection, std::path::PathBuf, Events);
 
@@ -383,6 +384,9 @@ fn update(db: &mut Connection, sample: bool) -> Result<()> {
     }
     if schema < 15 {
         tx.execute_batch(include_str!("clashes.sql"))?;
+    }
+    if schema < 16 {
+        tx.execute_batch(include_str!("replaced.sql"))?;
     }
     tx.commit()?;
     Ok(())

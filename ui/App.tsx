@@ -409,10 +409,12 @@ export function App(props: AppProps) {
       has: (these) => missing[saved!.id] === these,
       add: (these) => setMissing({ ...missing, [saved!.id]: these }),
     },
-    onDone: ({ deployed: own }) => {
+    onDone: async ({ deployed: own }) => {
       const mods = new Map(now.current.data!.variants.map((v) => [v.id, v.modId]))
       const rows = sent.current.map((r) => ({ ...r, modId: mods.get(r.variantId)! }))
       setDeployed(own && { id: own.id, rows })
+      // Old output of tools goes with a deployment.
+      await perform({ type: 'load' }).catch(notSaved)
     },
   })
 
@@ -489,9 +491,9 @@ export function App(props: AppProps) {
       const { name, made } = await props.desk!.ask('captureOutput', ask)
       if (made === 'nothing')
         return setNote({ kind: 'warning', title: `${subject} wrote nothing`, text: same })
+      await perform({ type: 'load' })
       if (made === 'same')
         return setNote({ kind: 'check', title: `${name} is up to date`, text: 'No file changed.' })
-      await perform({ type: 'load' })
       deploy.forgive()
       const title = (made === 'added' ? 'Added ' : 'Updated ') + name
       // What waits for it uses it without another press.
@@ -909,9 +911,10 @@ export function App(props: AppProps) {
     }
     if (sections) void headings.write(sections)
   }
+  // A version can have left the library since then.
+  const isThere = (step: Step) => step.rows.every((row) => variants.has(row.variantId))
   function undo() {
-    // A version can have left the library since then.
-    const steps = past.filter((step) => step.rows.every((row) => variants.has(row.variantId)))
+    const steps = past.filter(isThere)
     const step = steps.pop()
     setPast(steps)
     if (!step) return
@@ -1421,7 +1424,7 @@ export function App(props: AppProps) {
         setNote({ kind: 'cross', title: 'Can’t open the folder', text: failure(err).message }),
       )
   }
-  const undoable = past.length > 0
+  const undoable = past.some(isThere)
   const mods = {
     data,
     profile,

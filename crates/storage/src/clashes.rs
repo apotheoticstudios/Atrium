@@ -182,7 +182,7 @@ mod tests {
     fn an_older_library_gets_the_table_and_keeps_its_mods() {
         let mut world = World::new();
         let ids = ["Oak", "Ash"].map(|name| world.add(name, &[("a.dds", name.as_bytes())]));
-        let old = "DROP TABLE clashes; PRAGMA user_version=14;";
+        let old = "DROP TABLE clashes; DROP TABLE replaced; PRAGMA user_version=14;";
         world.store.0.execute_batch(old).unwrap();
         world.store = Store::open(&world.store.catalogue()).unwrap();
         let [oak, ash] = ids.each_ref().map(|id| family(&mut world, id));

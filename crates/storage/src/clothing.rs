@@ -9,7 +9,7 @@ use crate::{
     plugins::{self, Line},
     preview::{data_path, digest, Analysis},
     read_rows,
-    runs::{made_from, Places, MADE},
+    runs::Places,
     unpack,
     update::OWN,
     Failure, Inspect, Result, Row, Store, Target,
@@ -471,7 +471,7 @@ impl Store {
         Ok((needed, self.made_list(&rows, subject, list)?))
     }
 
-    /// The lists in all versions of the mod with this subject, each only once. `trim` takes out what
+    /// The lists of all versions of the mod with this subject, each only once. `trim` takes out what
     /// belongs to one profile. Each save makes a version, so nobody has to think of it before.
     /// shortcut: nothing says which profile made one, so those of all profiles are here.
     pub(crate) fn earlier_lists<T: serde::de::DeserializeOwned + Serialize>(
@@ -480,18 +480,11 @@ impl Store {
         list: &str,
         trim: impl Fn(&mut T),
     ) -> Result<Vec<Earlier<T>>> {
-        let sql = "SELECT a.added,f.digest FROM archives a JOIN variant_files f USING(variant_id)
-                   WHERE a.filename=?1 AND f.path_key=?2 AND a.variant_id LIKE ?3||'%'
-                   AND a.added IS NOT NULL ORDER BY a.added DESC,a.rowid DESC";
-        let mut find = self.0.prepare(sql)?;
-        let key = data_path(list).map(|(_, key)| key);
-        let mut rows = find.query(params![made_from(subject), key, MADE])?;
         let (mut all, mut known) = (Vec::new(), Vec::new());
-        while let Some(row) = rows.next()?.filter(|_| all.len() < EARLIER) {
-            let (at, digest): (i64, String) = (row.get(0)?, row.get(1)?);
-            let text = fs::read(self.1.join("blobs").join(digest)).ok();
-            let rules = text.and_then(|text| serde_json::from_slice(&text).ok());
-            let Some(mut rules) = rules else { continue };
+        for (at, text) in self.lists_of(subject, list)? {
+            let Ok(mut rules) = serde_json::from_slice(&text) else {
+                continue;
+            };
             trim(&mut rules);
             // The files can be others although the user changed nothing.
             let same = serde_json::to_value(&rules).unwrap_or_default();
@@ -500,6 +493,7 @@ impl Store {
                 all.push(Earlier { at, rules });
             }
         }
+        all.truncate(EARLIER);
         Ok(all)
     }
 

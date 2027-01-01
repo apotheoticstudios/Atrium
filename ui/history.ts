@@ -137,4 +137,6 @@ export type Restored = {
   workspace: Workspace
   /** What the profile had then and the library no longer has. */
   missing: string[]
+  /** Output of tools where the library only has a newer version, which is in the profile now. */
+  newer: string[]
 }

@@ -945,7 +945,169 @@ fn the_output_of_pandora_keeps_its_mod_up_to_date() {
     let view = lab.world.store.execute(crate::Action::Load).unwrap();
     let made = view.variants.iter().filter(|v| v.name == name());
     let families: HashSet<_> = made.clone().map(|v| &v.mod_id).collect();
-    assert_eq!((made.count(), families.len()), (2, 1));
+    assert_eq!((made.count(), families.len()), (1, 1));
+}
+
+/// Three of everything would be three times the space.
+#[test]
+fn a_new_output_replaces_the_one_before() {
+    let mut lab = Lab::new();
+    lab.add_pandora();
+    lab.world.choose_game(&[("Data/Skyrim.esm", b"made up")]);
+    lab.world.store.choose_game().unwrap();
+    // The versions that are there, and whether the library has their files and no others.
+    let there = |lab: &Lab| {
+        let all = |sql| {
+            let mut find = lab.world.store.0.prepare(sql).unwrap();
+            let all = find.query_map([], |r| r.get(0)).unwrap();
+            all.collect::<rusqlite::Result<Vec<String>>>().unwrap()
+        };
+        let blobs = fs::read_dir(lab.world.store.1.join("blobs")).unwrap();
+        let blobs = blobs.map(|file| file.unwrap().file_name().into_string().unwrap());
+        let files: HashSet<_> = all("SELECT digest FROM variant_files")
+            .into_iter()
+            .collect();
+        assert_eq!(blobs.collect::<HashSet<_>>(), files);
+        all("SELECT variant_id FROM archives ORDER BY rowid")
+    };
+    let run = |lab: &mut Lab, profile: &str, text: &str| {
+        let target = target_of(&lab.profile(profile));
+        std::thread::sleep(Duration::from_millis(100));
+        let files = [("meshes/a.hkx", text), ("meshes/b.hkx", "always")];
+        let event = lab.pandora(&target, &files, 0);
+        let (_, made) = lab.output(&event, &target);
+        let rows = lab.profile(profile).rows;
+        (made, rows.last().unwrap().variant_id.clone())
+    };
+    let deploy = |lab: &mut Lab| {
+        let target = Some(target_of(&lab.profile("default")));
+        let store = &mut lab.world.store;
+        let plan = store.preview_deployment(target, |_| true).unwrap();
+        store.apply_deployment(&plan.id, |_| true).unwrap();
+    };
+    for text in ["one", "two", "three"] {
+        let (_, last) = run(&mut lab, "default", text);
+        assert_eq!(there(&lab), [last]);
+    }
+
+    // The game has the last one until the next deployment, which needs no copy of it then.
+    deploy(&mut lab);
+    let (_, last) = run(&mut lab, "default", "four");
+    assert_eq!(there(&lab).len(), 2);
+    deploy(&mut lab);
+    assert_eq!(there(&lab), [&*last]);
+    let backups = fs::read_dir(lab.world.store.1.join("backups")).unwrap();
+    assert_eq!(backups.count(), 0);
+
+    // Another profile keeps its own, until it has a new one too.
+    let copy = crate::Action::Create {
+        name: "Other".into(),
+        source: Some(target_of(&lab.profile("default"))),
+    };
+    let other = lab.world.store.execute(copy).unwrap().selected_id.unwrap();
+    let (_, five) = run(&mut lab, "default", "five");
+    deploy(&mut lab);
+    assert_eq!(there(&lab), [last, five.clone()]);
+    let (_, six) = run(&mut lab, &other, "six");
+    assert_eq!(there(&lab), [five, six.clone()]);
+
+    // If an old one cannot go, the new one is there all the same, and the next run tries again.
+    deploy(&mut lab);
+    let refuse = "CREATE TEMP TRIGGER refuse BEFORE DELETE ON variants
+        BEGIN SELECT RAISE(ABORT,'refused'); END";
+    lab.world.store.0.execute_batch(refuse).unwrap();
+    let (made, seven) = run(&mut lab, &other, "seven");
+    assert_eq!(made, Made::Updated);
+    assert_eq!(there(&lab).len(), 3);
+    let sql = "DROP TRIGGER refuse";
+    lab.world.store.0.execute_batch(sql).unwrap();
+    assert_eq!(run(&mut lab, &other, "seven"), (Made::Same, seven.clone()));
+    let all = there(&lab);
+    assert_eq!((all.len(), &all[1]), (2, &seven));
+    // A restored catalogue can name one whose files are gone. Making it again brings them back.
+    let blobs = lab.world.store.1.join("blobs");
+    fs::remove_dir_all(&blobs).unwrap();
+    fs::create_dir(&blobs).unwrap();
+    assert_eq!(run(&mut lab, &other, "seven").0, Made::Same);
+    assert_eq!(fs::read_dir(blobs).unwrap().count(), 2);
+}
+
+/// What is in use stays, and so does all that no run of this tool made.
+#[test]
+fn only_old_output_that_nothing_uses_goes() {
+    let mut lab = Lab::new();
+    lab.add_pandora();
+    let run = |lab: &mut Lab, text: &str| {
+        let target = target_of(&lab.profile("default"));
+        std::thread::sleep(Duration::from_millis(100));
+        let event = lab.pandora(&target, &[("meshes/a.hkx", text)], 0);
+        lab.output(&event, &target);
+        let rows = lab.profile("default").rows;
+        rows.last().unwrap().variant_id.clone()
+    };
+    let is_there = |lab: &Lab, id: &str| {
+        let sql = "SELECT digest FROM variant_files WHERE variant_id=?1";
+        let digest = lab
+            .world
+            .store
+            .0
+            .query_row(sql, [id], |r| r.get::<_, String>(0));
+        digest.is_ok_and(|digest| lab.world.store.1.join("blobs").join(digest).is_file())
+    };
+    let sql = |lab: &Lab, sql: &str, id: &str| {
+        let done = lab.world.store.0.execute(sql, [id]).unwrap();
+        assert_eq!(done, 1, "{sql}");
+    };
+    // Versions of the same mod that somebody brought along, such as from Vortex.
+    let imported = lab.world.add("Theirs", &[("meshes/a.hkx", b"theirs")]);
+    let other = lab.world.add("Nemesis", &[("meshes/a.hkx", b"nemesis")]);
+    lab.world.rows.clear();
+    lab.world.save();
+    let one = run(&mut lab, "one");
+    let family = "UPDATE variants SET version=name,mod_id=(SELECT mod_id FROM variants WHERE id=?1)
+        WHERE name IN ('Theirs','Nemesis')";
+    assert_eq!(lab.world.store.0.execute(family, [&one]).unwrap(), 2);
+    let theirs = "UPDATE archives SET filename='Files that Pandora wrote' WHERE variant_id=?1";
+    sql(&lab, theirs, &imported);
+    // Atrium made this one, but not of a run of Pandora.
+    let db = &lab.world.store.0;
+    db.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+    for (table, column) in [
+        ("variants", "id"),
+        ("archives", "variant_id"),
+        ("variant_files", "variant_id"),
+    ] {
+        let rename = format!("UPDATE {table} SET {column}='made-'||{column} WHERE {column}=?1");
+        sql(&lab, &rename, &other);
+    }
+    db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    let other = format!("made-{other}");
+
+    let collection = "a".repeat(64);
+    let add = "INSERT INTO collections(id,content) VALUES(?1,'{}')";
+    sql(&lab, add, &collection);
+    let uses = "INSERT INTO collection_mods SELECT id,0,?1,NULL FROM collections";
+    sql(&lab, uses, &one);
+    let two = run(&mut lab, "two");
+    // In another profile, since each run saves the choices of its own one again.
+    let create = crate::Action::Create {
+        name: "Other".into(),
+        source: None,
+    };
+    lab.world.store.execute(create).unwrap();
+    let chosen = "INSERT INTO file_winners SELECT id,'meshes/a.hkx',?1 FROM profiles
+        WHERE name='Other'";
+    sql(&lab, chosen, &two);
+    let three = run(&mut lab, "three");
+    assert_eq!([&one, &two, &three].map(|id| is_there(&lab, id)), [true; 3]);
+
+    // Once nothing uses them any more, they go with the next run, also if it changes nothing.
+    sql(&lab, "DELETE FROM collections WHERE id=?1", &collection);
+    sql(&lab, "DELETE FROM file_winners WHERE variant_id=?1", &two);
+    assert_eq!(run(&mut lab, "three"), three);
+    assert_eq!([&one, &two].map(|id| is_there(&lab, id)), [false; 2]);
+    let stay = [&imported, &other, &three];
+    assert_eq!(stay.map(|id| is_there(&lab, id)), [true; 3]);
 }
 
 /// Such as after a full drive, or when nobody saw how it ended.

@@ -12,11 +12,11 @@ use crate::{
     priority,
     profile_data::{self, Group},
     read_rows,
-    runs::{is_clutter, made_from, Gathered, Made, MADE},
+    runs::{is_clutter, made_from, Gathered, Made},
     unpack::{self, threads},
     update, Failure, Progress, Result, Row, Store, Target,
 };
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
@@ -161,6 +161,16 @@ struct Without {
     rest: Map<String, Value>,
 }
 
+/// The choices for the build before the last one.
+#[derive(Debug, Serialize)]
+pub struct Back {
+    answers: Answers,
+    /// Nothing but these is left of it, so it has to be built again.
+    build: bool,
+}
+/// Its version, when it was made, and the answers if nothing else is left of it.
+type Before = (String, Option<i64>, Option<Answers>);
+
 /// The mod with everything that a program made.
 #[derive(Debug, Serialize)]
 pub struct Kept {
@@ -197,11 +207,8 @@ impl Store {
         let list = self.list_of(&target.id, &update::OWN[0])?;
         all.saved = list.map(|list| Answers::saved(&list.text));
         let earlier = self.build_before(&ready.output, ready.on.as_deref())?;
-        // It was made at this time.
-        let sql = "SELECT added FROM archives WHERE variant_id=?1";
-        let made = earlier.map(|id| self.0.query_row(sql, [id], |r| r.get(0)));
-        let made: Option<Option<i64>> = made.transpose()?;
-        all.rest.insert("earlier".into(), json!(made.flatten()));
+        let made = earlier.and_then(|(_, made, _)| made);
+        all.rest.insert("earlier".into(), json!(made));
         // The library has each file once, and the folder has the same ones, see `share_outfits`.
         let sql = "SELECT TOTAL(bytes) FROM (SELECT DISTINCT f.digest,f.bytes
             FROM variant_files f JOIN archives a USING(variant_id) WHERE a.filename=?1)";
@@ -391,7 +398,9 @@ impl Store {
         }
         preview::recall(&self.2);
         let kept = self.keep_files(target, SUBJECT, files, &mut progress)?;
-        if let Some(last) = last.filter(|last| built && Some(&**last) != kept.on()) {
+        // Without its record, the last one was never built here, see `Store::again`.
+        let was_built = |id: &String| built && record(&folder, id).is_file();
+        if let Some(last) = last.filter(|last| was_built(last) && Some(&**last) != kept.on()) {
             fs::write(folder.join(BEFORE), last)?;
         }
         fs::write(folder.join(KEPT), kept.on().unwrap_or_default())?;
@@ -405,9 +414,13 @@ impl Store {
             logs::error(format!("Outfits: {}", failure.message));
         }
         preview::remember(&self.2);
+        match self.unlike() {
+            Ok(stay) => self.replace_made(target, SUBJECT, &stay),
+            Err(failure) => logs::error(format!("Old outfits: {}", failure.message)),
+        }
         drop(guard);
-        if let Err(failure) = self.tidy_outfits() {
-            logs::error(format!("Old outfits: {}", failure.message));
+        if let Err(failure) = self.forget_records(&folder) {
+            logs::error(format!("Records of old outfits: {}", failure.message));
         }
         Ok(kept)
     }
@@ -471,19 +484,25 @@ impl Store {
             .map_or(Ok(()), |error| Err(error.into()))
     }
 
-    /// Puts the build before the last one back, and says what the user had decided for it. Its files
-    /// go back into the folder too, so BodySlide has nothing to do. Doing this again brings the last
-    /// one back.
+    /// Says what the user had decided for the build before the last one, and puts it back if all of it
+    /// is still there. Its files go back into the folder too, so BodySlide has nothing to do. Doing
+    /// this again brings the last one back.
     pub(crate) fn last_outfits(
         &mut self,
         target: &Target,
         mut progress: impl FnMut(Progress) -> bool,
-    ) -> Result<Answers> {
+    ) -> Result<Back> {
         check(&self.0, target)?;
         let folder = self.outfits_folder(target)?;
         let last = self.last_made(&read_rows(&self.0, &target.id)?, SUBJECT)?;
         let on = last.as_ref().map(|(_, row)| &*row.variant_id);
-        let id = self.build_before(&folder, on)?.ok_or(NO_EARLIER)?;
+        let (id, _, answers) = self.build_before(&folder, on)?.ok_or(NO_EARLIER)?;
+        if let Some(answers) = answers {
+            return Ok(Back {
+                answers,
+                build: true,
+            });
+        }
         let record = fs::read(record(&folder, &id))?;
         let guard = library::wait(&self.1, &mut progress)?;
         let files = self.files_of(&folder, &id)?;
@@ -515,59 +534,79 @@ impl Store {
         let reads = self.sees(&target.id, &update::OWN[0])?;
         self.saw(&target.id, &update::OWN[0], reads.as_deref(), None)?;
         self.keep_outfits(target, progress)?;
-        Ok(Answers::saved(&fs::read(folder.join(LIST))?))
+        Ok(Back {
+            answers: Answers::saved(&fs::read(folder.join(LIST))?),
+            build: false,
+        })
     }
 
-    /// The build before the one that the profile has, if it is still there.
-    fn build_before(&self, folder: &Path, on: Option<&str>) -> Result<Option<String>> {
+    /// The build before the one that the profile has, and when it was made. If a new one replaced
+    /// it, only the answers for it are left.
+    fn build_before(&self, folder: &Path, on: Option<&str>) -> Result<Option<Before>> {
         let id = fs::read_to_string(folder.join(BEFORE)).ok();
         let Some(id) = id.filter(|id| on.is_some_and(|on| on != id)) else {
             return Ok(None);
         };
-        let known = "SELECT 1 FROM variants WHERE id=?1";
-        let known = self.0.prepare(known)?.exists([&id])?;
-        Ok(Some(id).filter(|id| known && record(folder, id).is_file()))
+        let sql = "SELECT added FROM archives WHERE variant_id=?1";
+        let made = self.0.query_row(sql, [&id], |r| r.get(0)).optional()?;
+        if let Some(made) = made.filter(|_| record(folder, &id).is_file()) {
+            return Ok(Some((id, made, None)));
+        }
+        let left = self.replaced(&id)?;
+        Ok(left.map(|(list, made, _)| (id, made, Some(Answers::saved(list.as_bytes())))))
     }
 
-    /// Deletes builds that no profile has, but not the one before the last of each profile.
-    fn tidy_outfits(&mut self) -> Result<()> {
-        let sql = "SELECT id FROM profiles";
-        let mut all = self.0.prepare(sql)?;
-        let profiles = all.query_map([], |r| r.get(0))?;
-        let (mut wanted, mut folders) = (HashSet::new(), Vec::new());
-        for id in profiles.collect::<rusqlite::Result<Vec<String>>>()? {
+    /// For each profile the build before the last one, if the user chose the same for both. Then the
+    /// mods were others, and no new build makes it again. Most of its files are in the last one too.
+    fn unlike(&self) -> Result<HashSet<String>> {
+        let mut all = self.0.prepare("SELECT id FROM profiles")?;
+        let mut builds = HashSet::new();
+        for id in all.query_map([], |r| r.get(0))? {
+            let id: String = id?;
             // Looking would make the folder of a profile that never had one.
-            if self.1.join("profiles").join(&id).is_dir() {
-                let folder = self.outfits_folder(&Target { id, revision: 0 })?;
-                match fs::read_to_string(folder.join(BEFORE)) {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                        return Err(error.into())
-                    }
-                    id => wanted.extend(id),
-                }
-                folders.push(folder);
+            if !self.1.join("profiles").join(&id).is_dir() {
+                continue;
+            }
+            let last = self.last_made(&read_rows(&self.0, &id)?, SUBJECT)?;
+            let file = self.outfits_folder(&Target { id, revision: 0 })?;
+            let before = match fs::read_to_string(file.join(BEFORE)) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                before => before?,
+            };
+            let last = last.map(|(_, row)| row.variant_id).unwrap_or_default();
+            if self.answers_of(&before)? == self.answers_of(&last)? {
+                builds.insert(before);
             }
         }
-        let sql = "SELECT v.id FROM variants v JOIN archives a ON a.variant_id=v.id
-            WHERE a.filename=?1 AND v.id LIKE ?2||'%'
-              AND NOT EXISTS(SELECT 1 FROM profile_mods WHERE variant_id=v.id)
-              AND NOT EXISTS(SELECT 1 FROM file_winners WHERE variant_id=v.id)
-              AND NOT EXISTS(SELECT 1 FROM collection_mods WHERE v.id IN (variant_id,changes_id))";
-        let mut find = self.0.prepare(sql)?;
-        let old = find.query_map([made_from(SUBJECT), MADE.into()], |r| r.get(0))?;
-        let old = old.collect::<rusqlite::Result<Vec<String>>>()?;
-        drop((all, find));
-        for id in old.iter().filter(|id| !wanted.contains(*id)) {
-            self.remove_version(id)?;
-            for folder in &folders {
-                gone(fs::remove_file(record(folder, id)))?;
+        Ok(builds)
+    }
+    /// What the user had decided for a build.
+    fn answers_of(&self, id: &str) -> Result<Option<Value>> {
+        let sql = "SELECT digest FROM variant_files WHERE variant_id=?1 AND path_key=?2";
+        let list = self.0.query_row(sql, [id, &fold(LIST)], |r| r.get(0));
+        let list: Option<String> = list.optional()?;
+        let list = list.map(|digest| fs::read(self.1.join("blobs").join(digest)));
+        let list: Option<Vec<u8>> = list.transpose()?;
+        Ok(list.map(|list| json!(Answers::saved(&list))))
+    }
+
+    /// Deletes the records of builds that are gone.
+    fn forget_records(&self, folder: &Path) -> Result<()> {
+        let mut find = self.0.prepare("SELECT 1 FROM variants WHERE id=?1")?;
+        for entry in fs::read_dir(folder)? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            let id = name.strip_prefix("Atrium build ");
+            if let Some(id) = id.and_then(|id| id.strip_suffix(".txt")) {
+                if !find.exists([id])? {
+                    gone(fs::remove_file(record(folder, id)))?;
+                }
             }
         }
         Ok(())
     }
 
     /// Makes a mod of these files, by their keys, and turns it on in the profile, in place of the
-    /// last one with this subject. For callers that hold the library lock.
+    /// last one with this subject, which goes. For callers that hold the library lock.
     pub(crate) fn keep_files(
         &mut self,
         target: &Target,
@@ -604,6 +643,10 @@ impl Store {
                 self.2.add("capture", &kept.name, Some(target), details);
             }
             kept.id = Some(done.variant_id);
+        }
+        // `keep_outfits` knows which ones have to stay.
+        if subject != SUBJECT {
+            self.replace_made(target, subject, &HashSet::new());
         }
         Ok(kept)
     }
@@ -820,6 +863,7 @@ mod tests {
 
     const IRON: &str = "meshes/iron/robe_1.nif";
     const SILK: &str = "meshes/silk/robe_1.nif";
+    const GOLD: &str = "meshes/gold/robe_1.nif";
     const SETS: &str = "CalienteTools/BodySlide/SliderSets";
     const BODYSLIDE: &str = "CalienteTools/BodySlide/BodySlide x64.exe";
 
@@ -940,12 +984,28 @@ mod tests {
         let all = find.query_map([made_from(SUBJECT)], |r| r.get(0)).unwrap();
         all.collect::<rusqlite::Result<_>>().unwrap()
     }
-    fn back(world: &mut World) -> Result<Value> {
-        let target = world.target();
-        let answers = world.store.last_outfits(&target, |_| true)?;
-        world.rows = read_rows(&world.store.0, &target.id).unwrap();
+    /// Restores like the window. The answer says whether that took a new build.
+    fn back(world: &mut World) -> Result<(Value, bool)> {
+        let (target, store) = (world.target(), &mut world.store);
+        let Back { answers, build } = store.last_outfits(&target, |_| true)?;
+        if build {
+            store.build_outfits(stand_in(), None, &target, &answers, &mut |_| true)?;
+            store.keep_outfits(&target, |_| true)?;
+        }
+        world.rows = read_rows(&store.0, &target.id).unwrap();
         world.saved();
-        Ok(json!(answers))
+        Ok((json!(answers), build))
+    }
+    /// Two builds with the same choices. Before the second one came another mod.
+    fn builds_of_other_mods(world: &mut World) -> [String; 2] {
+        build(world, &["Mine"]).unwrap();
+        let first = keep(world).id.unwrap();
+        world.add("Gold", &[(&format!("{SETS}/gold.osp"), GOLD.as_bytes())]);
+        deploy(world);
+        build(world, &["Mine"]).unwrap();
+        let second = keep(world).id.unwrap();
+        deploy(world);
+        [first, second]
     }
 
     #[test]
@@ -994,49 +1054,73 @@ mod tests {
     }
 
     #[test]
-    fn the_build_before_the_last_one_can_come_back() {
+    fn the_choices_before_the_last_ones_can_come_back() {
         let mut world = world();
         assert_eq!(back(&mut world).unwrap_err().code, "NO_EARLIER");
         build(&world, &["Mine"]).unwrap();
-        let mine = keep(&mut world).id;
+        let mine = keep(&mut world).id.unwrap();
         deploy(&mut world);
         // There was none before the first one.
         assert_eq!(ask(&world, &["Mine"]).unwrap()["earlier"], Value::Null);
         assert_eq!(back(&mut world).unwrap_err().code, "NO_EARLIER");
         build(&world, &["Other"]).unwrap();
-        let other = keep(&mut world).id;
+        let other = keep(&mut world).id.unwrap();
+        // The first one is still in the game, so it can come back without a build.
+        let mut both = [mine.clone(), other.clone()];
+        both.sort();
+        assert_eq!(builds(&world), both);
+        let expected = json!({ "bodies": ["3BA"], "presets": ["3BA=Mine"] });
+        assert_eq!(back(&mut world).unwrap(), (expected.clone(), false));
+        assert!(back(&mut world).unwrap().1);
         deploy(&mut world);
+        assert_eq!(builds(&world), [&*other]);
         let now = ask(&world, &["Other"]).unwrap();
         assert!(
             now["earlier"].as_i64().unwrap() > 1_700_000_000_000,
             "{now}"
         );
-        assert_eq!(builds(&world).len(), 2);
 
-        // The mods have changed since then.
-        let changed = "UPDATE seen SET reads='others' WHERE kind='outfits'";
-        world.store.0.execute(changed, []).unwrap();
-        // Its files, its answers and its record are back, so there is nothing to build.
-        let answers = back(&mut world).unwrap();
-        let expected = json!({ "bodies": ["3BA"], "presets": ["3BA=Mine"] });
-        assert_eq!(answers, expected);
-        assert_eq!(world.rows.last().map(|row| &row.variant_id), mine.as_ref());
+        // It is the same one again.
+        assert_eq!(back(&mut world).unwrap(), (expected.clone(), true));
+        assert_eq!(world.rows.last().unwrap().variant_id, mine);
         deploy(&mut world);
         assert_eq!(read(&world, IRON), "Mine: iron");
+        assert_eq!(builds(&world), [&*mine]);
         let now = ask(&world, &["Mine"]).unwrap();
         assert_eq!((&now["needed"], &now["saved"]), (&json!(false), &expected));
-        // Nor does an update want to build the other one again.
+        // And so is the other one after that.
+        assert!(back(&mut world).unwrap().1);
+        assert_eq!(world.rows.last().unwrap().variant_id, other);
+        deploy(&mut world);
+        assert_eq!(read(&world, SILK), "Other: silk");
+        assert_eq!(builds(&world), [&*other]);
+    }
+
+    #[test]
+    fn a_build_of_other_mods_comes_back_as_it_was() {
+        let mut world = world();
+        let [first, second] = builds_of_other_mods(&mut world);
+        // No build can make the first one again, so it stays.
+        assert_eq!(builds(&world).len(), 2);
+        // Its files, its answers and its record are back.
+        let mine = json!({ "bodies": ["3BA"], "presets": ["3BA=Mine"] });
+        assert_eq!(back(&mut world).unwrap(), (mine.clone(), false));
+        let last = |world: &World| world.rows[2].variant_id.clone();
+        assert_eq!(last(&world), first);
+        deploy(&mut world);
+        assert!(!data(&world).join(GOLD).exists());
+        // An update does not want to build the other one again.
         let sql = "SELECT reads,variant_id FROM seen WHERE kind='outfits'";
         let seen = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?));
         let seen = world.store.0.query_row(sql, [], seen).unwrap();
         let reads = world.store.sees("default", &update::OWN[0]).unwrap();
-        assert_eq!(seen, (reads, mine));
+        assert_eq!(seen, (reads, Some(first.clone())));
         // The same again brings back the other one.
-        back(&mut world).unwrap();
-        assert_eq!(world.rows.last().map(|row| &row.variant_id), other.as_ref());
+        assert!(!back(&mut world).unwrap().1);
+        assert_eq!(last(&world), second);
         deploy(&mut world);
-        assert_eq!(read(&world, SILK), "Other: silk");
-        assert_eq!(ask(&world, &["Other"]).unwrap()["needed"], false);
+        assert_eq!(read(&world, GOLD), "Mine: gold");
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], false);
         assert_eq!(builds(&world).len(), 2);
 
         // Also after a build that was stopped, when nobody knows what is in the folder.
@@ -1052,16 +1136,16 @@ mod tests {
                 });
         assert_eq!(stopped.unwrap_err().code, "CANCELLED");
         fs::remove_file(data(&world).join(SETS).join("hang")).unwrap();
-        assert_eq!(back(&mut world).unwrap(), expected);
-        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], false);
+        assert_eq!(back(&mut world).unwrap(), (mine, false));
+        assert_eq!(last(&world), first);
 
         // Without all of its files, nothing changes.
         let sql = "SELECT digest FROM variant_files WHERE variant_id=?1 AND path_key=?2";
         let find = |r: &rusqlite::Row<'_>| r.get::<_, String>(0);
-        let digest = world.store.0.query_row(sql, params![other, IRON], find);
+        let digest = world.store.0.query_row(sql, params![second, GOLD], find);
         fs::remove_file(world.store.1.join("blobs").join(digest.unwrap())).unwrap();
         assert_eq!(back(&mut world).unwrap_err().code, "NO_EARLIER");
-        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], false);
+        assert_eq!(last(&world), first);
     }
 
     /// How many files of the last build the library and the folder share, and how many there are. All
@@ -1147,10 +1231,7 @@ mod tests {
     #[test]
     fn going_back_can_be_stopped() {
         let mut world = world();
-        for preset in ["Mine", "Other"] {
-            build(&world, &[preset]).unwrap();
-            keep(&mut world);
-        }
+        builds_of_other_mods(&mut world);
         let target = world.target();
         let stopped = world
             .store
@@ -1160,11 +1241,12 @@ mod tests {
         let folder = world.store.outfits_folder(&target).unwrap();
         assert!(!folder.join(RECORD).exists());
         deploy(&mut world);
-        assert_eq!(read(&world, IRON), "Other: iron");
-        assert_eq!(ask(&world, &["Other"]).unwrap()["needed"], true);
+        assert_eq!(read(&world, GOLD), "Mine: gold");
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], true);
         back(&mut world).unwrap();
         deploy(&mut world);
         assert_eq!(read(&world, IRON), "Mine: iron");
+        assert!(!data(&world).join(GOLD).exists());
     }
 
     #[test]
@@ -1186,19 +1268,19 @@ mod tests {
             build(&world, &[preset]).unwrap();
             last.push(keep(&mut world).id.unwrap());
         }
-        let mut expected = [&last[0], &last[2], &last[3]].map(Clone::clone);
+        let mut expected = [&last[0], &last[3]].map(Clone::clone);
         expected.sort();
         assert_eq!(builds(&world), expected);
         let folder = world.store.outfits_folder(&world.target()).unwrap();
         let there = |id: &String| record(&folder, id).exists();
         assert_eq!(
             last.iter().map(there).collect::<Vec<_>>(),
-            [true, false, true, false]
+            [true, false, false, false]
         );
         deploy(&mut world);
-        // Three of them, and the folder has the same files as the last one.
+        // Two of them, and the folder has the same files as the last one.
         let all = bytes(&ask(&world, &["D"]).unwrap());
-        assert!(one > 0 && all > one && all < 3 * one, "{one} {all}");
+        assert!(one > 0 && all > one && all <= 2 * one, "{one} {all}");
 
         // A mod that somebody made of them by hand is no build.
         let mesh = world.dir.path().join("by hand.nif");
@@ -1219,7 +1301,10 @@ mod tests {
         keep(&mut world);
         let sql = "SELECT 1 FROM variants WHERE id=?1";
         assert!(world.store.0.prepare(sql).unwrap().exists([own]).unwrap());
+        // The one before is still in the game.
         assert_eq!(builds(&world).len(), 3);
+        deploy(&mut world);
+        assert_eq!(builds(&world).len(), 2);
     }
 
     #[test]
@@ -1241,14 +1326,38 @@ mod tests {
             profile_id: target.id.clone(),
             event: Some(event),
         };
-        // The first one is gone, and the last one is the newest that there is.
-        let back = world
+        // Nobody knows what was chosen for the first one, so it is the newest that there is.
+        let sql = "UPDATE replaced SET list=NULL WHERE added=(SELECT MIN(added) FROM replaced)";
+        assert_eq!(world.store.0.execute(sql, []).unwrap(), 1);
+        let first = world
             .store
-            .restore_profile(target.clone(), &moment(events[0]));
-        let back = back.unwrap();
-        assert_eq!(back.missing, [""; 0]);
-        let rows = &back.workspace.profiles[0].rows;
+            .restore_profile(target.clone(), &moment(events[0]))
+            .unwrap();
+        assert_eq!(first.missing, [""; 0]);
+        assert_eq!(first.newer, ["Outfits Output"]);
+        let rows = &first.workspace.profiles[0].rows;
         assert_eq!((rows.len(), &rows.last().unwrap().variant_id), (3, &now));
+
+        // The next one is made again after the next deployment.
+        world.rows.clone_from(rows);
+        world.saved();
+        let target = world.target();
+        let second = world.store.restore_profile(target, &moment(events[1]));
+        let second = second.unwrap();
+        assert_eq!((second.missing.len(), second.newer.len()), (0, 0));
+        world.rows.clone_from(&second.workspace.profiles[0].rows);
+        world.saved();
+        deploy(&mut world);
+        let (target, build) = (world.target(), update::Build::Without);
+        let programs = [stand_in(), None, None];
+        let done = world
+            .store
+            .update(programs, &target, build, None, &mut |_| true);
+        assert_eq!(json!(done.unwrap())["made"], "outfits");
+        world.rows = read_rows(&world.store.0, "default").unwrap();
+        world.saved();
+        deploy(&mut world);
+        assert_eq!(read(&world, IRON), "B: iron");
     }
 
     #[test]

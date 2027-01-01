@@ -85,7 +85,7 @@ export function useDeploy({
   onState: (state: DeploymentState) => void
   /** Saves what is open and says which profile that is. */
   save: () => Promise<Target>
-  onDone: (state: DeploymentState) => void
+  onDone: (state: DeploymentState) => unknown
   show: Dispatch<SetStateAction<Note | null>>
   /** Offers to move the library. */
   move: () => void
@@ -225,7 +225,7 @@ export function useDeploy({
     applying.current = true
     const now = await api!.apply(plan.id)
     onState(now)
-    onDone(now)
+    await onDone(now)
     return true
   }
   /** `settled` has the changed files that the person already decided about. `first` comes before. */

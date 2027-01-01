@@ -212,14 +212,29 @@ impl Store {
         event.end(result)
     }
 
-    /// The same for a run of a tool that has a folder for its output, without asking anything.
-    /// Everything in there counts that this run wrote, or that the last version of the mod has.
+    /// The same for a run of a tool that has a folder for its output, without asking anything. Then
+    /// the versions before it go.
     pub fn capture_output(
         &mut self,
         event: i64,
         target: &Target,
         places: &super::Places,
         mut progress: impl FnMut(Progress) -> bool,
+    ) -> Result<Output> {
+        let output = self.keep_output(event, target, places, &mut progress)?;
+        // If Atrium does something else now, they go after the next run.
+        if let (Ok(_guard), Ok(run)) = (library::lock(&self.1), self.2.get(event)) {
+            self.replace_made(target, &run.subject, &HashSet::new());
+        }
+        Ok(output)
+    }
+    /// Everything in the folder counts that this run wrote, or that the last version of the mod has.
+    fn keep_output(
+        &mut self,
+        event: i64,
+        target: &Target,
+        places: &super::Places,
+        progress: &mut unpack::Report<'_>,
     ) -> Result<Output> {
         let run = self.2.get(event)?;
         let before = read_rows(&self.0, &target.id)?;
@@ -310,9 +325,9 @@ impl Store {
         let done = match packed {
             Some((_, name)) => {
                 let archive = folder.path.join(&own).join(name);
-                self.take_packed(&capture, &archive, target, &mut progress)
+                self.take_packed(&capture, &archive, target, progress)
             }
-            None => self.take(&capture, files, &kept, Some(target), places, &mut progress),
+            None => self.take(&capture, files, &kept, Some(target), places, progress),
         };
         let done = match done {
             // None of it belongs to Skyrim.
@@ -519,7 +534,16 @@ impl Store {
         let sql = "SELECT 1 FROM variants WHERE id=?1";
         let known = tx.prepare(sql)?.exists([&id])?;
         let mut published = library::Published::default();
-        if !known {
+        if known {
+            // After somebody restored an older catalogue, files of it can be gone.
+            let is_lost = |file: &&NewFile| {
+                let blob = library::object(&root, &file.digest, false);
+                !file.there && blob.is_ok_and(|blob| !blob.exists())
+            };
+            let lost = new.iter().filter(is_lost);
+            let lost: BTreeMap<_, _> = lost.map(|file| (&*file.digest, file.bytes)).collect();
+            library::mend(&root, stage.path(), lost.into_iter(), progress)?;
+        } else {
             let sql = "SELECT strftime('%Y-%m-%d %H.%M',?1/1000,'unixepoch','localtime')";
             let time: String = tx.query_row(sql, [from.time], |r| r.get(0))?;
             let version = library::free_version(&tx, from.name.trim(), &time)?;

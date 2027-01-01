@@ -32,6 +32,9 @@ const read = ({ presets, ...rest }: OutfitAnswers): Choice => ({
   ),
 })
 
+const RESTORED = 'Previous build restored'
+const BACK = 'Its outfits and choices are back.'
+
 /** The same choices always give the same text. */
 const written = ({ sets = [], prefer = [], leave = [], off = [], ...rest }: Choice) => {
   const { bodies, presets } = sent(rest)
@@ -166,16 +169,20 @@ export function useOutfits({
     }
   }, [desk, free, profile, deployed, choice, turn])
 
-  async function work() {
+  /** `old` are the choices of the build before the last one, which comes back this way. */
+  async function work(old?: Choice) {
     if (works.current) return
     works.current = true
     setBuilding('new')
     show(null)
     try {
       const target = await save()
-      const { choice, plan } = latest.current
+      const { plan } = latest.current
+      const choice = old ?? latest.current.choice
       const isFirst = plan && !plan.is.saved
-      const new_ = plan?.is.builds.reduce((sum, { changed }) => sum + changed, 0) ?? 0
+      // The plan is about other choices then.
+      const changed = old ? [] : (plan?.is.builds ?? [])
+      const new_ = changed.reduce((sum, { changed }) => sum + changed, 0)
       const build = async (bodySlide: boolean) => {
         const is = await task.run(() =>
           desk!.ask('buildOutfits', { target, answers: sent(choice), bodySlide }),
@@ -206,7 +213,11 @@ export function useOutfits({
               }
             : built.bodySlide
               ? unbuilt(built.bodySlide, 'Build again to start it.')
-              : (said.current = { kind: 'check', title: 'Outfits are up to date', text }),
+              : (said.current = {
+                  kind: 'check',
+                  title: old ? RESTORED : 'Outfits are up to date',
+                  text,
+                }),
         )
       if (made === 'same') return say('Nothing to change.')
       await added()
@@ -215,7 +226,8 @@ export function useOutfits({
       works.current = false
       setBuilding(undefined)
       const then = isFirst ? ' From now on, Deploy and Launch build new ones.' : ''
-      await deploy(() => say(after ? after + then : 'Your changes are in the game.'))
+      const done = old ? BACK : 'Your changes are in the game.'
+      await deploy(() => say(after ? after + then : done))
     } catch (err) {
       const { code, message } = failure(err)
       if (code !== 'CANCELLED') show({ kind: 'cross', title: 'Can’t build outfits', text: message })
@@ -234,18 +246,22 @@ export function useOutfits({
     show(null)
     try {
       const target = await save()
-      const answers = await task.run(() => desk!.ask('lastOutfits', { target }))
-      if (!answers) return
-      put(read(answers))
+      const last = await task.run(() => desk!.ask('lastOutfits', { target }))
+      if (!last) return
+      const choice = read(last.answers)
+      put(choice)
+      if (last.build) {
+        works.current = false
+        return await work(choice)
+      }
       await added()
       const own = await newest(target.id)
       if (!own) return
-      const say = (text: string) =>
-        show((said.current = { kind: 'check', title: 'Previous build restored', text }))
+      const say = (text: string) => show((said.current = { kind: 'check', title: RESTORED, text }))
       if (!own.open) return say(`Deploy ${own.name} to use it.`)
       works.current = false
       setBuilding(undefined)
-      await deploy(() => say('Its outfits and choices are back.'))
+      await deploy(() => say(BACK))
     } catch (err) {
       const text = failure(err).message
       show({ kind: 'cross', title: 'Can’t restore the previous build', text })

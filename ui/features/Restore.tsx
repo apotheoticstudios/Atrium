@@ -143,13 +143,13 @@ export function Restore({
     setError('')
     try {
       const moment = { profileId: profile.id, event: chosen! }
-      const { workspace, missing } = await desk.ask('restoreProfile', {
+      const { workspace, missing, newer } = await desk.ask('restoreProfile', {
         target: await save(),
         moment,
       })
       load(workspace)
       close()
-      const note = restored(missing)
+      const note = restored(missing, newer)
       if (note) tell(note)
     } catch (err) {
       fail(err)
@@ -216,15 +216,21 @@ export function Restore({
 }
 
 /** What to tell about versions that the library no longer has. */
-const restored = (missing: string[]): Note | undefined =>
-  missing.length
-    ? {
-        kind: 'warning',
-        title: 'Restored without ' + list(missing, 2),
-        text: 'The library no longer has everything that this profile had then. Import it again, then restore once more.',
-        files: missing.length > 2 ? missing : undefined,
-      }
-    : undefined
+function restored(missing: string[], newer: string[]): Note | undefined {
+  const [is, it] = newer.length === 1 ? ['is', 'the tool'] : ['are', 'the tools']
+  const last = `The library only keeps the last output of a tool, so ${list(newer, 2)} ${is} newer than the rest. Run ${it} again if your mods were different then.`
+  if (missing.length) {
+    const text =
+      'The library no longer has everything that this profile had then. Import it again, then restore once more.'
+    return {
+      kind: 'warning',
+      title: 'Restored without ' + list(missing, 2),
+      text: newer.length ? `${text} ${last}` : text,
+      files: missing.length > 2 ? missing : undefined,
+    }
+  }
+  if (newer.length) return { kind: 'warning', title: 'Restored with newer output', text: last }
+}
 
 export function Differences({
   lines,

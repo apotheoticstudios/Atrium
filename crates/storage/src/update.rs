@@ -9,6 +9,7 @@ use crate::{
     path_key::fold,
     preview::Winners,
     priority, read_rows,
+    replaced::only_list,
     runs::Made,
     select,
     unpack::{self, hex},
@@ -389,13 +390,9 @@ impl Store {
         due: &Due,
         progress: &mut unpack::Report<'_>,
     ) -> Result<Made> {
-        let folder = tempfile::tempdir()?;
-        let file = folder.path().join(own.list);
-        fs::write(&file, &due.list.text)?;
-        let name = own.list.to_owned();
-        let files = [(fold(own.list), (name.clone(), file, name, false))];
+        let (_folder, files) = only_list(own, &due.list.text)?;
         let _guard = library::wait(&self.1, progress)?;
-        let kept = self.keep_files(target, own.subject, files.into(), progress)?;
+        let kept = self.keep_files(target, own.subject, files, progress)?;
         self.saw(&target.id, own, Some(&due.reads), kept.on())?;
         Ok(kept.made)
     }
@@ -602,6 +599,79 @@ mod tests {
             fs::write(&skyrim, crate::launcher::fixture_of(version)).unwrap();
             assert_eq!(due(&world), makes, "{version:?}");
         }
+    }
+
+    /// Only the newest version of each result stays, and what the user had decided for the others.
+    #[test]
+    fn a_profile_from_before_has_its_results_made_again() {
+        let mut world = world();
+        let made = |world: &World| {
+            let ids = world.rows.iter().map(|row| row.variant_id.clone());
+            ids.filter(|id| id.starts_with(crate::runs::MADE))
+                .collect::<Vec<_>>()
+        };
+        let there = |world: &World| {
+            let sql = "SELECT COUNT(*) FROM variants WHERE id LIKE 'made-%'";
+            let count: i64 = world.store.0.query_row(sql, [], |r| r.get(0)).unwrap();
+            count
+        };
+        update(&mut world, all(), Build::Yes);
+        deploy(&mut world);
+        let first = made(&world);
+        assert_eq!((first.len(), there(&world)), (3, 3));
+        let sql = "SELECT MAX(id) FROM events WHERE kind='profile'";
+        let then = world.store.2.db().query_row(sql, [], |r| r.get(0)).unwrap();
+
+        // Now the user chooses something else in each window.
+        let list = |text: Value| List {
+            text: text.to_string().into_bytes(),
+            made: None,
+        };
+        let outfits = json!({ "bodies": ["3BA"], "presets": ["3BA=Other"] });
+        let clothing = json!({ "rules": [{ "name": "All guards", "who": { "groups": ["Guards"] }, "mods": ["*"], "kinds": [] }], "clothes": {} });
+        let looks = json!({ "rules": [{ "name": "Guards", "presets": ["Slim"], "skins": [], "paints": [] }] });
+        let [program, clothier, painter] = all();
+        let answers = Answers::saved(outfits.to_string().as_bytes());
+        let target = world.target();
+        let store = &mut world.store;
+        store
+            .build_outfits(program, None, &target, &answers, &mut |_| true)
+            .unwrap();
+        store.keep_outfits(&target, |_| true).unwrap();
+        world.saved();
+        let (target, chosen) = (world.target(), rules(&list(clothing)).unwrap());
+        let kept = world
+            .store
+            .keep_clothing(clothier, &target, &chosen, &mut |_| true);
+        assert_eq!(kept.unwrap().made, Made::Updated);
+        world.saved();
+        let (target, chosen) = (world.target(), rules(&list(looks)).unwrap());
+        let kept = world
+            .store
+            .keep_looks(painter, &target, chosen, &mut |_| true);
+        assert_eq!(kept.unwrap().made, Made::Updated);
+        world.saved();
+        world.rows = read_rows(&world.store.0, "default").unwrap();
+        deploy(&mut world);
+        let second = made(&world);
+        assert!(second.iter().all(|id| !first.contains(id)));
+        assert_eq!((second.len(), there(&world)), (3, 3));
+
+        let (target, event) = (world.target(), Some(then));
+        let profile_id = target.id.clone();
+        let moment = crate::history::Moment { profile_id, event };
+        let back = world.store.restore_profile(target, &moment).unwrap();
+        assert_eq!((back.missing.len(), back.newer.len()), (0, 0));
+        world.rows.clone_from(&back.workspace.profiles[0].rows);
+        world.saved();
+        deploy(&mut world);
+        assert_eq!(due(&world), ["outfits", "clothes", "looks"]);
+        update(&mut world, all(), Build::Without);
+        deploy(&mut world);
+        // They are the same again, file by file.
+        assert_eq!(made(&world), first);
+        assert_eq!(there(&world), 3);
+        assert_eq!(due(&world), [""; 0]);
     }
 
     #[test]

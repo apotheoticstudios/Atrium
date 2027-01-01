@@ -153,7 +153,7 @@ You need Pandora if a mod adds new animations. **Problems** then says **Animatio
 1. Install Pandora Behaviour Engine+ from **Browse**, like a mod.
 2. Atrium asks whether to set it up. Press **Set up**, then **Deploy**.
 3. Open **Tools** and press **Run** beside Pandora. Let it finish, then close it.
-4. Atrium keeps what it made as a mod called Pandora Output. Press **Deploy** again.
+4. Atrium keeps what it made as a mod called Pandora Output, in place of the one from the last time. Press **Deploy** again.
 
 Do this again when you add or remove mods with animations.
 

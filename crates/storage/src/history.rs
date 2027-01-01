@@ -7,12 +7,12 @@ use crate::{
     events::{self, Events},
     library,
     logs::{self, Level, Source},
-    mutate, outfits,
+    mutate,
     path_key::fold,
     plugins::{self, Line},
     priority::{self, Hidden},
     profile_data, read_rows,
-    runs::made_from,
+    runs::MADE,
     snapshot, Action, Failure, Policy, Profile, Result, Row, Rule, Store, Target, Workspace,
 };
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
@@ -140,6 +140,8 @@ pub struct Restored {
     pub workspace: Workspace,
     /// What the profile had then and the library no longer has.
     pub missing: Vec<String>,
+    /// Mods with the output of a tool where only a newer version is left, which is in the profile.
+    pub newer: Vec<String>,
 }
 
 impl State {
@@ -525,19 +527,28 @@ impl Store {
     pub fn restore_profile(&mut self, target: Target, moment: &Moment) -> Result<Restored> {
         let state = self.state(moment)?;
         let _guard = library::lock(&self.1)?;
+        crate::check(&self.0, &target)?;
+        let mut again = HashMap::new();
+        for (version, _) in &state.mods {
+            let (sql, id) = ("SELECT 1 FROM variants WHERE id=?1", &version.variant_id);
+            if !self.0.prepare_cached(sql)?.exists([id])? {
+                let own = self.again(id, &version.mod_id)?;
+                again.extend(own.map(|own| (id, own)));
+            }
+        }
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (mut rows, mut missing) = (Vec::new(), Vec::new());
+        let (mut rows, mut missing, mut newer) = (Vec::new(), Vec::new(), Vec::new());
         let (mut families, mut on) = (HashSet::new(), HashSet::new());
         {
             let mut find = tx.prepare("SELECT 1 FROM variants WHERE id=?1")?;
-            // Atrium deletes old builds of outfits. The one that the profile has now, or else the
-            // newest, is better than none, and Atrium says if it is out of date.
+            // Atrium deletes the old output of a tool. What the profile has now of it, or else the
+            // newest, is better than none.
             let mut other = tx.prepare(
                 "SELECT v.id FROM variants v JOIN archives a ON a.variant_id=v.id
                  LEFT JOIN profile_mods p ON p.variant_id=v.id AND p.profile_id=?3
-                 WHERE v.mod_id=?1 AND a.filename=?2
+                 WHERE v.mod_id=?1 AND ?2 LIKE ?4||'%' AND v.id LIKE ?4||'%'
                  ORDER BY p.profile_id IS NULL,a.added DESC LIMIT 1",
             )?;
             for (version, enabled) in &state.mods {
@@ -546,13 +557,16 @@ impl Store {
                     if *enabled {
                         on.insert(version.variant_id.as_str());
                     }
+                } else if let Some(own) = again.remove(&id) {
+                    id = own;
                 } else {
-                    let args = [&version.mod_id, &made_from(outfits::SUBJECT), &target.id];
-                    let Some(build) = other.query_row(args, |r| r.get(0)).optional()? else {
+                    let args = [&version.mod_id, &id, &target.id, MADE];
+                    let Some(output) = other.query_row(args, |r| r.get(0)).optional()? else {
                         missing.push(version.label());
                         continue;
                     };
-                    id = build;
+                    newer.push(version.name.clone());
+                    id = output;
                 }
                 families.insert(version.mod_id.as_str());
                 rows.push(Row {
@@ -596,10 +610,14 @@ impl Store {
         let workspace = snapshot(&tx)?;
         tx.commit()?;
         if let Some(profile) = workspace.profiles.iter().find(|p| p.id == id) {
-            let details = json!({ "event": moment.event, "missing": missing });
+            let details = json!({ "event": moment.event, "missing": missing, "newer": newer });
             let details = details.as_object().cloned().unwrap_or_default();
             self.remember(profile, "restored", details);
         }
-        Ok(Restored { workspace, missing })
+        Ok(Restored {
+            workspace,
+            missing,
+            newer,
+        })
     }
 }

@@ -168,6 +168,36 @@ test('the build before the last one comes back with its choices', async () => {
   expect(chosen('Shape for 3BA')).toBe('Other')
 })
 
+test('a build of other mods comes back without a new build', async () => {
+  const asked: string[] = []
+  const watched: Desk = {
+    ...desk,
+    ask: (type, body) => {
+      asked.push(type)
+      return desk.ask(type, body)
+    },
+  }
+  await open({ desk: watched })
+  await press(build()!.textContent!)
+  await until(() => read(IRON) === 'Mine: iron')
+  await until(() => status() === '2 outfits up to date.')
+  const { id, revision, rows } = await profile()
+  const steel = mod(3, 'Steel', { [IRON]: 'steel', [SETS + '/steel.osp']: IRON })
+  await dispatch({ type: 'save', target: { id, revision }, rows: [...rows, steel] })
+  await mount({ desk: watched })
+  await builder()
+  await until(() => button('Deploy'))
+  await press('Deploy')
+  await until(() => read(IRON) === 'Mine: steel')
+  await until(() => status().endsWith('up to date.'))
+  await go('General')
+  asked.length = 0
+  await press('Restore')
+  await until(() => text('.at-note').includes('Previous build restored'))
+  expect(read(IRON)).toBe('Mine: iron')
+  expect(asked).not.toContain('buildOutfits')
+})
+
 test('changes of the profile are deployed first', async () => {
   await open()
   await choose('Shape for 3BA', 'Mine')

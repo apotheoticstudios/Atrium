@@ -380,7 +380,7 @@ mod tests {
             let old = Connection::open(file).unwrap();
             let sql = "DROP TABLE kept_settings; DROP TABLE IF EXISTS collection_installs;
                 DROP TABLE IF EXISTS pages; DROP TABLE IF EXISTS people; DROP TABLE IF EXISTS seen;
-                DROP TABLE IF EXISTS clashes;
+                DROP TABLE IF EXISTS clashes; DROP TABLE IF EXISTS replaced;
                 PRAGMA user_version=9;";
             old.execute_batch(sql).unwrap();
         }

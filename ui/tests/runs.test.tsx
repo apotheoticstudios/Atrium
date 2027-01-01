@@ -224,6 +224,7 @@ test('the output of a tool keeps its mod up to date by itself', async () => {
   await act(async () => query('.at-pairs .at-side[aria-pressed=false]').click())
   expect(query('.at-pairs .at-side[aria-pressed=true]').textContent).toBe('Moves')
   expect(document.querySelector('.at-pairs .clear')).not.toBeNull()
+  expect(button('Undo')!.disabled).toBe(false)
   await wait(400)
 
   const { revision } = (await load()).profiles[0]
@@ -236,6 +237,25 @@ test('the output of a tool keeps its mod up to date by itself', async () => {
   expect(text('.at-note')).toContain('Pandora: Ended with an error')
   expect(text('.at-note')).toContain('Its output stays as it was.')
   expect((await load()).profiles[0].revision).toBe(revision)
+
+  // There is no way back to a profile with a version that is gone.
+  await pandora(output('four'))
+  await wait(50)
+  expect(button('Undo')!.disabled).toBe(true)
+  // The first one is gone too, so an older state has the newest, and a message says that.
+  expect((await load()).variants.map(({ name }) => name).sort()).toEqual([
+    'Moves',
+    'Pandora Output',
+  ])
+  await visit('plugins')
+  await press('Restore')
+  await act(async () => [...document.querySelectorAll<HTMLElement>('.at-moment')].at(-2)!.click())
+  await wait(50)
+  await press('Restore')
+  await wait(50)
+  expect(text('.at-note')).toContain('Restored with newer output')
+  expect(text('.at-note')).toContain('so Pandora Output is newer than the rest.')
+  expect(await names()).toEqual(['Pandora Output'])
 })
 
 test('the last run of a tool opens from its row, and its files become a mod there', async () => {

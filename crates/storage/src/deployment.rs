@@ -462,6 +462,7 @@ impl Store {
         match result {
             Ok(view) => {
                 let view = event.end(Ok(view));
+                self.remove_replaced();
                 drop(guard);
                 if work.plan.next.is_none() {
                     self.leave_game();

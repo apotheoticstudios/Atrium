@@ -1155,15 +1155,22 @@ impl Store {
     }
 
     pub fn remove_version(&mut self, id: &str) -> Result<()> {
+        self.remove(id, lock)
+    }
+    /// For callers that hold the library lock.
+    pub(crate) fn remove_now(&mut self, id: &str) -> Result<()> {
+        self.remove(id, |_| Ok(()))
+    }
+    fn remove<L>(&mut self, id: &str, lock: impl Fn(&Path) -> Result<L>) -> Result<()> {
         let sql = "SELECT name||' '||version FROM variants WHERE id=?1";
         let label: Option<String> = self.0.query_row(sql, [id], |r| r.get(0)).optional()?;
         let mut event = self.2.begin("remove", label.as_deref().unwrap_or(id), None);
         event.detail("variantId", id);
-        let result = self.delete_version(id);
+        let guard = lock(&self.1);
+        let result = guard.and_then(|_guard| self.delete_version(id));
         event.end(result)
     }
     fn delete_version(&mut self, id: &str) -> Result<()> {
-        let _guard = lock(&self.1)?;
         // Other versions have some of these files too. If something wrote to one, this can be the last
         // archive with the original. Reading all of them would take minutes.
         let shared = {
