@@ -11,6 +11,7 @@ use crate::size::{Kind, Sliders, Values, presets};
 use crate::through::{Grid, dot, less, ways};
 use crate::{make, nif, parts};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
@@ -20,7 +21,7 @@ use std::{fs, io};
 const FILE: &str = "Atrium clothes.txt";
 /// With another number, all of them are looked at and built again.
 const HEAD: &str =
-    "Atrium clothes 3. What the clothes without files for BodySlide are. Can be deleted.";
+    "Atrium clothes 4. What the clothes without files for BodySlide are. Can be deleted.";
 
 /// This near is the same skin, in units of 1.43 cm.
 const SAME: f32 = 0.06;
@@ -39,12 +40,17 @@ const FAR: [f32; 2] = [12., 32.];
 /// So many presets of the mod with the body are tried.
 const PRESETS: usize = 16;
 
-/// The sliders with which CBBE and 3BA look like the body of the game, slim and heavy. Clothes for
-/// that body lie this near to them on average, and this much nearer than to the body without them.
-/// Those for UNP and the like are further away, and arms look the same in both.
-const GAME: [&str; 2] = ["VanillaSSELo", "VanillaSSEHi"];
-const LIKE: f32 = 0.3;
+/// The sliders with which a body looks like another one, slim and heavy. Clothes for that one lie this
+/// near to it on average, and this much nearer than to the body without sliders. Arms look the same in
+/// many.
+const KNOWN: &str = include_str!("known.txt");
+const LIKE: f32 = 0.4;
 const NEARER: f32 = 0.15;
+const ALIKE: f32 = 0.05;
+/// The skin in clothes is not further away from the shape that is like theirs, and this far from where
+/// it ends, the shape does not follow it any more.
+const ASIDE: f32 = 1.5;
+const FADES: f32 = 4.;
 
 /// The bones of an arm and its hand have one of these in their names.
 const ARM: [&str; 4] = ["upperarm", "forearm", "hand", "finger"];
@@ -308,6 +314,35 @@ impl Mesh {
         let points = place.points(&self.file);
         points.into_iter().map(|at| place.on_body(at)).collect()
     }
+
+    /// All skin that can be seen. `None` without any.
+    fn skin(&self) -> Option<Grid> {
+        let skin = self.places.iter().filter(|place| place.skin == Some(true));
+        let all = skin.flat_map(|place| {
+            let points = self.worn(place);
+            let all = place.triangles(&self.file).into_iter();
+            all.map(move |corners| corners.map(|at| points[at]))
+        });
+        Grid::new(all.collect::<Vec<_>>().into_iter())
+    }
+}
+
+/// What the sliders have to be for the bodies in `known.txt`. Only those for which a body has all.
+fn known(has: impl Fn(&str) -> bool) -> Vec<[HashMap<String, Values>; 2]> {
+    let values = |one: &str| {
+        let all = one.split(',').map(|own| {
+            let (name, much) = own.trim().rsplit_once(' ')?;
+            has(name).then_some((name.to_owned(), [Some(much.parse().ok()?); 2]))
+        });
+        all.collect::<Option<HashMap<_, _>>>()
+    };
+    let lines = KNOWN.lines().filter(|line| !line.starts_with('#'));
+    let all = lines.filter_map(|line| {
+        let (_, both) = line.split_once(':')?;
+        let (slim, heavy) = both.split_once(';')?;
+        Some([values(slim)?, values(heavy)?])
+    });
+    all.collect()
 }
 
 /// The body of a build, and what its mod knows about its shapes. Not loaded yet.
@@ -376,8 +411,8 @@ pub struct Body {
     /// Which of them the finished mesh of its mod has, for a slim and for a heavy body, and which one
     /// is `bare`.
     own: [Option<usize>; 3],
-    /// Which of them is the body of the game, slim. The heavy one comes after it.
-    game: Option<usize>,
+    /// Those of other bodies, each slim and then heavy.
+    known: Range<usize>,
     /// The one that other bodies have too.
     pub common: Option<Common>,
     /// How much each point belongs to an arm.
@@ -450,17 +485,13 @@ impl Body {
             }
         }
         let sliders = change.sliders(&place.name);
-        let mut game = None;
-        if GAME
-            .iter()
-            .all(|name| sliders.iter().any(|own| own.0 == *name))
-        {
-            game = Some(worn.len());
-            for (heavy, name) in GAME.into_iter().enumerate() {
-                let values = HashMap::from([(name.into(), [Some(100.); 2])]);
-                worn.push(Near::new(shaped(heavy, &values), &triangles)?);
+        let first = worn.len();
+        for both in known(|name| sliders.iter().any(|own| own.0 == name)) {
+            for (heavy, values) in both.iter().enumerate() {
+                worn.push(Near::new(shaped(heavy, values), &triangles)?);
             }
         }
+        let known = first..worn.len();
         let way = common(|name| sliders.iter().any(|own| own.0 == name));
         let common = way.and_then(|(_, way)| {
             let values = way.iter().map(|name| ((*name).into(), [Some(100.); 2]));
@@ -494,7 +525,7 @@ impl Body {
             sliders: sliders.collect(),
             worn,
             own,
-            game,
+            known,
             common,
             arms,
         })
@@ -531,14 +562,24 @@ impl Body {
             all[at] = (near >= LEAST && same >= SHARE).then_some(far);
         }
         let Some(best) = all.iter().flatten().copied().min_by(f32::total_cmp) else {
-            let like = |at: &usize| {
-                let (to_game, near, _) = far(&self.worn[*at], 10 * FEW);
-                let bare = self.own[2].map(|at| far(&self.worn[at], 10 * FEW).0);
-                near >= LEAST && to_game < LIKE && bare.is_some_and(|bare| to_game + NEARER < bare)
+            let bare = far(&self.worn[self.own[2]?], 10 * FEW).0;
+            // Some mods have the same mesh for somebody slim and somebody heavy.
+            let known = first.iter().filter(|own| self.known.contains(&own.1));
+            let known = known.take(4).filter_map(|(_, at)| {
+                let (far, near, _) = far(&self.worn[*at], 10 * FEW);
+                (near >= LEAST && far < LIKE && far + NEARER < bare).then_some((*at, far))
+            });
+            // Most clothes are for the body of the game, which is the first one.
+            let game = self.known.clone().take(2);
+            let first = |own: &(usize, f32)| {
+                own.1
+                    - if game.clone().any(|at| at == own.0) {
+                        ALIKE
+                    } else {
+                        0.
+                    }
             };
-            let game = self.game?;
-            // Some mods have the same mesh for both.
-            return [game + heavy, game + 1 - heavy].into_iter().find(like);
+            return Some(known.min_by(|a, b| first(a).total_cmp(&first(b)))?.0);
         };
         // If only the arms can be seen, several are the same. Most clothes have the finished shape.
         let is_best = |at: &usize| all[*at].is_some_and(|far| far < best + EQUAL);
@@ -556,8 +597,14 @@ pub fn change<'a>(project: &Project, set: &'a Set, fit: &Fit) -> io::Result<Chan
         slim.is_like(&heavy).then_some((body, [slim, heavy]))
     };
     let (body, meshes) = read().ok_or_else(|| io::Error::other("Its files have changed."))?;
-    let worn = fit.worn.map(|at| body.worn.get(at));
-    let [Some(slim), Some(heavy)] = worn else {
+    // The skin in the clothes says better than the sliders how the other body looks.
+    let worn = |heavy: usize| {
+        let (at, mesh): (_, &Mesh) = (fit.worn[heavy], &meshes[heavy]);
+        let worn = body.worn.get(at)?;
+        let skin = body.known.contains(&at).then(|| mesh.skin()).flatten();
+        Some(skin.map_or_else(|| worn.clone(), |skin| worn.onto(&skin)))
+    };
+    let (Some(slim), Some(heavy)) = (worn(0), worn(1)) else {
         return Err(io::Error::other("This shape of the body is not known."));
     };
     // Beside the hip there is a hand, which does not go along with it.
@@ -592,7 +639,7 @@ pub fn change<'a>(project: &Project, set: &'a Set, fit: &Fit) -> io::Result<Chan
         };
         let pulls: Vec<_> = worn.iter().enumerate().map(pull).collect();
         let start = [0, 1].map(|at_heavy| {
-            let (mesh, worn) = (&meshes[at_heavy], [slim, heavy][at_heavy]);
+            let (mesh, worn) = (&meshes[at_heavy], [&slim, &heavy][at_heavy]);
             let own = &mesh.places[at];
             let mut points = own.points(&mesh.file);
             for (point, pull) in points.iter_mut().zip(&pulls) {
@@ -671,6 +718,7 @@ fn arms(nif: &Nif, shape: &str) -> Option<Vec<f32>> {
 
 /// The points of a body, where its skin looks at each, and which of them are in each cell, in the
 /// order of the cells.
+#[derive(Clone)]
 pub struct Near {
     pub points: Vec<Point>,
     pub ways: Vec<Point>,
@@ -680,13 +728,18 @@ pub struct Near {
 impl Near {
     /// `None` for a damaged mesh.
     pub fn new(points: Vec<Point>, triangles: &[[usize; 3]]) -> Option<Self> {
+        let ways = ways(&points, triangles).into_iter().map(|(way, _)| way);
+        let ways = ways.collect();
+        Self::of(points, ways)
+    }
+
+    fn of(points: Vec<Point>, ways: Vec<Point>) -> Option<Self> {
         let cell = |point: &Point| Some(Grid::around(&[*point])?.next()?.0);
         let cells: Option<Vec<_>> = points.iter().map(cell).collect();
         let mut cells: Vec<_> = cells?.into_iter().zip(0..).collect();
         cells.sort_unstable();
-        let ways = ways(&points, triangles).into_iter().map(|(way, _)| way);
         Some(Self {
-            ways: ways.collect(),
+            ways,
             points,
             cells,
         })
@@ -725,6 +778,35 @@ impl Near {
     fn same(&self, point: Point) -> Option<usize> {
         let same = self.nearest(point, 1, 0.01).pop()?;
         Some(same.0)
+    }
+
+    /// The same body with its surface on this skin, wherever there is some. Around it that fades away.
+    fn onto(&self, skin: &Grid) -> Self {
+        let all = self.points.iter().zip(&self.ways);
+        let far = all.map(|(at, way)| {
+            let from = [0, 1, 2].map(|i| at[i] + way[i] * ASIDE);
+            let far = skin.hit(from, way.map(|to| -to), 2. * ASIDE, true)?;
+            Some(ASIDE - far)
+        });
+        let far: Vec<_> = far.collect();
+        let known = self.only(|at| far[at].is_some());
+        let points = self.points.iter().zip(&self.ways).enumerate();
+        let points = points.map(|(own, (at, way))| {
+            let by = far[own].unwrap_or_else(|| {
+                let near = known.nearest(*at, PULL, FADES).into_iter();
+                let near = near.filter(|(at, _)| dot(self.ways[*at], *way) > 0.);
+                let (mut sum, mut all) = (0., 0.);
+                for (at, away) in near {
+                    let fades = 1. - away / FADES;
+                    let share = fades / (away + 0.1);
+                    sum += share;
+                    all += share * fades * far[at].unwrap_or_default();
+                }
+                if sum > 0. { all / sum } else { 0. }
+            });
+            [0, 1, 2].map(|i| at[i] + way[i] * by)
+        });
+        Self::of(points.collect(), self.ways.clone()).unwrap_or_else(|| self.clone())
     }
 
     /// Without some of its points. The others keep their numbers.
@@ -961,6 +1043,36 @@ pub mod tests {
                 assert!(far < 0.001, "{far}");
             }
         }
+    }
+
+    #[test]
+    fn each_line_says_how_a_body_looks_like_another_one() {
+        let lines = KNOWN.lines().filter(|line| !line.starts_with('#')).count();
+        let all = known(|_| true);
+        assert!(lines > 10 && all.len() == lines);
+        let percent = |own: &Values| own[0] == own[1] && own[0].unwrap().abs() <= 100.;
+        assert!(all.iter().flatten().all(|own| own.values().all(percent)));
+        assert_eq!(known(|name| name.starts_with("UNPC ")).len(), 1);
+    }
+
+    #[test]
+    fn a_shape_goes_to_the_skin_that_can_be_seen() {
+        // A floor of 20 by 20, and a smaller one above a half of it.
+        let floor = |wide: usize, high: f32| {
+            let point = |at: usize| [(at / 21) as f32, (at % 21) as f32, high];
+            let points: Vec<_> = (0..(wide + 1) * 21).map(point).collect();
+            let fields = (0..wide * 21).filter(|at| at % 21 < 20);
+            let corners = fields.flat_map(|at| [[at, at + 21, at + 1], [at + 1, at + 21, at + 22]]);
+            (points, corners.collect::<Vec<_>>())
+        };
+        let (points, corners) = floor(20, 0.);
+        let body = Near::new(points, &corners).unwrap();
+        let (points, corners) = floor(8, 0.5);
+        let skin = corners.iter().map(|all| all.map(|at| points[at]));
+        let high = |at: usize| body.onto(&Grid::new(skin.clone()).unwrap()).points[at * 21 + 10][2];
+        assert!((high(4) - 0.5).abs() < 0.001);
+        assert!(high(9) < 0.5 && high(9) > high(11) && high(11) > 0.);
+        assert_eq!(high(16), 0.);
     }
 
     #[test]

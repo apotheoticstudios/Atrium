@@ -1,0 +1,20 @@
+# What the sliders have to be, in percent, so that a body looks like another one: slim; heavy. A line is for
+# the bodies that have all of its sliders. Measured by Atrium: these surfaces are 1 to 5 mm apart on average.
+# CBBE and 3BA
+The game: VanillaSSELo 100; VanillaSSEHi 100
+CBBE of old Skyrim: OldBaseShape 100; OldBaseShape 100
+UNP: KneeHeight -92, Butt -61, VanillaSSELo 57, BackArch -42, Thighs -34, 7B Lower 23, HipUpperWidth 17, BreastFlatness2 -12; BreastPerkiness 100, MusclePecs 100, BreastGravity2 -93, 7B Lower 68, LegsThin 59, BreastsNewSH 37, LegShapeClassic 36, VanillaSSEHi 16
+UNPB: KneeHeight -90, BreastPerkiness 73, Butt -60, VanillaSSELo 53, BackArch -38, Thighs -38, BreastFlatness2 -30, 7B Lower 28; CalfSize 100, LegsThin 83, 7B Upper 81, 7B Lower 68, LegShapeClassic 38, BreastHeight -26, ChubbyArms -26, VanillaSSEHi 16
+UNPC: KneeHeight -100, BreastHeight 81, MuscleLegs 63, BreastPerkiness 61, BackArch -60, LegsThin 52, VanillaSSELo 36, BreastFlatness -23; BreastGravity2 -83, LegShapeClassic 60, BigButt 54, BreastsNewSH 51, 7B Lower 48, BreastHeight 44, BreastsTogether 38, VanillaSSEHi 20
+7B: 7B Upper 75, ForearmSize -62, 7B Lower 58, LegShapeClassic 53, BreastPerkiness 48, LegsThin 40, Butt -36, VanillaSSELo 27; RibsProminance -100, 7B Upper 89, 7B Lower 81, CalfSmooth 76, LegShapeClassic 28, ChubbyArms -19, VanillaSSEHi 8, VanillaSSELo 7
+7B Bombshell: MusclePecs 100, 7B Lower 89, PushUp 86, BreastFlatness2 -66, BreastsTogether 62, BreastPerkiness 57, ChubbyLegs -12, VanillaSSEHi 6; RibsProminance -94, 7B Lower 93, 7B Upper 91, ShoulderSmooth 66, ChubbyArms -20, BreastFlatness2 -12, BigTorso 7, VanillaSSELo 6
+# BHUNP and UNP
+UNP: UNP Low 100; UNP High 100
+UNPB: UNPB Low 100; UNPB High 100
+UNPB Oppai v3.2: UNPB Oppai v3.2 Low 100; UNPB Oppai v3.2 High 100
+UNPC: UNPC Low 100; UNPC High 100
+7B: 7B Low 100; 7B High 100
+7B Bombshell: 7B Bombshell Low 100; 7B Bombshell High 100
+The game: SternumDepth -100, KneeHeight 100, BreastCleavage 100, UNP Low 79, Legs 72, BreastPerkiness 59, Back 39, BigBelly 30; TummyTuck -100, KneeHeight 81, BigTorso 76, BigBelly 47, UNPB Oppai v3.2 High 44, BreastPerkiness 43, HipForward 35, AppleCheeks 33
+# HIMBO
+The game: LegsFemurUpper -100, PecsDecrease 100, TorsoBackSize 99, LegsKneeOuter -99, ButtTighten -95, ButtBooty -94, TorsoBackCenter 82, LegsThighInnerSide 52, ArmsBrachio 50, TorsoBellyLHandles -45, LegsThighUpperSide -26, TorsoBelly 24, Lean 14, BodyMass 9; Weight 0 to 1 100, ArmsBrachio 100, PecsSide 100, TorsoBackSize 100, FemmeBoobaBig -100, ArmsClavicleCurve 100, ButtCenterPush 92, ButtBooty -86, LegsThighInnerSide 82, LegsCalfOut 79, FemmeT -75, BodyMass 40, LegsChubby -33, TorsoBelly 30

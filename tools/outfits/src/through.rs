@@ -319,7 +319,7 @@ impl Grid {
 
     /// How far it is to the first triangle, if there is one on this way. `facing` leaves those out that
     /// show their back.
-    fn hit(&self, from: Point, way: Point, far: f32, facing: bool) -> Option<f32> {
+    pub fn hit(&self, from: Point, way: Point, far: f32, facing: bool) -> Option<f32> {
         let to = [0, 1, 2].map(|i| from[i] + way[i] * far);
         let near = Self::around(&[from, to])?.flat_map(|(first, last)| {
             let start = self.1.partition_point(|(cell, _)| *cell < first);
