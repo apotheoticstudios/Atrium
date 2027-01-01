@@ -6555,7 +6555,6 @@ body {
 }
 .at-bench .at-logbar > h2:has(+ .every) {
   grid-column: 1;
-  align-self: center;
 }
 .at-bench .at-logbar > .every {
   grid-column: 2;
@@ -6881,13 +6880,13 @@ body {
   margin-bottom: var(--space-4);
 }
 .at-bench .at-logbar {
+  align-items: center;
   margin: 0;
   min-height: 28px;
   padding: 0;
 }
 .at-bench .at-logbar:has(> .bk) {
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
 }
 .at-bench .at-logbar:has(> .bk ~ .find ~ [role='switch']) {
   grid-template-columns: auto minmax(0, 1fr) auto auto;
