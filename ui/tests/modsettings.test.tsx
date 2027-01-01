@@ -1845,7 +1845,8 @@ test('names from files become words, and all others stay as they are', () => {
     ...{ LODObjectGamma: 'LOD object gamma', NPCsMakeMeals: 'NPCs make meals' },
     ...{ UILimitVSyncOff: 'UI limit VSync off', SUMMON_ANY_2: 'Summon any 2' },
     ...{ iDrawHoldMs: 'Draw hold (ms)', iCacheMB: 'Cache (MB)', fRestSec: 'Rest (seconds)' },
-    ...{ fPixelsPerSec: 'Pixels per sec', bItems: 'Items' },
+    ...{ fPixelsPerSec: 'Pixels per sec', bItems: 'Items', mUpscaleType: 'Upscale type' },
+    ...{ 'fLevel0Distance:TerrainManager': 'Level 0 distance', 'iDrops:Main': 'Drops' },
     ...{
       npc: 'NPC',
       fSkillXPMult: 'Skill XP multiplier',
@@ -1858,17 +1859,7 @@ test('names from files become words, and all others stay as they are', () => {
   }
   for (const [name, shown] of Object.entries(words))
     expect(nameOf({ title: name, id: 'x' })).toBe(shown)
-  for (const name of [
-    'Lamp burns',
-    'Size',
-    'HP',
-    'NPCs',
-    'AI',
-    '$KEY',
-    'Größe',
-    'iDrops:Main',
-    'V1',
-  ])
+  for (const name of ['Lamp burns', 'Size', 'HP', 'NPCs', 'AI', '$KEY', 'Größe', 'V1'])
     expect(nameOf({ title: name, id: 'x' })).toBe(name)
   expect(nameOf({ title: '', id: 'bOn' })).toBe('On')
   expect(nameOf({ title: 'Show lamps:', id: 'x' })).toBe('Show lamps')
@@ -1881,6 +1872,8 @@ test('names from files become words, and all others stay as they are', () => {
     SKSE: 'SKSE',
     'For v1.5 and later': 'For v1.5 and later',
     'Lamp. Oil': 'Lamp. Oil',
+    '"Skyrim.esm"': 'Skyrim.esm',
+    "'Lamp.esp'": 'Lamp.esp',
     '': '',
   }))
     expect(groupOf({ group, place: 'plugin' })).toBe(words)

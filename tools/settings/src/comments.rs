@@ -510,9 +510,9 @@ const AMOUNTS: [&str; 14] = [
 const SOME: [&str; 6] = ["example", "examples", "eg", "g", "such", "like"];
 /// How the explanation of a switch starts.
 const WHETHER: [&str; 5] = ["whether", "enable", "enables", "disable", "disables"];
-const VERBS: [&str; 15] = [
+const VERBS: [&str; 19] = [
     "show", "hide", "use", "allow", "disallow", "skip", "is", "has", "should", "can", "only",
-    "ignore", "keep", "prevent", "do",
+    "ignore", "keep", "prevent", "do", "exclude", "fix", "match", "log",
 ];
 /// As in `SaveInCombat`, `CloseOnSelection` and `PauseGameWhileOpen`.
 fn does_at_times(name: &[String]) -> bool {
@@ -1166,6 +1166,8 @@ mod tests {
             ("Save after combat", "", true),
             ("SaveAfterSeconds", "", false),
             ("SaveOn", "", false),
+            ("ExcludeLamp", "", true),
+            ("LogLevel", "", false),
             ("toggleLampIfInHouse:Keys", "", false),
             ("Shower:Main", "", false),
             ("Show", "", false),

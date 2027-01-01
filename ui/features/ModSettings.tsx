@@ -421,7 +421,9 @@ const UNITS: Record<string, string> = {
 /** Files have names such as `bShowNumbers` or `max_size`, with a letter for the kind before them. */
 export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   // In a save, the ID is its place in the menu.
-  const name = plain(title).replace(/\s*:$/, '') || (id.includes('\t') ? 'Without a name' : id)
+  const name = (plain(title).replace(/\s*:$/, '') || (id.includes('\t') ? 'Without a name' : id))
+    // As in `fBlockLevel0Distance:TerrainManager`, with the section in the file of the game.
+    .replace(/^([bfiu][A-Z]\w+):[A-Z]\w*$/, '$1')
   const isFromFile =
     /^[a-z]+([A-Z_]|\d+[A-Z_])\w*$|^[A-Z][a-z\d]+[A-Z_]\w*$|^[a-z]{2,}$|^[A-Z][a-z]{2,}\d+$/.test(
       name,
@@ -432,7 +434,7 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   if (!isFromFile && !isLoud && !startsShort) return name
   const words = inCapitals(
     (isLoud ? name.toLowerCase() : name)
-      .replace(/^([bfirsu]|str|db)(?=\d?[A-Z])/, '')
+      .replace(/^([bfimrsu]|str|db)(?=\d?[A-Z])/, '')
       .replace(/_+/g, ' ')
       .replace(/([a-z]|\d(?=[A-Z][a-z]))(?=[A-Z])/g, '$1 ')
       .replace(/([A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])(?!Sync)/g, '$1 ')
@@ -453,7 +455,9 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
 /** The headline above a setting. Those of files are names too, as in `[SkillCaps\Alchemy]`. */
 export const groupOf = ({ group, place }: Pick<ModSetting, 'group' | 'place'>) => {
   if (place !== 'plugin') return plain(group)
-  const parts = / /.test(group) ? [group] : group.split(/[\\/.:](?=[a-z])/i)
+  // As `["Skyrim.esm"]` in TOML, which is the name of a plugin.
+  const bare = group.replace(/^(["'])(.*)\1$/, '$2')
+  const parts = / /.test(bare) ? [bare] : bare.split(/[\\/.:](?=[a-z])(?!es[mpl]\b)/i)
   // As `[HIDE]` or `[MODULE DATA]`, but not `[HUD]` or `[SKSE]`.
   const quiet = (part: string) =>
     /^(?!SKSE)[A-Z]{4,}( [A-Z]+)*$/.test(part) ? part[0] + part.slice(1).toLowerCase() : part
