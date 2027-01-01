@@ -410,6 +410,14 @@ type Props = {
 const SHORT = /\b(hud|ui|npc|fov|fps|xp|hp|mcm|hdr|lod|dof|osd|ai|id)(s?)\b/gi
 const inCapitals = (text: string) =>
   text.replace(SHORT, (_, short: string, s: string) => short.toUpperCase() + s)
+const UNITS: Record<string, string> = {
+  ms: 'ms',
+  sec: 'seconds',
+  secs: 'seconds',
+  mb: 'MB',
+  px: 'pixels',
+  deg: 'degrees',
+}
 /** Files have names such as `bShowNumbers` or `max_size`, with a letter for the kind before them. */
 export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   // In a save, the ID is its place in the menu.
@@ -432,7 +440,12 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
       .replace(/([a-z]{3})(?=\d)/g, '$1 ')
       .replace(/\bmult(?=s?\b)/gi, 'multiplier')
       .replace(/\banim(?=s?\b)/gi, 'animation')
-      .trim(),
+      .trim()
+      // As in `HoldMs`, but not in `PixelsPerSec`.
+      .replace(
+        /(?<! per) (ms|secs?|mb|px|deg)$/i,
+        (_, unit: string) => ` (${UNITS[unit.toLowerCase()]})`,
+      ),
   )
   return words.charAt(0).toUpperCase() + words.slice(1)
 }

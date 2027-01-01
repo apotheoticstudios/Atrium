@@ -1844,6 +1844,8 @@ test('names from files become words, and all others stay as they are', () => {
     ...{ GamepadModifier1: 'Gamepad modifier 1', Slot12: 'Slot 12', iCost1H: 'Cost 1H' },
     ...{ LODObjectGamma: 'LOD object gamma', NPCsMakeMeals: 'NPCs make meals' },
     ...{ UILimitVSyncOff: 'UI limit VSync off', SUMMON_ANY_2: 'Summon any 2' },
+    ...{ iDrawHoldMs: 'Draw hold (ms)', iCacheMB: 'Cache (MB)', fRestSec: 'Rest (seconds)' },
+    ...{ fPixelsPerSec: 'Pixels per sec', bItems: 'Items' },
     ...{
       npc: 'NPC',
       fSkillXPMult: 'Skill XP multiplier',
