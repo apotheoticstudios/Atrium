@@ -850,7 +850,9 @@ fn color((section, key): (&str, &str), raw: &str, toml: bool, help: &str) -> Opt
     let digits = match text.strip_prefix('#') {
         Some(digits) => digits,
         None if is_named && !toml && text.starts_with("0x") => &text[2..],
-        None if is_named && !(toml && text == raw) => text,
+        // A number of TOML is no color.
+        None if toml && text == raw => return None,
+        None if is_named || is_in(&section) || help.contains("rrggbb") => text,
         None => return None,
     };
     // With two more, the last ones say how much one can see through it.

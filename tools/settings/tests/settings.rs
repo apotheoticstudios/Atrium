@@ -784,7 +784,8 @@ fn a_color_in_a_plugin_file_stays_as_it_is_written() {
     let ini = "TextColor=B3232B\nBackColour = \"ff8000\"\nBadColor=Yellow\nWarm=#00ff7f ; warm\nredColor=999999\n\
                iColor=999999\nWarmth=B3232B\nColor=255 0 0\nDarkColor=#12345678\n\
                GlassColour = 0, 128, 7, 255 ; RGBA\nDaysOfColor=1 2\nLightColor=1 1 1 1\n; Colour of the oil, as RGB\niOil=0x1a2B3c\n\
-               ; The one with this colour\niLamp=0x1a2B3c\n";
+               ; The one with this colour\niLamp=0x1a2B3c\n\
+               ; As RRGGBB\nNight=FFCC66\n[Colors of it]\nSoot=00cc66\nSort=Facades\n";
     let toml = "text_color = \"00ffff\"\nsize_of_color = 100000\n";
     data.write("SKSE/Plugins/Lamp.ini", ini);
     data.write("SKSE/Plugins/Wick.toml", toml);
@@ -812,6 +813,9 @@ fn a_color_in_a_plugin_file_stays_as_it_is_written() {
         ["text", "1 1 1 1"],
         ["color", "#1a2b3c"],
         ["text", "0x1a2B3c"],
+        ["color", "#ffcc66"],
+        ["color", "#00cc66"],
+        ["text", "Facades"],
         ["color", "#00ffff"],
         ["number", 100_000],
     ]);
@@ -823,6 +827,7 @@ fn a_color_in_a_plugin_file_stays_as_it_is_written() {
         ("Lamp.ini", "redColor"),
         ("Lamp.ini", "Color"),
         ("Lamp.ini", "iOil"),
+        ("Lamp.ini", "Night"),
         ("Wick.toml", "text_color"),
     ] {
         data.run("set", &[file, id, "#0a0b0c"]).unwrap();
@@ -840,7 +845,8 @@ fn a_color_in_a_plugin_file_stays_as_it_is_written() {
         .replacen("999999", "0A0B0C", 1)
         .replace("255 0 0", "10 11 12")
         .replace("0, 128, 7, 255", "10, 11, 12, 13")
-        .replacen("0x1a2B3c", "0x0a0b0c", 1);
+        .replacen("0x1a2B3c", "0x0a0b0c", 1)
+        .replace("FFCC66", "0A0B0C");
     assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), new);
     let new = toml.replace("00ffff", "0a0b0c");
     assert_eq!(data.text("SKSE/Plugins/Wick.toml"), new);
