@@ -2,6 +2,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, test } from 'vitest'
 import { Bench } from '../features/Bench'
+import { Notice, type Note } from '../features/Notice'
 import { Progress, type ProgressRow } from '../features/Progress'
 import './app'
 
@@ -82,4 +83,42 @@ test('the window of a tool shows that something goes on, and how far it is if th
     expect(await bars(false, children)).toEqual([])
   }
   await act(async () => root.unmount())
+})
+
+test('what went well leaves the window of a tool with the next press, and a question stays', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  let closed = 0
+  const presses = async (more: Partial<Note>) => {
+    const note: Note = { kind: 'check', title: 'Saved', text: 'All of it.', ...more }
+    const said = <Notice note={note} close={() => closed++} />
+    const body = <input type="range" aria-label="How many" />
+    const window = { title: 'Tool', state: 'Saved', note: said, children: body, close: () => {} }
+    await act(async () => root.render(<Bench {...window} />))
+    const counts = []
+    const slider = host.querySelector('input')!
+    for (const act of [
+      () => host.querySelector<HTMLElement>('.at-note p')!.click(),
+      () => slider.click(),
+      () => slider.dispatchEvent(new Event('change', { bubbles: true })),
+    ]) {
+      closed = 0
+      act()
+      counts.push(closed)
+    }
+    return counts
+  }
+  expect(await presses({})).toEqual([0, 1, 1])
+  expect(await presses({ kind: 'warning' })).toEqual([0, 0, 0])
+  expect(await presses({ actions: [{ label: 'Undo', go: () => {} }] })).toEqual([0, 0, 0])
+  expect(await presses({ close: () => {} })).toEqual([0, 0, 0])
+  await act(async () => root.unmount())
+  // Outside of such a window it waits for the person.
+  const corner = createRoot(host)
+  const note: Note = { kind: 'check', title: 'Saved', text: 'All of it.' }
+  await act(async () => corner.render(<Notice note={note} close={() => closed++} />))
+  closed = 0
+  document.body.click()
+  expect(closed).toBe(0)
+  await act(async () => corner.unmount())
 })

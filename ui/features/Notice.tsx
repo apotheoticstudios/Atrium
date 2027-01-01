@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon, type IconName } from '../icons'
 import { Dialog } from './Dialog'
 
@@ -23,8 +23,21 @@ export function Notice({ note, close }: { note: Note; close: () => void }) {
   const [listed, setListed] = useState(false)
   const actions = [...(note.actions ?? [])]
   if (note.files) actions.push({ label: 'Show files', go: () => setListed(true) })
+  const own = useRef<HTMLDivElement>(null)
+  // All went well and nothing is asked. In the window of a tool it takes the room of the page, so
+  // it goes with the next press there.
+  const passes = note.kind === 'check' && !actions.length && !note.close
+  useEffect(() => {
+    const page = own.current?.closest('.at-bench')?.querySelector('.body')
+    if (!passes || !page) return
+    // The keyboard moves a slider without a click.
+    const types = ['click', 'change']
+    for (const type of types) page.addEventListener(type, close)
+    return () => types.forEach((type) => page.removeEventListener(type, close))
+  }, [passes, close])
   return (
     <div
+      ref={own}
       className="at-note"
       role="alert"
       onKeyDown={(e) => {
