@@ -72,8 +72,8 @@ outfits comes with them. `check` prints which rules of all mods do nothing: file
 of SPID, KID, Base Object Swapper, AnimObject Swapper, Crafting Recipe Distributor and SkyPatcher.
 `why` prints which mods and lines decide what an NPC wears, now that all files are installed.
 `picture` draws clothes in their colours into small PNG files
-and prints their names, for men and for women. It never shows a body, and has none of underwear, of
-swimwear and of what is for the night. One with the same name in the folder is still right and
+and prints their names, for men and for women. It is the empty garment and never shows a body, and
+there is none of what is no clothing at all. One with the same name in the folder is still right and
 stays. With `@` and a file, that file has a thing in each line. `model` prints the shapes and the
 textures of one thing, to show it in 3D, with the same limits. For both, a thing can also be a mesh
 by its path in Data, such as `meshes\\armor\\knights\\BlackBoots`. `played` prints what happened when

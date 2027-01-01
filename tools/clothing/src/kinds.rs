@@ -10,7 +10,7 @@ use crate::rules::{armors, can_give};
 use crate::spid::can_name;
 use crate::suits::{self, Suits};
 use crate::tags::{self, Said, Tags};
-pub use crate::types::{For, Kind, Main, is_private, words};
+pub use crate::types::{For, Kind, Main, words};
 use crate::types::{
     MODERN, ON_TOP, OWNERS, cloth_of, has, is_for_creatures, is_foreign, is_garment, is_modern,
     is_no_clothes, is_not_real, is_robe, is_skimpy, is_underwear, owner_of, style_in, style_of,
@@ -20,6 +20,9 @@ use atrium_plugins::{Armor, Game, Id, Npc, Outfit};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, RwLock};
+
+/// What the game calls the place for undergarments, 52.
+pub const BELOW_CLOTHES: u32 = 1 << 22;
 
 /// What people can wear from the game. Strong armor counts as heavy or light there.
 pub const WORN: [Main; 5] = [

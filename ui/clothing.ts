@@ -106,7 +106,7 @@ export type ClothingPicture = {
   /** For `src` of an image. Both are the same if men and women wear the same. */
   men: string | null
   women: string | null
-  /** Why there is none, or only one of them. Underwear and swimwear never have any. */
+  /** Why there is none, or only one of them. What is no clothing at all never has any. */
   why: string | null
 }
 /** The same in 3D. The numbers are packed as base64, with the lowest byte first. */

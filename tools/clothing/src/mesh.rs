@@ -2,7 +2,7 @@
 //! of the Special Edition, and many of the older Skyrim, which mods still bring.
 //!
 //! The layout is the public description of the NifTools project, nif.xml.
-use crate::kinds::is_private;
+use crate::types::{is_intimate, is_private};
 use std::collections::HashMap;
 
 pub type Point = [f32; 3];
@@ -23,9 +23,10 @@ pub struct Shape {
     pub hole: Option<u8>,
     /// It is a part of the body, and no clothes.
     pub skin: bool,
-    /// It is the underwear that the body itself brings.
+    /// It is underwear, of the body itself or to wear.
     pub layer: bool,
-    /// It has the name of a part of the body, but textures of clothes.
+    /// It has the name of a part of the body, but textures of clothes. Not if it is called "Body" and
+    /// is too small for one.
     pub named_as_body: bool,
 }
 
@@ -52,6 +53,9 @@ const BODIES: [&str; 11] = [
 /// Armour is called like this too, so then the textures decide.
 const PARTS: [&str; 6] = ["body", "hands", "feet", "head", "face", "skin"];
 const CLOTHES: [&str; 6] = ["armor", "armour", "cloth", "outfit", "robe", "dress"];
+/// From the lowest to the highest point. A body has more than 100, and more than this also if the
+/// part in the boots is cut off.
+const LEAST_OF_A_BODY: f32 = 60.;
 /// How files with the skin of people begin, in lower case.
 const SKINS: [&str; 8] = [
     "femalebody",
@@ -64,11 +68,11 @@ const SKINS: [&str; 8] = [
     "malehead",
 ];
 
-/// `None` if the mesh is damaged or is not one of Skyrim. What is a body or is for below clothes is
-/// left out, so the list can be empty. Some parts can have other textures.
+/// `None` if the mesh is damaged or is not one of Skyrim. Only the clothes, without the body in them
+/// and the underwear that it brings, so the list can be empty. Some parts can have other textures.
 pub fn clothes(file: &[u8], recoloured: &[(String, String)]) -> Option<Vec<Shape>> {
     let mesh = Mesh::read(file)?;
-    let is_seen = |at: &usize| mesh.name_of(*at).is_some_and(|name| !is_below(&name));
+    let is_seen = |at: &usize| mesh.name_of(*at).is_some_and(|name| !is_intimate(&name));
     let shapes = (0..mesh.blocks.len()).filter(is_seen);
     let shapes = shapes.filter_map(|at| mesh.shape(at, recoloured, false));
     Some(shapes.filter(|shape| !shape.triangles.is_empty()).collect())
@@ -84,6 +88,21 @@ pub fn with_skin(file: &[u8], recoloured: &[(String, String)]) -> Option<Vec<Sha
     let shapes = shapes.filter_map(|at| mesh.shape(at, recoloured, true));
     let is_seen = |shape: &Shape| !shape.layer && !shape.triangles.is_empty();
     Some(shapes.filter(is_seen).collect())
+}
+
+/// The parts of a body that a name has in it.
+fn parts_in(name: &str) -> impl Iterator<Item = &str> {
+    let words = name.split(|letter: char| !letter.is_alphanumeric());
+    let words = words.map(|word| word.trim_end_matches(char::is_numeric));
+    words.filter(|word| PARTS.contains(word))
+}
+
+fn height(points: &[Point]) -> f32 {
+    let heights = points.iter().map(|point| point[2]);
+    let (low, high) = heights.fold((f32::MAX, f32::MIN), |(low, high), at| {
+        (low.min(at), high.max(at))
+    });
+    high - low
 }
 
 /// Modders make armour of what was underwear in the game, and keep that name.
@@ -358,6 +377,10 @@ impl<'a> Mesh<'a> {
         for [x, y] in &mut shape.on_texture {
             (*x, *y) = (*x * wide + left, *y * high + top);
         }
+        // The bottom of a bikini can be called "Body" too.
+        if parts_in(&name).all(|part| part == "body") && height(&shape.points) < LEAST_OF_A_BODY {
+            shape.named_as_body = false;
+        }
         let points = shape.points.len();
         let is_there = |triangle: &[u16; 3]| triangle.iter().all(|at| usize::from(*at) < points);
         let is_number = |point: &Point| point.iter().all(|number| number.abs() < 10_000.);
@@ -427,7 +450,7 @@ impl<'a> Mesh<'a> {
     /// The texture with the colours, how it lies on this part (what to add to the left and at the
     /// top, and how much smaller it is), if this is a body, if that is its own underwear, and if it has
     /// the name of a part of a body. `None`
-    /// for hair, something else to wear below clothes, or something that nobody sees.
+    /// for hair, something for intimate parts, or something that nobody sees.
     fn look(
         &self,
         name: &str,
@@ -450,10 +473,7 @@ impl<'a> Mesh<'a> {
         if kind == HAIR || is_clear || name.starts_with("virtual") {
             return None;
         }
-        let words = || name.split(|letter: char| !letter.is_alphanumeric());
-        let is_body = [4, 5].contains(&kind)
-            || flags & SKIN_TINT != 0
-            || words().any(|word| BODIES.contains(&word));
+        let mut words = name.split(|letter: char| !letter.is_alphanumeric());
         let mut files = Vec::new();
         if let Some(mut bytes) = self.block(textures, b"BSShaderTextureSet") {
             for _ in 0..bytes.u32()? {
@@ -473,17 +493,20 @@ impl<'a> Mesh<'a> {
             is_map || is_of_body || is_of_people(file)
         };
         let layer = files.iter().any(|file| is_private(file));
-        if layer
-            && !files
-                .iter()
-                .all(|file| !is_private(file) || is_of_people(file))
+        if files
+            .iter()
+            .any(|file| is_intimate(file) && !is_of_people(file))
         {
             return None;
         }
-        let says = |file: &String| CLOTHES.iter().any(|word| file.contains(word));
-        let is_part = |word: &str| PARTS.contains(&word.trim_end_matches(char::is_numeric));
-        let is_part = words().any(is_part);
-        let skin = is_body || is_part && !files.iter().any(says) || files.iter().any(is_skin);
+        let says = |text: &str| CLOTHES.iter().any(|word| text.contains(word));
+        let of_clothes = files.iter().any(|file| says(file));
+        // "UUNP_Outfit" is made on that body.
+        let is_body = [4, 5].contains(&kind)
+            || flags & SKIN_TINT != 0
+            || words.any(|word| BODIES.contains(&word)) && !(of_clothes && says(name));
+        let is_part = parts_in(name).next().is_some();
+        let skin = is_body || is_part && !of_clothes || files.iter().any(is_skin);
         let texture = files.into_iter().next().unwrap_or_default();
         Some((texture, place, [skin, layer, is_part]))
     }
@@ -764,7 +787,7 @@ mod tests {
                 "Textures/Somebody/FemaleBody_1.dds",
                 "textures\\somebody\\torso_msn.dds",
                 "textures\\somebody\\torso_sk.dds",
-                "textures\\clothes\\lingerie\\silk.dds",
+                "textures\\toys\\dildo.dds",
             ] {
                 let textures = &["textures\\clothes\\a.dds", file];
                 assert_eq!(left(Plate { textures, ..coat }), 0, "{file}");
@@ -844,19 +867,59 @@ mod tests {
     }
 
     #[test]
-    fn what_is_for_below_clothes_is_left_out() {
+    fn only_the_underwear_of_the_body_is_left_out() {
         let below = Plate {
             name: "Panty",
             ..COAT
         };
-        // So is the one of the body, and the armour on it stays.
+        let lace = Plate {
+            textures: &["textures\\clothes\\lingerie\\silk.dds"],
+            ..COAT
+        };
         let textures = &["textures\\actors\\character\\female\\FemaleUnderwear.dds"];
         let layer = Plate { textures, ..below };
         let shapes = |plates: &[Plate]| clothes(&nif(plates), &[]).unwrap().len();
         assert_eq!(shapes(&[COAT, layer]), 1);
         assert_eq!(shapes(&[layer]), 0);
-        assert_eq!(shapes(&[COAT, layer, below]), 1);
-        assert_eq!(shapes(&[below]), 0);
+        assert_eq!(shapes(&[COAT, layer, below]), 2);
+        assert_eq!(shapes(&[below, lace]), 2);
+        // What is no clothing at all is never there.
+        for name in ["Nipple Rings", "Vagina", "Piercings"] {
+            assert_eq!(shapes(&[COAT, Plate { name, ..COAT }]), 1, "{name}");
+        }
+        let textures = &["textures\\toys\\dildo.dds"];
+        assert_eq!(shapes(&[Plate { textures, ..COAT }]), 0);
+    }
+
+    /// Only something skimpy leaves out what is named like a body, see `Worn::bare`.
+    #[test]
+    fn a_small_part_is_no_body_whatever_its_name() {
+        let named = |name, z| {
+            let textures = &["textures\\armor\\studded\\body.dds"];
+            let plate = Plate {
+                name,
+                textures,
+                z,
+                ..COAT
+            };
+            let all = clothes(&nif(&[plate]), &[]).unwrap();
+            all.iter().map(|one| one.named_as_body).collect::<Vec<_>>()
+        };
+        assert_eq!(named("Body.011", [65., 79.]), [false]);
+        for z in [[5., 110.], [45., 112.]] {
+            assert_eq!(named("Body.011", z), [true]);
+        }
+        // Hands and feet are always small.
+        assert_eq!(named("Body Hands", [65., 79.]), [true]);
+        assert_eq!(named("Feet", [0., 7.]), [true]);
+        // Made on a body, with the texture of armour. Without that one it is the body.
+        assert_eq!(named("UUNP.00_Outfit.003", [80., 120.]), [false]);
+        let plate = Plate {
+            name: "UUNP Outfit",
+            textures: &["textures\\mod\\a.dds"],
+            ..COAT
+        };
+        assert_eq!(left(plate), 0);
     }
 
     #[test]

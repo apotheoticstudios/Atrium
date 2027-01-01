@@ -2,10 +2,11 @@
 use crate::colours::{self, Known, Seen};
 use crate::combine::BODY;
 use crate::draw::{bare, draw, note};
+use crate::kinds::{BELOW_CLOTHES, is_clothes};
 use crate::mesh::{self, Shape};
 use crate::rules::{by_chance, in_parallel, is_no_piece, is_unfit};
 use crate::texture::Texture;
-use crate::types::{is_for_swimming, is_of_armor, is_private, is_skimpy};
+use crate::types::{is_for_swimming, is_intimate, is_private, is_skimpy, is_underwear};
 use atrium_plugins::archive::{self, Packed, Place};
 use atrium_plugins::{Armor, Data, Game, Id, Race, below_meshes, childish};
 use serde::Serialize;
@@ -17,21 +18,15 @@ use std::time::UNIX_EPOCH;
 use std::{fs, process};
 
 /// Part of each name, so that a new way of drawing makes new files.
-const WAY: &str = "colours 1";
+const WAY: &str = "colours 2";
 /// The largest real meshes have a tenth of this. It is enough for a texture of 4096 by 4096 that is
 /// not packed, and for one of 8192 that is.
 const LARGEST: usize = 96 << 20;
-/// What the game calls the place for undergarments, 52.
-const BELOW_CLOTHES: u32 = 1 << 22;
-
-/// With so many other pieces, one can still see what a look is if that for the body has no picture.
-const ENOUGH: usize = 3;
-
 /// The meshes that BodySlide starts from.
 const SOURCES: &str = "calientetools\\bodyslide\\shapedata\\";
 
 const GONE: &str = "is not there";
-const PRIVATE: &str = "is for the night, for swimming or below clothes";
+const NO_CLOTHING: &str = "is no clothing";
 const NO_MESH: &str = "has a mesh that is not there";
 pub const UNREADABLE: &str = "has a mesh that this cannot read";
 const ONLY_WOMEN: &str = "has no mesh for men";
@@ -167,7 +162,7 @@ fn pieces<'a>(game: &'a Game, thing: &str, nth: usize) -> Result<Vec<&'a Armor>,
     let items = match game.outfit(ids[0]) {
         Some(outfit) => match is_unfit(game, outfit) {
             Some(why) => return Err(why),
-            None if is_private(&outfit.editor_id) => return Err(PRIVATE),
+            None if is_intimate(&outfit.editor_id) => return Err(NO_CLOTHING),
             None => outfit.items.clone(),
         },
         None => ids.clone(),
@@ -184,9 +179,7 @@ fn pieces<'a>(game: &'a Game, thing: &str, nth: usize) -> Result<Vec<&'a Armor>,
                 None => continue,
             }
         };
-        let names = [&armor.name, &armor.editor_id];
-        if armor.slots == BELOW_CLOTHES || names.iter().any(|name| is_hidden(name, is_armor(armor)))
-        {
+        if is_hidden(game, armor) {
             left_out = true;
         } else if slots & armor.slots == 0 {
             // Nobody has on two things in the same place.
@@ -194,21 +187,38 @@ fn pieces<'a>(game: &'a Game, thing: &str, nth: usize) -> Result<Vec<&'a Armor>,
             pieces.push(armor);
         }
     }
-    match left_out && slots & BODY == 0 && pieces.len() < ENOUGH {
-        true => Err(PRIVATE),
-        false if pieces.is_empty() => Err("has nothing that people wear"),
+    match pieces.is_empty() {
+        true if left_out => Err(NO_CLOTHING),
+        true => Err("has nothing that people wear"),
         false => Ok(pieces),
     }
 }
 
-/// Many clothes of mods are light armour that does not protect, because nobody changed that.
-fn is_armor(armor: &Armor) -> bool {
-    armor.weight < 2 && armor.rating > 0
+/// All words that say what a piece is.
+fn words_of<'a>(game: &'a Game, armor: &'a Armor) -> impl Iterator<Item = &'a str> {
+    let names = [&*armor.name, &*armor.editor_id];
+    names.into_iter().chain(game.all_meshes(armor))
 }
 
-/// If this has no picture. What is in the mesh decides about all others.
-fn is_hidden(name: &str, is_armor: bool) -> bool {
-    is_private(name) || !is_armor && is_for_swimming(name)
+/// If this has no picture, because it is nothing to wear. What is in the mesh decides about all
+/// others. Parts of a body for scenes are in the place for undergarments too, and have no name in
+/// the game.
+fn is_hidden(game: &Game, armor: &Armor) -> bool {
+    let is_part = armor.slots == BELOW_CLOTHES && armor.name.is_empty();
+    is_part || !is_clothes(game, armor) || words_of(game, armor).any(is_intimate)
+}
+
+/// If the name says that it leaves much bare, whatever it is.
+fn is_little(name: &str) -> bool {
+    is_skimpy(name) || is_underwear(name)
+}
+
+/// If this does not count as something that covers the body.
+fn is_below(game: &Game, armor: &Armor) -> bool {
+    // Many clothes of mods are light armour that does not protect, because nobody changed that.
+    let is_armor = armor.weight < 2 && armor.rating > 0;
+    let is_one = |name| is_private(name) || !is_armor && is_for_swimming(name);
+    armor.slots == BELOW_CLOTHES || words_of(game, armor).any(is_one)
 }
 
 /// What the game may take for this thing of an outfit.
@@ -284,7 +294,14 @@ impl<'a> Meshes<'a> {
         (thing, female, look): (Id, bool, usize),
         known: &Known,
     ) -> Option<(String, Seen)> {
-        let pieces = pieces(self.game, &self.game.text_id(thing), look).ok()?;
+        let mut pieces = pieces(self.game, &self.game.text_id(thing), look).ok()?;
+        let all = pieces.len();
+        pieces.retain(|armor| !is_below(self.game, armor));
+        let is_over = pieces.len() == all || pieces.iter().any(|armor| armor.slots & BODY != 0);
+        let outfit = self.game.outfit(thing);
+        if !is_over || outfit.is_some_and(|outfit| is_private(&outfit.editor_id)) {
+            return None;
+        }
         let (name, worn) = self.of(&pieces, female).ok()?;
         // Many of these come without the body that one sees below them.
         if worn.iter().any(|one| one.needed && one.bare) {
@@ -335,8 +352,8 @@ impl<'a> Meshes<'a> {
         if childish(thing) {
             return Err("is for children");
         }
-        if is_hidden(thing, is_of_armor(thing)) {
-            return Err(PRIVATE);
+        if is_intimate(thing) {
+            return Err(NO_CLOTHING);
         }
         let path = match source {
             true => path.to_lowercase(),
@@ -359,7 +376,7 @@ impl<'a> Meshes<'a> {
             source,
             recoloured: Vec::new(),
             needed: true,
-            bare: is_skimpy(thing),
+            bare: is_little(thing),
         };
         Ok((name(&stamp), vec![worn]))
     }
@@ -373,7 +390,7 @@ impl<'a> Meshes<'a> {
                     worn.extend(own);
                 }
                 // One piece without a picture does not take it away from all the others.
-                Err(why) if armor.slots & BODY == 0 || why == PRIVATE && pieces.len() > ENOUGH => {
+                Err(why) if armor.slots & BODY == 0 => {
                     none = none.or(Some(why));
                 }
                 Err(why) => return Err(why),
@@ -390,12 +407,9 @@ impl<'a> Meshes<'a> {
         let (mut worn, mut from) = (Vec::new(), String::new());
         let meshes = |race: &&&Race| !self.game.meshes(race, armor, female).is_empty();
         let race = self.races.iter().find(meshes).ok_or(ONLY_WOMEN)?;
-        let is_bare = is_skimpy(&armor.name) || is_skimpy(&armor.editor_id);
+        let is_bare = is_little(&armor.name) || is_little(&armor.editor_id);
         let meshes = self.game.meshes(race, armor, female).into_iter();
         for (mesh, parts) in meshes.zip(self.game.recoloured(race, armor, female)) {
-            if is_hidden(mesh, is_armor(armor)) {
-                return Err(PRIVATE);
-            }
             let (source, stamp) = self.find(&below_meshes(mesh)).ok_or(NO_MESH)?;
             from += &stamp;
             for (part, texture) in &parts {
@@ -405,7 +419,7 @@ impl<'a> Meshes<'a> {
                 source,
                 recoloured: parts,
                 needed: armor.slots & BODY != 0,
-                bare: is_bare || is_skimpy(mesh),
+                bare: is_bare || is_little(mesh),
             });
         }
         Ok((from, worn))

@@ -1065,7 +1065,7 @@ const REVEALING: [&str; 7] = [
     "harem",
     "hotpants",
 ];
-/// The same, and these have no picture either, whatever is in their mesh.
+/// The same, and hardly anything of them is there.
 const HARDLY_THERE: [&str; 15] = [
     "microkini",
     "slut",
@@ -1146,23 +1146,27 @@ pub fn is_underwear(name: &str) -> bool {
     has(&words(name), &BELOW_WORDS) || has_part(name, &BELOW)
 }
 
-/// If this has no picture: it is for the night, for swimming or below clothes, or hardly there.
-/// Armour in the form of a bikini has one, without anybody in it. See `is_for_swimming` for cloth.
+/// Toys and what is made for intimate parts is no clothing at all, and a body is none either.
+const INTIMATE: [&str; 17] = [
+    "nipple", "pasties", "piercing", "chastity", "bondage", "fetish", "dildo", "strapon",
+    "vibrator", "buttplug", "penis", "schlong", "genital", "vagina", "pussy", "nude", "naked",
+];
+/// These are in other words too, such as `canal`.
+const INTIMATE_WORDS: &[&str] = &["anus", "anal", "clit", "labia"];
+
+/// If this never has a picture. All clothes have one, without anybody in them.
+pub fn is_intimate(name: &str) -> bool {
+    has_part(name, &INTIMATE) || has(&words(name), INTIMATE_WORDS)
+}
+
+/// If this does not count as something that covers the body: it is for the night, for swimming or
+/// below clothes, or hardly there. See `is_for_swimming` for cloth.
 pub fn is_private(name: &str) -> bool {
     is_underwear(name) || is_hardly_there(name) || has_part(name, &["nude", "naked"])
 }
 
 pub fn is_for_swimming(name: &str) -> bool {
     has_part(name, &["bikini", "monokini"])
-}
-
-/// If the words of a path say that this is armour: one of the words for it, or what it is made of.
-pub fn is_of_armor(path: &str) -> bool {
-    let words = words(path);
-    let is_armor = |style: &&Style| style.of.iter().any(|main| ARMOR.contains(main));
-    let mut styles = STYLES.iter().filter(is_armor);
-    has(&words, &["armor", "armour", "plate", "cuirass"])
-        || styles.any(|style| has(&words, style.words))
 }
 
 /// Parts of a body. A helmet with horns and a dress with a tail are clothes all the same.
@@ -1864,8 +1868,34 @@ mod tests {
             assert!(!is_private(name), "{name}");
         }
         assert!(is_for_swimming("SilkBikinitop") && is_skimpy("SilkBikinitop"));
-        assert!(is_of_armor("meshes\\bikini\\ebony\\body"));
-        assert!(!is_of_armor("meshes\\bikini\\silk\\body"));
+    }
+
+    #[test]
+    fn only_what_is_no_clothing_has_no_picture() {
+        for name in [
+            "Silver Nipple Rings",
+            "Lace Pasties",
+            "Ring Piercings",
+            "Chastity Belt",
+            "Strap-On",
+            "Naked Suit",
+            "3BA_Vagina",
+        ] {
+            assert!(is_intimate(name), "{name}");
+        }
+        for name in [
+            "Silk Panty",
+            "Lace Lingerie",
+            "Ebony Thong",
+            "Nightgown",
+            "See-Through Dress",
+            "Swimming Suit",
+            "Red Bra",
+            "Snake Dress",
+            "Canal Worker Shirt",
+        ] {
+            assert!(!is_intimate(name), "{name}");
+        }
     }
 
     #[test]

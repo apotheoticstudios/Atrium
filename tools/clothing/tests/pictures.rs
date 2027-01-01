@@ -48,9 +48,10 @@ fn world() -> Folder {
     let world = piece(world, 0x805, "Ribbon", 1 << 22, NORD, ["silk.nif", ""]);
     let world = piece(world, 0x806, "Small Coat", 0x4, CHILD, [COAT_M, ""]);
     let world = piece(world, 0x807, "Coat for Children", 0x4, NORD, [COAT_M, ""]);
-    let world = piece(world, 0x808, "Hat", 0x1, NORD, ["Lingerie\\hat.nif", ""]);
+    let world = piece(world, 0x808, "Hat", 0x1, NORD, ["Toys\\Dildo\\hat.nif", ""]);
     let world = piece(world, 0x809, "Cape", 0x4, NORD, ["cape.nif", ""]);
     let world = piece(world, 0x80A, "Second Coat", 0x4, NORD, ["dress.nif", ""]);
+    let world = piece(world, 0x80D, "Nipple Rings", 0x4, NORD, ["silk.nif", ""]);
     // One name of a piece is enough, whether people see it or not.
     let more = |id: &str, name: &str| {
         [
@@ -61,13 +62,20 @@ fn world() -> Folder {
         ]
     };
     let world = world
-        .flagged("ARMO", 0x80B, 0, &more("SilkTop", "Silk Bikini"))
-        .flagged("ARMO", 0x80C, 0, &more("SilkBikini", "Silk Top"));
+        .flagged("ARMO", 0x80B, 0, &more("SilkTop", "Silk Pasties"))
+        .flagged("ARMO", 0x80C, 0, &more("ChastityTop", "Silk Top"));
+    // A part of a body for some scene. Real clothes have a name.
+    let fields = [
+        text("EDID", "AnyPart"),
+        link("BOD2", 1 << 22),
+        link("MODL", 0x904),
+    ];
+    let world = world.flagged("ARMO", 0x80E, 0, &fields);
     let world = outfit(world, 0x810, "All", &[0x801, 0x802]);
     let world = outfit(world, 0x811, "WithRibbon", &[0x801, 0x805]);
-    let world = outfit(world, 0x812, "Beach", &[0x804, 0x802]);
+    let world = outfit(world, 0x812, "Toys", &[0x80D, 0x80E]);
     let world = outfit(world, 0x813, "ChildClothes", &[0x801]);
-    let world = outfit(world, 0x814, "Nightgown", &[0x801]);
+    let world = outfit(world, 0x814, "NakedSuit", &[0x801]);
     let world = outfit(world, 0x815, "TwoCoats", &[0x801, 0x80A]);
     let world = outfit(world, 0x816, "Empty", &[]);
     let folder = Folder::new(&format!("pictures-{:?}", std::thread::current().id()));
@@ -249,18 +257,18 @@ fn name(folder: &Folder) -> String {
 fn some_clothes_have_no_picture() {
     let folder = world();
     mesh(&folder, "silk.nif", &nif(&[COAT]));
-    mesh(&folder, "lingerie/hat.nif", &nif(&[COAT]));
+    mesh(&folder, "toys/dildo/hat.nif", &nif(&[COAT]));
     mesh(&folder, "cape.nif", b"Gamebryo");
     mesh(&folder, "dress.nif", b"Gamebryo");
-    let private = "is for the night, for swimming or below clothes";
+    let nothing = "is no clothing";
     let expected = [
-        ("0x804~Skyrim.esm", private),
-        ("0x805~Skyrim.esm", private),
-        ("0x80B~Skyrim.esm", private),
-        ("0x80C~Skyrim.esm", private),
-        ("0x808~Skyrim.esm", private),
-        ("0x812~Skyrim.esm", private),
-        ("0x814~Skyrim.esm", private),
+        ("0x80D~Skyrim.esm", nothing),
+        ("0x80E~Skyrim.esm", nothing),
+        ("0x80B~Skyrim.esm", nothing),
+        ("0x80C~Skyrim.esm", nothing),
+        ("0x808~Skyrim.esm", nothing),
+        ("0x812~Skyrim.esm", nothing),
+        ("0x814~Skyrim.esm", nothing),
         ("0x807~Skyrim.esm", "is for children"),
         ("0x813~Skyrim.esm", "is for children"),
         // Its mesh is only for a race of children.
@@ -355,23 +363,85 @@ fn armour_in_the_form_of_a_bikini_has_a_picture_without_a_body() {
     assert!(picture(&folder, &of("0x811")["men"]) == look);
     assert_eq!(of("0x805")["why"], "has a mesh that is not there");
     assert_eq!(of("0x806")["why"], "has a mesh that this cannot read");
-    // What is for below clothes still has none, and a look only if there is enough to see of it.
-    let private = "is for the night, for swimming or below clothes";
-    assert_eq!(of("0x803")["why"], private);
-    assert_eq!(of("0x812")["why"], private);
-    assert!(of("0x813")["men"].is_string());
+    for thing in ["0x803", "0x812", "0x813"] {
+        assert!(of(thing)["men"].is_string(), "{thing}");
+    }
     // By the path of a mesh, as the outfit builder asks.
-    mesh(&folder, "bikini/silk.nif", &nif(&[top]));
-    assert!(one(&folder, "meshes\\bikini\\ebony")["men"].is_string());
-    assert_eq!(one(&folder, "meshes\\bikini\\silk")["why"], private);
+    mesh(&folder, "bikini/silk.nif", &nif(&[skin, top, body]));
+    let silk = one(&folder, "meshes\\bikini\\silk");
+    assert!(picture(&folder, &silk["men"]) == drawn);
 }
 
-/// Only what is worn below the clothes is left out of an outfit.
+/// All clothes have a picture, also those for the night, for swimming and for below clothes. It is
+/// the empty garment in any case, and a mesh with nothing else than skin has none.
 #[test]
-fn an_outfit_with_something_below_it_has_a_picture() {
-    let folder = world();
-    let with = one(&folder, "0x811~Skyrim.esm");
-    assert_eq!(with["men"], name(&folder));
+fn underwear_has_a_picture_without_a_body() {
+    let mut world = Made::new(MASTER, &[])
+        .race(NORD, "NordRace", false)
+        .race(CHILD, "SmallRace", true)
+        .npc(0x900, "Bob", NORD, &[]);
+    let names = [
+        ("Silk Panty", 1 << 22),
+        ("Lace Lingerie", 0x4),
+        ("Swimsuit", 0x4),
+        ("Nightgown", 0x4),
+        ("Sheer Dress (Lewd)", 0x4),
+    ];
+    for (id, (name, slots)) in (0x801..).zip(names) {
+        world = piece(world, id, name, slots, NORD, ["silk.nif", ""]);
+    }
+    let world = piece(
+        world,
+        0x806,
+        "Swimsuit for Kids",
+        0x4,
+        NORD,
+        ["silk.nif", ""],
+    );
+    let world = piece(world, 0x807, "Small Swimsuit", 0x4, CHILD, ["silk.nif", ""]);
+    let world = piece(world, 0x808, "Boots", 0x80, NORD, ["boots.nif", ""]);
+    let world = outfit(world, 0x810, "Look", &[0x801, 0x808]);
+    let folder = Folder::new("pictures-underwear");
+    folder.plugins(&[("Skyrim.esm", world.bytes())]);
+    let of = |id: &str| one(&folder, &format!("{id}~Skyrim.esm"));
+    let silk = Plate {
+        name: "Panty",
+        textures: &["textures\\clothes\\lingerie\\silk.dds"],
+        z: [60., 80.],
+        ..COAT
+    };
+    mesh(&folder, "silk.nif", &nif(&[silk]));
+    mesh(&folder, "boots.nif", &nif(&[BOOTS]));
+    let drawn = picture(&folder, &of("0x801")["men"]);
+    let look = picture(&folder, &of("0x810")["men"]);
+    assert!(look != drawn);
+    let skin = Plate {
+        name: "Any",
+        textures: &["textures\\actors\\character\\female\\femalebody_1.dds"],
+        z: [0., 130.],
+        ..COAT
+    };
+    let layer = Plate {
+        name: "Underwear",
+        textures: &["textures\\actors\\character\\female\\underwear.dds"],
+        ..skin
+    };
+    let body = Plate {
+        name: "Body",
+        textures: &["textures\\clothes\\silk.dds"],
+        ..skin
+    };
+    mesh(&folder, "silk.nif", &nif(&[skin, silk, layer, body]));
+    for id in ["0x801", "0x802", "0x803", "0x804", "0x805"] {
+        assert!(picture(&folder, &of(id)["men"]) == drawn, "{id}");
+        let shown = model(&folder, &[], "men", &format!("{id}~Skyrim.esm"));
+        assert_eq!(shown["shapes"].as_array().unwrap().len(), 1, "{id}");
+    }
+    assert!(picture(&folder, &of("0x810")["men"]) == look);
+    assert_eq!(of("0x806")["why"], "is for children");
+    assert_eq!(of("0x807")["why"], "has no mesh for adults");
+    mesh(&folder, "silk.nif", &nif(&[skin, layer, body]));
+    assert_eq!(of("0x801")["why"], "has nothing to see besides a body");
 }
 
 #[test]
@@ -394,7 +464,7 @@ fn the_name_says_what_it_was_made_from() {
     };
     let small = coat(1_000_000);
     // If this changes, everybody's pictures are drawn again. Then change `WAY` too.
-    assert_eq!(small, "4b3f4c62f813ed96.png");
+    assert_eq!(small, "252d5f3de86eed78.png");
     mesh(&folder, COAT_M, &nif(&[COAT, BOOTS]));
     let large = coat(1_000_000);
     let names = BTreeSet::from([&first, &small, &large, &coat(2_000_000)].map(String::from));
@@ -483,11 +553,7 @@ fn shows_what_bodyslide_starts_from() {
     for (made, file, why) in [
         ("meshes\\child\\coat Coat", &*long, "is for children"),
         ("meshes\\coat Coat for girls", &*long, "is for children"),
-        (
-            "meshes\\coat Nude Coat",
-            &*long,
-            "is for the night, for swimming or below clothes",
-        ),
+        ("meshes\\coat Nude Coat", &*long, "is no clothing"),
         (
             "meshes\\actors\\character\\character assets\\body Body",
             &*long,
@@ -803,10 +869,10 @@ fn a_model_never_has_a_body() {
 fn a_model_says_why_there_is_none_as_a_picture_does() {
     let folder = world();
     mesh(&folder, "silk.nif", &nif(&[COAT]));
-    mesh(&folder, "lingerie/hat.nif", &nif(&[COAT]));
+    mesh(&folder, "toys/dildo/hat.nif", &nif(&[COAT]));
     mesh(&folder, "cape.nif", b"Gamebryo");
     for thing in [
-        "0x804", "0x805", "0x806", "0x807", "0x808", "0x809", "0x80B", "0x80C", "0x812", "0x813",
+        "0x806", "0x807", "0x808", "0x809", "0x80B", "0x80C", "0x80D", "0x80E", "0x812", "0x813",
         "0x814", "0x816", "0x900",
     ] {
         let thing = format!("{thing}~Skyrim.esm");
@@ -909,7 +975,7 @@ fn a_path_does_not_leave_the_folder() {
 }
 
 #[test]
-fn a_path_to_a_body_or_to_private_things_has_nothing() {
+fn a_path_to_a_body_or_to_no_clothing_has_nothing() {
     let folder = world();
     let assets = "actors\\character\\character assets";
     // Some bodies have something on that looks like clothes.
@@ -923,10 +989,9 @@ fn a_path_to_a_body_or_to_private_things_has_nothing() {
     let at = |path: &str| by_path(&folder, &[], path);
     assert_eq!(at(&format!("meshes\\{assets}\\femalebody")), body);
     assert_eq!(at("meshes\\mod\\torso"), body);
-    let private = "is for the night, for swimming or below clothes";
     for (path, why) in [
-        ("armor\\SilkBra.nif", private),
-        ("armor\\swimwear\\top.nif", private),
+        ("armor\\Silk Nipple Rings.nif", "is no clothing"),
+        ("armor\\chastity\\belt.nif", "is no clothing"),
         ("clothes\\ChildrenClothes\\coat.nif", "is for children"),
     ] {
         mesh(&folder, path, &nif(&[COAT]));
