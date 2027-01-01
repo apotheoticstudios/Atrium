@@ -79,7 +79,7 @@ morphs, and that could not be fitted. It is `null` without an output folder, bec
 - `src/game.rs`: whether the clothes of the game itself have a version for the body. It reads the names in the archives with `looks/src/archives.rs`
 - `src/size.rs`: how much slimmer or fuller a preset makes the body, and its outline for a plain dummy (`looks/src/form.rs`). It reads the surface of the body with `looks/src/nif.rs`, and the sliders of any set
 - `src/shape.rs`: the mesh that a build will make, and where each point of it goes
-- `src/fit.rs`: finds clothes without files for BodySlide that were made for the installed body, and gives them its sliders
+- `src/fit.rs`: finds clothes without files for BodySlide that were made for the installed body, and gives them its sliders. CBBE and 3BA have two sliders (`VanillaSSELo` and `VanillaSSEHi`) that come near to the body of the game itself, so clothes for that one follow these bodies too
 - `src/make.rs`: builds a set: its points, their light, what is cut off, and the file with its morphs. How is taken from [BodySlide](https://github.com/ousnius/BodySlide-and-Outfit-Studio) (GPL-3.0, read at `ab89954`)
 - `src/blocks.rs`: a mesh that can be changed and written again, as in [nifly](https://github.com/ousnius/nifly), the library of BodySlide (GPL-3.0, read at `47993ec`)
 - `src/through.rs`: puts skin that comes through an outfit after a build back below the cloth, by up to 4 cm, and says what is left. It compares each point of the skin with the cloth above it, in the shape of its maker and in the chosen one. It only changes a finished mesh if every point of it is where the sliders say

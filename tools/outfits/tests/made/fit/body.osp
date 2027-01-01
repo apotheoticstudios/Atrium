@@ -12,5 +12,11 @@
         <Slider name="Hips" invert="false" small="0" big="0">
             <Data name="BodyHips" target="Body">body.osd\BodyHips</Data>
         </Slider>
+        <Slider name="VanillaSSELo" invert="false" small="0" big="0">
+            <Data name="BodyVanillaSSELo" target="Body">body.osd\BodyVanillaSSELo</Data>
+        </Slider>
+        <Slider name="VanillaSSEHi" invert="false" small="0" big="0">
+            <Data name="BodyVanillaSSEHi" target="Body">body.osd\BodyVanillaSSEHi</Data>
+        </Slider>
     </SliderSet>
 </SliderSetInfo>

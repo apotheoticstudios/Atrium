@@ -15,7 +15,9 @@ ARM = [(66, 31, 2.2), (72, 28, 2.8), (84, 22, 3.4), (96, 17, 4), (106, 13, 4.4)]
 # What each slider makes wider, by the part and how high it is.
 SLIDERS = {'Waist': lambda part, up: part == 0 and math.exp(-((up - 86) / 9) ** 2) * 6,
            'Hips': lambda part, up: part < 2 and math.exp(-((up - 68) / 9) ** 2) * 5,
-           'Arms': lambda part, up: part == 2 and 2}
+           'Arms': lambda part, up: part == 2 and 2,
+           # To the shape of the body of the game itself, slim and heavy.
+           'VanillaSSELo': lambda part, up: part < 2 and -.8, 'VanillaSSEHi': lambda part, up: part < 2 and .8}
 
 
 def between(table, up):
@@ -51,7 +53,7 @@ def body(sex, values):
             place = [middle + x * wide, y * deep, up]
             for name, slider in SLIDERS.items():
                 more = slider(part, up)
-                if more and more > .05:
+                if abs(more) > .05:
                     moves[name].append((len(points), (x * more, y * more, 0)))
                     place[0] += x * more * values.get(name, 0) / 100
                     place[1] += y * more * values.get(name, 0) / 100

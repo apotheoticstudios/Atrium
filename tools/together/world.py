@@ -258,7 +258,7 @@ mods = [
     ('SkyPatcher', {'SKSE/Plugins/SkyPatcher.dll': b'made up'}),
     ('MCM Helper', {'SKSE/Plugins/MCMHelper.dll': b'made up'}),
     ('BodySlide', {TOOL + 'BodySlide.exe': bodies.program()}),
-    ('CBBE 3BA', bodies.files_of('3BA', 'CBBE 3BA Body', 'female', ['Waist', 'Arms', 'Hips'], {
+    ('CBBE 3BA', bodies.files_of('3BA', 'CBBE 3BA Body', 'female', ['Waist', 'Arms', 'Hips', 'VanillaSSELo', 'VanillaSSEHi'], {
         'Slim': {'Waist': 0, 'Hips': 10, 'Arms': 0}, 'Strong': {'Waist': 70, 'Hips': 60, 'Arms': 100}, 'Tall and Slender': {'Waist': 5, 'Hips': 0, 'Arms': 20}})),
     ('HIMBO', bodies.files_of('HIMBO', 'HIMBO Body', 'male', ['Waist', 'Arms'], {'Farmhand': {'Waist': 90, 'Arms': 50}, 'Warrior': {'Waist': 20, 'Arms': 100}})),
     # The file for one of them is missing, so it cannot be built.
@@ -287,9 +287,11 @@ mods = [
     ('Noble Wardrobe for 3BA', {TOOL + 'SliderSets/Noble 3BA.osp': slider_sets('', [(f'{name} 3BA{version}', mesh(name) + 'f', mesh(name + version)) for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')]),
                                 PHYSICS + mesh('Velvet Coat (HDT)') + '.xml': b'<system/>',
                                 **shapes([name + version for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')])}),
-    # None of these has files for BodySlide. The first two were made for the body that is here, and the last one was not.
+    # None of these has files for BodySlide. The first two were made for the body that is here,
+    # the third for that of the game itself, and the last one for neither.
     ('Harvest Clothes', {f'meshes/harvest/{file}_{weight}.nif': bodies.worn(file, 'female', shape, wide) for weight in (0, 1)
-                         for file, shape, wide in (('HarvestDress', {'Waist': 70, 'Hips': 60, 'Arms': 100}, 0), ('MillersApron', {'Hips': 10}, 0), ('OldRobe', {}, .07))}),
+                         for file, shape, wide in (('HarvestDress', {'Waist': 70, 'Hips': 60, 'Arms': 100}, 0), ('MillersApron', {'Hips': 10}, 0),
+                                                     ('MarketDress', {('VanillaSSELo', 'VanillaSSEHi')[weight]: 100}, .01), ('OldRobe', {}, .07))}),
     # Its hood and its pouches can be taken off. Its skirt too, but Atrium does not offer that.
     ('Travel Clothes for 3BA', {TOOL + 'SliderSets/Travel 3BA.osp': slider_sets('travel', [(f'{name} 3BA', mesh(name), mesh(name)) for name in TRAVEL], zaps=(*AWAY, 'No Skirt')),
                                 **shapes(TRAVEL)}),
