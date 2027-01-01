@@ -274,6 +274,9 @@ mods = [
     clothes('Northern Workwear', [('Work Shirt', BODY, CLOTH, 0, 4, POOR, 0), ('Patched Tunic', BODY, CLOTH, 0, 3, POOR, 0)]),
     # Nobody wears these unless somebody chooses them.
     clothes('Streetwear', [(name, BODY, CLOTH, 0, 5, POOR, 0) for name in ('Blue Jeans', 'White T-Shirt', 'Hoodie')]),
+    # It dresses one innkeeper by itself.
+    ('Tavern Dresses', {**clothes('Tavern Dresses', [('Tavern Dress', BODY, CLOTH, 0, 8, POOR, 1), ('Barkeeper Vest', BODY, CLOTH, 0, 8, POOR, 0)])[1],
+                        'Tavern Dresses_DISTR.ini': b'Outfit = 0xE00~Tavern Dresses.esp|Innkeeper 4\n'}),
     # Neither SPID nor the plugin of NPC clothing can name its file.
     clothes('Kleidung für kalte Städte', [('Mantel der Königin', BODY, CLOTH, 0, 400, RICH, 0), ('Пальто', BODY, CLOTH, 0, 5, POOR, 0)]),
     # Its clothes are in a mod that is off.
