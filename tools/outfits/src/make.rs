@@ -36,12 +36,34 @@ pub fn make<'a>(
     for (name, own) in all {
         let file = output.join(local(&name));
         let made = fs::create_dir_all(file.parent().unwrap_or(output));
-        made.and_then(|()| fs::write(&file, own)).map_err(|why| {
+        made.and_then(|()| put(&file, &own)).map_err(|why| {
             let why = format!("{} could not be saved: {why}", file.display());
             io::Error::other(why)
         })?;
     }
     Ok(Some(change))
+}
+
+/// Writes a new file, never into the one that is there: Atrium's library can have that one too, under
+/// another name, and would lose it. Half a file is worse than none.
+fn put(file: &Path, own: &[u8]) -> io::Result<()> {
+    match fs::remove_file(file) {
+        Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
+        _ => (),
+    }
+    let done = fs::write(file, own);
+    if done.is_err() {
+        let _ = fs::remove_file(file);
+    }
+    done
+}
+
+/// BodySlide writes into the files that are there, so it gets copies. See `put`.
+pub fn own(file: &Path) -> io::Result<()> {
+    match fs::read(file) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(()),
+        old => put(file, &old?),
+    }
 }
 
 /// Whether this can make something from a finished mesh. BodySlide could not help with one of these.

@@ -41,7 +41,7 @@ mod xml;
 use bodies::Sex;
 use causes::Cause;
 use plan::{Answers, Automatic, Build, Doubt, Named, Plan, plan, types};
-use project::{Mod, Project, Set};
+use project::{Fit, Mod, Project, Set};
 use state::{State, Status};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -88,8 +88,7 @@ name of a body, a tab, and the name of a preset. `figure` gives models for a win
   --plugins <file>      Names the active plugins, one in each line, in the order of the game. With it,
                         clothes that are only in an archive get the shape of the body too, also those
                         of the game itself
-  --free <bytes>        How much space the drive has. Without enough for the build and for a copy of
-                        everything that is built, nothing starts
+  --free <bytes>        How much space the drive has. Without enough for the build, nothing starts
   --alone               Does not start BodySlide if it is there. `bodySlide` in the JSON object is
                         how many outfits only that can build, and these stay new
   --until-closed        Stops, and BodySlide too, as soon as its standard input is closed
@@ -704,25 +703,46 @@ fn failed_before<'a>(plan: &'a Plan, state: &State) -> Vec<&'a Set> {
         .collect()
 }
 
-/// About how many bytes a build writes, by the meshes that BodySlide starts from. Atrium then makes a
-/// mod of everything, also of what was built before, and for a moment has both.
+/// About how many bytes a build writes. Rather a little too many: for 1,792 outfits it said 3.5 GB, and
+/// 3.0 were written. Atrium's library then takes the files without a copy.
 fn room(project: &Project, plan: &Plan, state: &State) -> u64 {
     let size = |file: &Path| fs::metadata(file).map_or(0, |file| file.len());
-    let (mut new, mut old) = (0, 0);
-    for (build, set) in plan
+    let sets = plan
         .builds
         .iter()
-        .flat_map(|b| b.sets.iter().map(move |set| (b, set)))
-    {
-        let meshes = set.meshes();
-        if state.status(build, set) == Status::Built {
-            old += meshes.iter().map(|m| size(&state.path(m))).sum::<u64>();
-        } else {
-            let one = project.shapes(set).map_or(0, |file| size(&file));
-            new += one * meshes.len() as u64;
+        .flat_map(|b| b.sets.iter().map(move |set| (b, set)));
+    let (mut room, mut packed) = (0, HashMap::<_, HashSet<_>>::new());
+    for (_, set) in sets.filter(|(build, set)| state.status(build, set) != Status::Built) {
+        // The morphs of clothes without files of their own take no more than their meshes.
+        let times = if set.morphs { 2 } else { 1 };
+        if let Some(archive) = set.fit.as_ref().and_then(Fit::archive) {
+            let files = set.meshes().into_iter().map(|m| (m.to_lowercase(), times));
+            packed.entry(archive).or_default().extend(files);
+            continue;
         }
+        let meshes = project.shapes(set).map_or(0, |file| size(&file)) * set.meshes().len() as u64;
+        room += if set.fit.is_some() || set.via.is_some() {
+            meshes * times
+        } else {
+            // What moves one point takes 14 bytes in there, and 8 in the morphs.
+            let moves = project
+                .moves(set)
+                .iter()
+                .map(|file| size(file))
+                .sum::<u64>();
+            meshes + if set.morphs { moves * 8 / 14 } else { 0 }
+        };
     }
-    if new == 0 { 0 } else { 2 * new + old }
+    for (archive, files) in packed {
+        let files: HashMap<_, _> = files.into_iter().collect();
+        // Another program says if it is damaged.
+        let _ = archives::read(
+            archive,
+            |name| files.contains_key(name),
+            |name, own| room += own.len() as u64 * files[name],
+        );
+    }
+    room
 }
 
 struct Built<'a> {
@@ -881,16 +901,20 @@ fn build<'a>(
         Err(_) => path.to_owned(),
     };
     for (build, sets, failed) in left {
+        let files = sets
+            .iter()
+            .flat_map(|set| [set.meshes(), vec![morphs(set)]]);
+        let files: Vec<_> = files.flatten().collect();
+        for file in &files {
+            make::own(&state.path(file))?;
+        }
         // Not by the clock: the one of a network drive can be another.
         let output = state.folder().to_owned();
         let time = |mesh: &str| {
             let file = fs::metadata(output.join(project::local(mesh)));
             file.and_then(|m| m.modified()).ok()
         };
-        let files = sets
-            .iter()
-            .flat_map(|set| [set.meshes(), vec![morphs(set)]]);
-        let files = files.flatten().map(|file| (file.clone(), time(&file)));
+        let files = files.into_iter().map(|file| (file.clone(), time(&file)));
         let before: HashMap<_, _> = files.collect();
         let is_new = |mesh: &String| time(mesh).is_some_and(|now| before[mesh] != Some(now));
         let mut left: Vec<_> = sets.iter().map(|set| set.meshes()).collect();

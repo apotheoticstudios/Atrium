@@ -1363,6 +1363,15 @@ pub mod tests {
             });
             assert!(made.unwrap().is_some());
         }
+        // How much room all of them need is not how much their archives take.
+        let state = crate::state::State::read(&data.output()).unwrap();
+        let files = build.sets.iter().flat_map(|set| {
+            ["_0.nif", "_1.nif", ".tri"].map(|end| state.path(&(set.output.clone() + end)))
+        });
+        let files = files.filter_map(|file| fs::metadata(file).ok());
+        let real = files.map(|file| file.len()).sum::<u64>();
+        let room = crate::room(&project, &plan, &state);
+        assert!(real <= room && room < real * 2, "{real} {room}");
         let points = |file: &str| {
             let mesh = Mesh::read(&data.output().join("meshes").join(file)).unwrap();
             mesh.worn(&mesh.places[0])

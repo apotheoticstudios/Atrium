@@ -21,6 +21,49 @@ mod blocks;
 #[path = "../src/nif.rs"]
 mod nif;
 
+/// The files of a build as Atrium's library has them: the same files under other names, and nobody
+/// may write into them.
+struct Library(Vec<(PathBuf, Vec<u8>)>);
+
+impl Library {
+    fn of(data: &Data) -> Self {
+        let folder = data.0.join("blobs");
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let (mut folders, mut all) = (vec![data.output().join("meshes")], Vec::new());
+        while let Some(next) = folders.pop() {
+            for entry in fs::read_dir(next).unwrap() {
+                let file = entry.unwrap().path();
+                if file.is_dir() {
+                    folders.push(file);
+                    continue;
+                }
+                let blob = folder.join(all.len().to_string());
+                fs::hard_link(&file, &blob).unwrap();
+                all.push((blob, fs::read(&file).unwrap()));
+            }
+        }
+        Self(all)
+    }
+
+    /// How many files it has, all of them as they were.
+    fn is_whole(&self) -> usize {
+        for (blob, before) in &self.0 {
+            assert!(fs::read(blob).unwrap() == *before);
+        }
+        self.0.len()
+    }
+
+    /// As Atrium keeps them.
+    fn protect(&self) {
+        for (blob, _) in &self.0 {
+            let mut rights = fs::metadata(blob).unwrap().permissions();
+            rights.set_readonly(true);
+            fs::set_permissions(blob, rights).unwrap();
+        }
+    }
+}
+
 /// A Data folder that goes when the test ends.
 struct Data(PathBuf);
 
@@ -1324,24 +1367,27 @@ fn a_build_without_enough_room_does_not_start() {
     }
     let source = "<SourceFile>belt.nif</SourceFile><OutputPath>";
     let belt = set("Belt 3BA", "meshes\\belt", "belt").replace("<OutputPath>", source);
+    let moves =
+        "<Slider name=\"Arms\"><Data name=\"a\" target=\"Belt\">belt.osd\\a</Data></Slider>";
+    let belt = belt.replace("<Slider name=\"Arms\"/>", moves);
     data.sets("Belt 3BA", &[belt.replace(">x<", ">belt<")]);
     shapes(1000);
-    // One for each weight, and a copy of both. The body has no file here.
-    let (code, text, calls) = data.build(&all, &["--free", "3999"]);
+    // What moves one point takes 14 bytes there, and 8 in the morphs.
+    data.body_slide("ShapeData/belt/belt.osd", &"a".repeat(700));
+    // One mesh for each weight. The body has no file here.
+    let (code, text, calls) = data.build(&all, &["--free", "2399"]);
     assert_eq!((code, &*calls), (1, ""), "{text}");
     assert!(text.contains("the drive only has 0.0 GB free"), "{text}");
     assert!(!data.own_groups().exists() && !data.output().exists());
-    let (code, text, _) = data.build(&all, &["--free", "4000"]);
+    let (code, text, _) = data.build(&all, &["--free", "2400"]);
     assert_eq!(code, 0, "{text}");
-    // Nothing to build needs nothing.
+    // Nothing to build needs nothing, and neither does what stays as it is.
     assert_eq!(data.build_again(&all, &["--free", "0"]).0, 0);
-    // The copy also has what was built before.
     shapes(500);
-    let size = |mesh: &str| fs::metadata(data.output().join(mesh)).unwrap().len();
-    let room = 2000 + size(body) + size(second);
-    let less = (room - 1).to_string();
-    assert_eq!(data.build_again(&all, &["--free", &less]).0, 1);
-    let (code, text, _) = data.build_again(&all, &["--free", &room.to_string()]);
+    let before = fs::read(data.output().join(all[2])).unwrap();
+    assert_eq!(data.build_again(&all, &["--free", "1399"]).0, 1);
+    assert_eq!(fs::read(data.output().join(all[2])).unwrap(), before);
+    let (code, text, _) = data.build_again(&all, &["--free", "1400"]);
     assert_eq!(code, 0, "{text}");
     let (code, text, _) = data.build_again(&all, &["--free", "much"]);
     assert_eq!((code, &*text), (1, "much is not a number of bytes.\n"));
@@ -2278,6 +2324,45 @@ fn builds_the_same_as_bodyslide_without_it() {
     let (code, text, calls) = data.build(&all, &[]);
     assert!(code == 0 && calls.contains("-gbuild"), "{text}");
     assert_eq!(data.chosen("3BA"), ["Odd 3BA"]);
+
+    // The library can have all these files too. A build, also by BodySlide, makes new ones.
+    let every = [&all[..], &["meshes/robe/odd.tri"]].concat();
+    assert_eq!(data.build(&every, &[]).0, 0);
+    let built = |file: &str| fs::read(output.join("meshes/robe").join(file)).unwrap();
+    for protected in [false, true] {
+        let library = Library::of(&data);
+        if protected {
+            library.protect();
+        }
+        let before = built("robe_1.nif");
+        let value = if protected { "90" } else { "70" };
+        data.presets(&[preset("Mine", "3BA").replace("</Preset>", &values.replace("80", value))]);
+        let mut command = data.stand_in();
+        let other = data.0.join("other.nif");
+        fs::write(&other, value).unwrap();
+        let makes = every
+            .iter()
+            .map(|file| output.join(file).display().to_string());
+        let makes = makes.collect::<Vec<_>>().join("\n");
+        command
+            .env("STAND_IN_MAKES", makes)
+            .env("STAND_IN_MESH", other);
+        let (code, text) = finish(command);
+        assert_eq!(code, 0, "{text}");
+        assert!(built("robe_1.nif") != before);
+        assert!(built("odd_0.nif") == value.as_bytes() && built("odd.tri") == value.as_bytes());
+        // The body, the robe, the cape and the odd one.
+        assert_eq!(library.is_whole(), 12);
+    }
+    // What goes only loses its name there.
+    let library = Library::of(&data);
+    library.protect();
+    for file in ["robe", "cape", "odd"] {
+        data.sets(file, &[]);
+    }
+    assert_eq!(build(&[]).0, 0);
+    assert!(!output.join("meshes/robe/robe_0.nif").exists());
+    assert_eq!(library.is_whole(), 12);
 }
 
 #[test]
@@ -2387,9 +2472,15 @@ fn puts_skin_that_comes_through_back_below_the_clothes() {
     assert_eq!(build(&other), expected(408));
     assert!(built(3) == other);
     // It says nothing about another shape, and in that one all is well.
+    let library = Library::of(&data);
+    library.protect();
     data.presets(&[preset("Mine", "3BA").replace("\"4\"", "\"1\"")]);
     assert_eq!(found(&data.json()), "");
     assert_eq!(build(&comes_through), "");
+    data.presets(&[preset("Mine", "3BA")]);
+    assert_eq!(build(&comes_through), expected(0));
+    assert!(built(3) == mended);
+    assert_eq!(library.is_whole(), 4);
 }
 
 #[test]

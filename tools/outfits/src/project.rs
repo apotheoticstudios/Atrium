@@ -491,6 +491,13 @@ impl Project {
         (!set.source.is_empty()).then(|| folder.join(local(&set.source)))
     }
 
+    /// The files with what the sliders of this set do.
+    pub fn moves(&self, set: &Set) -> BTreeSet<PathBuf> {
+        let files = set.moves.iter();
+        let files = files.filter_map(|file| self.beside(&set.folders, file));
+        files.map(|(_, path)| path).collect()
+    }
+
     /// What is in there. `None` if it is not there.
     pub fn source(&self, set: &Set) -> io::Result<Option<Vec<u8>>> {
         if let Some(ready) = set.fit.as_ref().and_then(|fit| fit.ready.as_ref()) {

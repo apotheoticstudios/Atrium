@@ -62,6 +62,7 @@ Some mods bring a shape twice, such as `CBBE Curvy` and `CBBE Curvy (Outfit)`. T
 For Atrium: `--beneath <file>` has a line for each mesh in the Data folder that is from the last build or from PGPatcher, `<mesh>`, a tab, and the file of the mod below it or nothing.
 With `--until-closed`, a build and BodySlide end as soon as the input of the program is closed. What is finished then stays, and the next build only does the rest.
 `--free <bytes>` is the space left on the drive. A build that needs more than that does not start, and says how much it needs.
+The meshes in the output folder can be links to files somewhere else, as Atrium makes them, and read-only. The builder puts new files in their place and never writes into them, and BodySlide gets a copy of each that it will write.
 During a build, `Atrium progress.txt` in the output folder says how far it is, such as `137 412`.
 
 `--json` writes one object for a page in Atrium: `needed`, `installed` (the bodies to choose from, for women and for men), `automatic` (the body that is taken without an answer, for women and for men, `name` and `why`),
