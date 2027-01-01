@@ -80,6 +80,8 @@ export type ClothingMod = {
   creatures?: Garment[]
   /** How many things are no clothes, such as bodies, hair and what mods need for their work. */
   left_out: number
+  /** Nobody can get its clothes, because of special letters in its file name. */
+  unreadable?: boolean
 }
 /** An outfit or a piece. `clothingPictures` draws it. */
 export type Garment = {

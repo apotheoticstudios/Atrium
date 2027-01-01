@@ -17,11 +17,11 @@ export const title = ({ name, title }: Pick<ClothingMod, 'name' | 'title'>) =>
   title ?? name.replace(/\.es[mpl]$/i, '')
 /** Outfits only have a name such as `SteelGuardOutfit`, for the one who made the mod. */
 export function nameOf(name: string) {
-  if (!/^\w*([a-z\d][A-Z]|_)\w*$/.test(name)) return name
+  if (/\s/.test(name) || !/[\p{Ll}\p{Lo}\d]\p{Lu}|_/u.test(name)) return name
   const words = name
     .replace(/_+/g, ' ')
-    .replace(/([a-z\d])(?=[A-Z])/g, '$1 ')
-    .replace(/([A-Z])(?=[A-Z][a-z])/g, '$1 ')
+    .replace(/([\p{Ll}\p{Lo}\d])(?=\p{Lu})/gu, '$1 ')
+    .replace(/(\p{Lu})(?=\p{Lu}\p{Ll})/gu, '$1 ')
     .trim()
   const short = words.replace(/( (outfit|set))+$/i, '')
   return short.charAt(0).toUpperCase() + short.slice(1)

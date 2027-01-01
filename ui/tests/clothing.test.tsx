@@ -789,9 +789,11 @@ test('a mod whose list has none of its clothes says what is missing', async () =
       ],
     },
   ]
-  await made(() => ({ ...SHOP, idle }))
+  const strange = { ...SHOP.mods[0]!, name: 'Kläder.esp', clothes: {}, unreadable: true }
+  await made(() => ({ ...SHOP, mods: [...SHOP.mods, strange], idle }))
   await open('Your mods')
-  const part = [...document.querySelectorAll('.at-pane .part')].at(-1)!.textContent
+  const [other, part] = [...document.querySelectorAll('.at-pane .part')].map((e) => e.textContent)
+  expect(other).toMatch(/^Mods that this cannot use.*Kläder$/)
   expect(part).toContain('Mods that dress nobody')
   expect(part).toContain(
     'Coats for FarmersIts clothes are in Warm Coats.esp, which is in none of your mods',
@@ -1511,6 +1513,8 @@ test('modern clothes are only for those that they are chosen for', async () => {
   const shirt = [
     { id: '0x91~Street.esp', name: 'WhiteTShirtOutfit' },
     { id: '0x92~Street.esp', name: 'White T-Shirt', place: 'body' },
+    { id: '0x93~Street.esp', name: 'ПальтоOutfit' },
+    { id: '0x94~Street.esp', name: 'Пальто', place: 'body' },
   ]
   const clothes = { 'simple/modern': [...some(3, 'Street.esp', 'Jeans'), ...shirt] }
   const mod = {
@@ -1522,10 +1526,10 @@ test('modern clothes are only for those that they are chosen for', async () => {
   await press('Dress everyone')
   await looked()
   await open('Your mods')
-  expect(text('.at-pane')).toContain('Nobody gets it until you choose itSimple clothes: 44 modern')
+  expect(text('.at-pane')).toContain('Nobody gets it until you choose itSimple clothes: 55 modern')
   await open('Guards')
   const label = 'Clothes for Guards'
-  expect(tile(label, 'Simple clothes').textContent).toContain('Only modern ones, 4 outfits')
+  expect(tile(label, 'Simple clothes').textContent).toContain('Only modern ones, 5 outfits')
   await choose(label, 'Simple clothes')
   await looked()
   expect(chosen('Simple clothes: ' + label)).toEqual(['Modern'])

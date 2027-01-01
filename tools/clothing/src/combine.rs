@@ -546,7 +546,7 @@ pub fn pieces(game: &Game, names: &[String], problem: &mut impl FnMut(String)) -
 pub fn shoes(game: &Game, clothes: &Armor) -> Vec<Id> {
     let Some(home) = game
         .home(clothes.id)
-        .filter(|_| clothes.slots & (BODY | FEET) == BODY)
+        .filter(|home| home.name.is_ascii() && clothes.slots & (BODY | FEET) == BODY)
     else {
         return Vec::new();
     };

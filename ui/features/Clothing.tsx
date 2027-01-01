@@ -325,6 +325,7 @@ export function Clothing({
   const mods = is.mods.filter(
     (mod) => !mod.game && (hasClothes(mod) || Object.keys(mod.unsorted).length > 0),
   )
+  const unreadable = is.mods.filter((mod) => mod.unreadable)
   /** The clothes of single people. All other rules are about groups. */
   const personal = rules.filter(({ who }) => who.npcs)
   const shared = rules.filter(({ who }) => !who.npcs)
@@ -1801,6 +1802,14 @@ export function Clothing({
                   </li>
                 ))}
               </ul>
+            )}
+            {unreadable.length > 0 && !query.trim() && (
+              <Part
+                title="Mods that this cannot use"
+                about="Their files have special letters in their names, such as ä or ж, so nobody can get their clothes."
+              >
+                <p className="t-body">{list(unreadable.map(title))}</p>
+              </Part>
             )}
             {lost.length > 0 && !query.trim() && (
               <Part

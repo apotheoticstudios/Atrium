@@ -2821,6 +2821,8 @@ fn leaves_out_mods_whose_name_cannot_stand_in_our_plugin() {
     let why = "cannot be combined, because its name has special letters.";
     assert!(problems(&plan)[0].contains(why));
     assert_eq!(looks(&plan).len(), 0);
+    let one = json!([{"name": "One", "outfits": ["RedCoat"]}]);
+    assert_eq!(looks(&run(&folder, "plan", Some(one)).unwrap()).len(), 0);
 
     // Nor can what somebody has on from such a mod, and that should not get lost.
     let cloak = wardrobe(&[("Cloak", 1 << 16, BOTH)]).bytes();
@@ -6285,6 +6287,41 @@ fn a_town_has_a_rule_of_its_own() {
         both
     );
     assert!(some.contains("Watchman") || !all.contains("Watchman"));
+}
+
+#[test]
+fn a_mod_whose_name_others_cannot_read_gives_nothing() {
+    let own = 0x0100_0000;
+    let things: [Wear; 3] = [
+        ("Brown Tunic", 0x4, NO_ARMOUR, 0, 5, 0),
+        ("Grey Tunic", 0x4, NO_ARMOUR, 0, 5, 0),
+        ("Brown Shoes", 0x80, NO_ARMOUR, 0, 5, 0),
+    ];
+    let given = |name: &str| {
+        let folder = Folder::new("clothing-unreadable");
+        let tunics = clothes(of_mod(), own, &things);
+        let tunics = outfit(tunics, own + 0xF00, "TunicOutfit", &[own + 0x800]);
+        folder.plugins(&[("Skyrim.esm", city().bytes()), (name, tunics.bytes())]);
+        let choices = run(&folder, "choices", None).unwrap();
+        let mods = choices["mods"].as_array().unwrap();
+        let own = mods.iter().find(|one| one["name"] == name).unwrap().clone();
+        let rules = general(json!({"others": true}));
+        (run(&folder, "plan", Some(rules)).unwrap(), own)
+    };
+    // Skyrim would look for a plugin with another name, and not start.
+    let (plan, own) = given("Kläder.esp");
+    assert_eq!(looks(&plan).len(), 0);
+    assert_eq!(own["unreadable"], true);
+    assert_eq!(own["clothes"], json!({}));
+    // Only SPID cannot read this one, so its clothes come through our plugin.
+    let (plan, own) = given("A+B.esp");
+    assert!(looks(&plan).len() >= 2);
+    assert!(
+        told(&plan).1.iter().all(|why| !why.contains("SPID")),
+        "{:?}",
+        told(&plan).1
+    );
+    assert_eq!(own["unreadable"], Value::Null);
 }
 
 #[test]

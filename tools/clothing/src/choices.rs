@@ -138,6 +138,9 @@ struct Mod {
     common: BTreeMap<Kind, usize>,
     /// How many things are no clothes, such as bodies, hair and what mods need for their work.
     left_out: usize,
+    /// Nobody can get its clothes, because neither SPID nor our plugin can name it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unreadable: bool,
 }
 
 /// A file for SPID of another mod that dresses nobody, because all its clothes are not there.
@@ -492,6 +495,7 @@ fn mods(game: &Game, races: &BTreeMap<Id, usize>, worn: &HashMap<&str, usize>) -
             unsorted,
             creatures: names(&mut stock.creatures.iter()),
             left_out: stock.left_out,
+            unreadable: !name.is_ascii(),
         }
     });
     all.filter(|one| one.outfits + one.pieces > 0).collect()

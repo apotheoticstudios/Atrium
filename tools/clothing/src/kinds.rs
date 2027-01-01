@@ -6,6 +6,7 @@ use crate::covers::Covering;
 use crate::fit::Meshes;
 use crate::person::{Person, all, any, same};
 use crate::rules::{armors, can_give};
+use crate::spid::can_name;
 pub use crate::types::{For, Kind, Main, is_private, words};
 use crate::types::{
     MODERN, ON_TOP, OWNERS, cloth_of, has, is_for_creatures, is_garment, is_modern, is_no_clothes,
@@ -191,7 +192,8 @@ impl Kinds {
         let people = people(game);
         let wearers: Vec<_> = people.iter().filter_map(|id| game.race(*id)).collect();
         let named = Named::new(game);
-        for (home, all) in armors {
+        // The name has to stand in our plugin, and Skyrim reads other letters differently there.
+        for (home, all) in armors.into_iter().filter(|(home, _)| home.is_ascii()) {
             let mut stock = Stock::default();
             let is_piece = |armor: &&&Armor| armor.slots != 0 && game.can_have(armor.id);
             stock.left_out = all.iter().filter(is_piece).count();
@@ -272,7 +274,8 @@ impl Kinds {
         let mut outfits: Vec<_> = game.outfits().filter(|o| !is_ours(game, o.id)).collect();
         outfits.sort_by_key(|outfit| outfit.id);
         for outfit in outfits {
-            let Some(home) = game.home(outfit.id) else {
+            // The pieces of an outfit that SPID cannot name can still be in one of ours.
+            let Some(home) = game.home(outfit.id).filter(|home| can_name(&home.name)) else {
                 continue;
             };
             if !can_give(game, outfit) {

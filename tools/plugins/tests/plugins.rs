@@ -73,8 +73,8 @@ fn reads_an_npc_with_everything() {
                 field("SNAM", &[4, 8, 0, 1, 0xFF, 0, 0, 0]),
                 link("RNAM", NORD),
                 link("KWDA", 0x0100_0804),
-                // "é" as Windows-1252 has it.
-                field("FULL", b"Ann\xE9e\0"),
+                // "é" and "’" as Windows-1252 has them.
+                field("FULL", b"Ann\xE9e\x92s\0"),
                 link("DOFT", 0x0100_0802),
             ],
         );
@@ -83,7 +83,7 @@ fn reads_an_npc_with_everything() {
     let ann = game.adults().nth(1).unwrap();
     assert_eq!(
         (ann.name.as_str(), ann.female, ann.unique),
-        ("Année", true, true)
+        ("Année’s", true, true)
     );
     assert_eq!(game.text_id(ann.id), "0x800~Mod.esp");
     assert_eq!(game.race(ann.race.unwrap()).unwrap().editor_id, "NordRace");
