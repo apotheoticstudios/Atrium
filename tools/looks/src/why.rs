@@ -138,6 +138,9 @@ impl Known<'_> {
             From::Kept(Kept::Ube) => "nothing here is made for the body UBE".into(),
             From::Kept(Kept::Follower) => "can follow you, and followers are left out".into(),
             From::Kept(Kept::Body) => "they have a body of their own".into(),
+            From::Kept(Kept::Being) => {
+                "is not like other people, and keeps theirs unless you choose something".into()
+            }
             From::Old => "old people keep theirs, unless you choose something else".into(),
             From::Nobody => "no rule that fits has one".into(),
         }

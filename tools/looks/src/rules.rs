@@ -126,6 +126,8 @@ pub enum Kept {
     Follower,
     /// They have a body of their own, and no rule names them.
     Body,
+    /// A ghost, a Dremora or the like, and no rule names them.
+    Being,
     /// The first rule for them, by its place, leaves them as they are.
     Rule(usize),
 }
@@ -204,6 +206,19 @@ impl Rule {
         self.source == Source::User && !self.who.npcs.is_empty()
     }
 
+    /// If this is for ghosts and so on, or for just these people, as in the clothing tool.
+    fn names_beings(&self) -> bool {
+        let who = &self.who;
+        let is_being = |tag: &String| tags::kind_of(tag) == Some("being");
+        match self.source {
+            Source::User => {
+                !who.npcs.is_empty() || !who.races.is_empty() || who.tags.iter().any(is_being)
+            }
+            Source::MadeFor => !who.npcs.is_empty(),
+            Source::General => false,
+        }
+    }
+
     /// `known` are the presets for women and for men that somebody can get by chance. What fits
     /// none of them stays, so that it is named as missing.
     pub fn fill_in_shapes(&mut self, known: &[Vec<&Item>; 2]) {
@@ -262,6 +277,9 @@ impl Rules {
         if rules.is_empty() && self.leaves_out(game, npc) {
             return Some(Kept::Follower);
         }
+        if rules.is_empty() && self.is_being(npc) {
+            return Some(Kept::Being);
+        }
         let mut rules = rules.into_iter().peekable();
         if let Some((at, _)) = rules.next_if(|(_, first)| first.stay) {
             return Some(Kept::Rule(at));
@@ -294,11 +312,19 @@ impl Rules {
         !self.people.followers && follows()
     }
 
+    /// They are not like other people, so nothing is for them by chance.
+    fn is_being(&self, npc: &Npc) -> bool {
+        let tags = self.tags.get(&npc.id);
+        tags.is_some_and(|tags| tags.being.is_some())
+    }
+
     /// What the user chose for one of these alone still counts.
     fn about(&self, game: &Game, npc: &Npc) -> Vec<(usize, &Rule)> {
         let is_left_out = self.leaves_out(game, npc);
+        let is_being = self.is_being(npc);
         let rules = self.rules.iter().enumerate();
         let rules = rules.filter(|(_, rule)| !is_left_out || rule.is_for_single());
+        let rules = rules.filter(|(_, rule)| !is_being || rule.stay || rule.names_beings());
         rules.filter(|(_, rule)| rule.is_for(game, npc)).collect()
     }
 }
@@ -366,7 +392,7 @@ pub struct Who {
 /// What everybody is whom rules can be about.
 pub fn tags_of(game: &Game, people: &People) -> HashMap<Id, Tags> {
     let adults: Adults = game.adults().map(|npc| (npc.id, npc)).collect();
-    let all: Vec<_> = game.adults().filter(|npc| is_person(game, npc)).collect();
+    let all = self::people(game);
     let records = several_records(game, all.iter().copied());
     let said = tags::said(game, &people.tags, &records);
     let tags = in_parallel(&all, |npc| {
@@ -591,13 +617,19 @@ pub fn sex(game: &Game, npc: &Npc) -> Option<Sex> {
     all.iter().all(|npc| npc.female == first).then_some(sex)
 }
 
-/// Whether both engines care about it, so no animals and dragons.
-pub fn is_person(game: &Game, npc: &Npc) -> bool {
+/// The adults that both engines care about, so no animals and dragons. Records for a test or a voice are left out.
+pub fn people(game: &Game) -> Vec<&Npc> {
+    let adults: Adults = game.adults().map(|npc| (npc.id, npc)).collect();
     let person = Who {
         keywords: vec!["ActorTypeNPC".into()],
         ..Who::default()
     };
-    person.fits(game, npc)
+    let all: Vec<_> = game.adults().filter(|npc| person.fits(game, npc)).collect();
+    let is_nobody = |npc: &&Npc| tags::is_nobody(game, &Person::new(game, &adults, npc, None));
+    let nobodies = in_parallel(&all, is_nobody);
+    let all = all.into_iter().zip(nobodies);
+    all.filter_map(|(npc, is_nobody)| (!is_nobody).then_some(npc))
+        .collect()
 }
 
 /// UBE is a body of its own, with its own races. Presets, skins and paints for other bodies do not

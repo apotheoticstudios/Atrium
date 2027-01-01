@@ -515,6 +515,11 @@ fn write(
             "as they are, since they can follow you and Followers is off",
         ),
         (Kept::Body, ["has", "have"], own),
+        (
+            Kept::Being,
+            ["is", "are"],
+            "not like others, such as ghosts and Dremora. They stay as they are unless you choose for them",
+        ),
     ] {
         let count = kept.iter().filter(|kept| **kept == what).count();
         if count > 0 {

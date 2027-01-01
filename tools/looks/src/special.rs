@@ -1,7 +1,7 @@
 //! For whom a mod made a shape, a skin or a tattoo, if it is not for everyone. They get it by themselves,
 //! and nobody else does by chance. Only names say it, so what is not surely for somebody is for all.
 use crate::kinds::Said;
-use crate::rules::{Who, is_person};
+use crate::rules::{Who, people};
 use atrium_plugins::Game;
 use shared::person::several_records;
 use std::collections::BTreeMap;
@@ -120,9 +120,9 @@ pub struct Special {
 impl Special {
     pub fn read(game: &Game) -> Self {
         let mut all = Self::default();
-        let adults = || game.adults().filter(|npc| is_person(game, npc));
-        let records = several_records(game, adults());
-        for npc in adults() {
+        let people = people(game);
+        let records = several_records(game, people.iter().copied());
+        for npc in people {
             if let Some(race) = npc.race.and_then(|id| game.race(id)) {
                 all.add_race(&race.name, &race.editor_id);
             }

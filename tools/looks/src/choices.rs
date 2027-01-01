@@ -2,7 +2,7 @@
 use crate::catalog::{About, Bodies};
 use crate::files::Files;
 use crate::paints::{self, Area};
-use crate::rules::{Sex, Who, is_fine, is_person, look_up, sex};
+use crate::rules::{self, Sex, Who, is_fine, look_up, sex};
 use crate::special::{Special, race_groups};
 use crate::{catalog, check, colours, kinds, presets, skins, write};
 use atrium_plugins::{Data, Game};
@@ -178,7 +178,7 @@ pub fn who_is_in(game: &Game, data: &Data) -> io::Result<[Vec<(&'static str, Who
 
 fn groups(data: &Data, game: &Game) -> io::Result<Vec<Group>> {
     let [groups, races] = who_is_in(game, data)?;
-    let mut people: Vec<_> = game.adults().filter(|npc| is_person(game, npc)).collect();
+    let mut people = rules::people(game);
     let group = |name, is_race, sexes: Vec<_>| {
         let of = |sex| sexes.iter().filter(|of| **of == Some(sex)).count();
         Group {

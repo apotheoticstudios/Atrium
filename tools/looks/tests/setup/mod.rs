@@ -45,7 +45,10 @@ pub fn game() -> Made {
     let guard = [link("SNAM", GUARDS), text("FULL", "Anna Stone")];
     let game = npc(game, 0xA01, "Anna", WOMAN, NORD, &guard);
     let game = npc(game, 0xA02, "Bjorn", MAN, NORD, &[]);
-    npc(game, 0xA03, "Celann", WOMAN, ELF, &[link("CNAM", MAGE)])
+    // Without a voice or anything else a record is nobody.
+    let game = game.record("VTYP", 0x9F0, "FemaleElfHaughty", &[]);
+    let celann = [link("CNAM", MAGE), link("VTCK", 0x9F0)];
+    npc(game, 0xA03, "Celann", WOMAN, ELF, &celann)
 }
 
 pub fn children(game: Made) -> Made {

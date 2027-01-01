@@ -5,7 +5,7 @@
 use crate::dice::{Share, another, dice, one_of};
 use crate::others::{Others, SkinRule};
 use crate::paints::{Area, Paints, sexes_of};
-use crate::rules::{Kept, Rules, Sex, Source, is_person, lists, sex};
+use crate::rules::{self, Kept, Rules, Sex, Source, lists, sex};
 use crate::shapes::Slider;
 use crate::skins::{Skin, people_of};
 use crate::write::no_such;
@@ -199,9 +199,9 @@ pub fn make<'a, 'n>(
     };
     let number_of = |id| u32::from_str_radix(&own_id(id), 16).expect("it is a number");
     // The engine would roll for each of them.
-    let people = game.adults().filter(|npc| is_person(game, npc));
-    let records = several_records(game, people);
-    for npc in game.adults().filter(|npc| is_person(game, npc)) {
+    let people = rules::people(game);
+    let records = several_records(game, people.iter().copied());
+    for npc in people {
         let Some(home) = game.home(npc.id) else {
             continue;
         };
@@ -448,8 +448,8 @@ pub fn make<'a, 'n>(
         // Nobody knows here of which race the player is, so the engine needs all that adults have.
         // shortcut: not a race that no NPC has. Its player keeps the plain body.
         // The engine would roll for each of them.
-        let people = game.adults().filter(|npc| is_person(game, npc));
-        let races = people.flat_map(|npc| game.sources(npc, Part::Traits));
+        let races = rules::people(game).into_iter();
+        let races = races.flat_map(|npc| game.sources(npc, Part::Traits));
         let races: BTreeSet<_> = races.filter_map(|npc| npc.race).collect();
         for race in races {
             let Some(home) = game.home(race) else {

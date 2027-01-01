@@ -6,7 +6,7 @@
 use crate::kinds;
 use crate::others::{OBODY, OLD, OSKIN, OWN, Others};
 use crate::paints::{Paints, bodies_of};
-use crate::rules::{Rules, Sex, Source, is_person, is_ube, lists, sex};
+use crate::rules::{self, Rules, Sex, Source, is_ube, lists, sex};
 use crate::skins::{self, Skin, people_of};
 use crate::why::some;
 use crate::{check, presets};
@@ -115,7 +115,7 @@ pub fn make(
     chosen: Option<&HashMap<Id, Option<&str>>>,
     with_their_skin: &HashSet<Id>,
 ) -> Result<Files, String> {
-    let people: Vec<_> = game.adults().filter(|npc| is_person(game, npc)).collect();
+    let people = rules::people(game);
     let left_out: Vec<_> = game.left_out().map(|npc| npc.id).collect();
     let mut files = Files {
         left_out: left_out.len(),

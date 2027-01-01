@@ -3,12 +3,12 @@
 use crate::catalog::About;
 use crate::dice::Share;
 use crate::kinds::{CREATURES, Said};
-use crate::rules::{EVERYBODY, Rule, Rules, Sex, Source, Who, is_person};
+use crate::rules::{EVERYBODY, Rule, Rules, Sex, Source, Who, people};
 use crate::special::MadeFor;
 use crate::with_commas;
 use atrium_plugins::{Game, Id, Npc};
 use serde::Deserialize;
-use shared::tags::Tags;
+use shared::tags::{Tags, means};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -96,64 +96,49 @@ impl Shares {
 /// Which shapes people have more often than others, and which less. Each shape that the numbers allow stays
 /// possible.
 pub struct Work {
-    /// Of `tags.rs`: what they do, how they fight, or how they live.
+    /// Of `tags.rs`, with its groups: what they do, how they fight, or how they live.
     tags: &'static [&'static str],
     more: &'static [&'static str],
     less: &'static [&'static str],
 }
 
-/// Never by race.
+/// Never by race. A tag by itself counts before a group with it, and then the first group.
 const WORK: [Work; 6] = [
     Work {
+        tags: &["hunter", "courier", "bow", "sneaky"],
+        more: &["slim", "athletic"],
+        less: &["curvy", "heavy"],
+    },
+    Work {
+        tags: &["bandit", "light", "outdoors"],
+        more: &["average", "athletic"],
+        less: &[],
+    },
+    Work {
         tags: &[
-            "smith",
-            "miner",
             "lumberjack",
-            "housecarl",
-            "guard",
-            "soldier",
-            "companion",
-            "mercenary",
-            "vampire-hunter",
             "forsworn",
             "heavy",
+            "fighters",
+            "hard-workers",
         ],
         more: &["athletic"],
         less: &["heavy"],
     },
     Work {
-        tags: &["thief", "assassin", "hunter", "courier", "bow", "stealth"],
-        more: &["slim", "athletic"],
-        less: &["curvy", "heavy"],
-    },
-    Work {
-        tags: &["mage", "scholar", "priest", "thalmor", "warlock", "magic"],
+        tags: &["magic", "learned"],
         more: &["slim", "average"],
         less: &["athletic", "curvy", "heavy"],
     },
     Work {
-        tags: &["beggar", "prisoner", "poor"],
+        tags: &["needy"],
         more: &["slim"],
         less: &["athletic", "curvy", "heavy"],
     },
     Work {
-        tags: &[
-            "jarl",
-            "steward",
-            "noble",
-            "cook",
-            "innkeeper",
-            "merchant",
-            "ruler",
-            "rich",
-        ],
+        tags: &["cook", "innkeeper", "merchant", "well-off"],
         more: &["average", "curvy", "heavy"],
         less: &["athletic"],
-    },
-    Work {
-        tags: &["farmer", "fisher", "sailor", "hostler", "bandit", "light"],
-        more: &["average", "athletic"],
-        less: &[],
     },
 ];
 
@@ -170,8 +155,11 @@ fn work_of(tags: &Tags) -> Option<(usize, &'static str)> {
     ];
     all.into_iter().find_map(|(id, why)| {
         let id = id?;
-        let at = WORK.iter().position(|work| work.tags.contains(&id))?;
-        Some((at, why))
+        let at = |is_it: fn(&str, &str) -> bool| {
+            let mut all = WORK.iter();
+            all.position(|work| work.tags.iter().any(|tag| is_it(tag, id)))
+        };
+        Some((at(|tag, id| tag == id).or_else(|| at(means))?, why))
     })
 }
 
@@ -205,40 +193,18 @@ impl Suits {
     }
 
     fn is_for(self, tags: &Tags) -> bool {
-        const FIGHTERS: [&str; 9] = [
-            "housecarl",
-            "guard",
-            "soldier",
-            "companion",
-            "mercenary",
-            "vampire-hunter",
-            "forsworn",
-            "bandit",
-            "hunter",
-        ];
-        const WORN: [&str; 10] = [
-            "smith",
-            "miner",
-            "lumberjack",
-            "farmer",
-            "fisher",
-            "sailor",
-            "hostler",
-            "thief",
-            "poor",
-            "prisoner",
-        ];
         let is = |all: &[&str]| all.iter().any(|id| tags.has(id));
         // Of the others with armor nothing says what they do.
         let fights = || {
-            is(&FIGHTERS)
-                || is(&["skaal", "reach"])
+            is(&["fighters", "skaal", "reach"])
                 || tags.work.is_empty() && is(&["heavy", "light", "bow"])
         };
-        let is_clean = || is(&["ruler", "rich", "priest"]);
+        let is_clean = || is(&["well-off", "priest"]);
         match self {
             Self::Everybody => true,
-            Self::Worn => !is_clean() && (is(&WORN) || fights()),
+            Self::Worn => {
+                !is_clean() && (is(&["hard-workers", "outdoors", "needy", "thief"]) || fights())
+            }
             Self::Fighters => !is_clean() && fights(),
         }
     }
@@ -609,6 +575,7 @@ pub fn rules(all: &[Vec<Item>; 3], of: &Rules, wanted: [[bool; 2]; 2]) -> Vec<Ru
 /// What the user chose for people that it was not made for. They get it.
 pub fn for_others(game: &Game, rules: &Rules, all: &[Vec<Item>; 3]) -> Vec<String> {
     let mut lines = Vec::new();
+    let everybody = people(game);
     for rule in rules
         .rules
         .iter()
@@ -624,7 +591,7 @@ pub fn for_others(game: &Game, rules: &Rules, all: &[Vec<Item>; 3]) -> Vec<Strin
                     _ => continue,
                 };
                 let is_other = |npc: &&Npc| who.is_none_or(|who| !who.fits(game, npc));
-                let people = game.adults().filter(|npc| is_person(game, npc));
+                let people = everybody.iter().copied();
                 let people: Vec<_> = people.filter(|npc| rule.is_for(game, npc)).collect();
                 let others = match people.iter().filter(|npc| is_other(npc)).count() {
                     0 => continue,
@@ -779,7 +746,7 @@ mod tests {
         let shares = |numbers: &[(&str, u8)], work| {
             split(numbers, work).shares(&[0, 1, 2, 3, 4], |at| names[at])
         };
-        let strong = WORK.iter().find(|work| work.tags.contains(&"guard"));
+        let strong = WORK.iter().find(|work| work.tags.contains(&"fighters"));
         let strong = strong.map(|work| (work, "for their work"));
         let more = |names: &[&str]| split(&[], strong).more(names);
         assert_eq!(
@@ -852,34 +819,42 @@ mod tests {
     fn heavy_armor_counts_before_work_and_that_before_how_somebody_lives() {
         let of = |work: &[&'static str], standing, fights| {
             let found = work_of(&tags(work, standing, fights));
-            found.map(|(at, why)| (WORK[at].tags[0], why))
+            found.map(|(at, why)| (WORK[at].more.concat(), why))
         };
         let [by_work, fights, lives] =
             ["for their work", "for how they fight", "for how they live"];
+        let [strong, lean, learned, rich] = [
+            "athletic",
+            "slimathletic",
+            "slimaverage",
+            "averagecurvyheavy",
+        ];
+        let outdoors = "averageathletic";
         for (work, standing, how, expected) in [
+            // Both are in a group of another kind too.
+            (&["lumberjack"][..], "common", None, Some((strong, by_work))),
+            (&["hunter"], "common", None, Some((lean, by_work))),
+            (&["bandit"], "common", None, Some((outdoors, by_work))),
+            (&["guard"], "common", None, Some((strong, by_work))),
             (
-                &["smith"][..],
+                &["smith"],
                 "common",
                 Some("peaceful"),
-                Some(("smith", by_work)),
+                Some((strong, by_work)),
             ),
-            (
-                &["noble"],
-                "rich",
-                Some("peaceful"),
-                Some(("jarl", by_work)),
-            ),
-            (&["noble"], "rich", Some("heavy"), Some(("smith", fights))),
+            (&["noble"], "rich", Some("peaceful"), Some((rich, by_work))),
+            (&["noble"], "rich", Some("heavy"), Some((strong, fights))),
             (
                 &["scholar", "smith"],
                 "common",
                 None,
-                Some(("mage", by_work)),
+                Some((learned, by_work)),
             ),
-            (&["bard"], "rich", Some("peaceful"), Some(("jarl", lives))),
-            (&[], "common", Some("bow"), Some(("thief", fights))),
+            (&["bard"], "rich", Some("peaceful"), Some((rich, lives))),
+            (&[], "common", Some("bow"), Some((lean, fights))),
             (&["bard"], "common", Some("peaceful"), None),
         ] {
+            let expected = expected.map(|(more, why)| (more.to_owned(), why));
             assert_eq!(
                 of(work, standing, how),
                 expected,

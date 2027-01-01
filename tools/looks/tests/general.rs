@@ -528,6 +528,53 @@ fn a_rule_can_be_for_a_tag() {
     );
 }
 
+/// Ghosts and the like get nothing by chance, and nothing by a rule that does not name them.
+#[test]
+fn ghosts_stay_as_they_are_unless_a_rule_names_them() {
+    let named = |name: &str| [text("FULL", name)];
+    let game = race(children(game()), OLD, "ElderRace", false, PERSON);
+    let game = npc(game, 0xA11, "Hilde", WOMAN, NORD, &named("Hilde"));
+    let game = npc(game, 0xA31, "Shade", WOMAN, NORD, &named("Pale Ghost"));
+    let game = npc(game, 0xA32, "TestCarry", WOMAN, NORD, &named("Carry"));
+    let game = npc(game, 0xB31, "Small", WOMAN, CHILD, &named("Small Ghost"));
+    let setup = Setup::new("ghosts_stay", &[("Skyrim.esm", game.bytes())]);
+    let plan = |rules: Value| setup.plan(&rules).1;
+    let kept = json!("is not like other people, and keeps theirs unless you choose something");
+
+    let everybody = plan(json!({ "rules": [], "everybody": true, "heights": 5 }));
+    assert_ne!(gets(&everybody, "Hilde").0, Value::Null);
+    let (shape, by, _) = gets(&everybody, "Pale Ghost");
+    assert_eq!((shape, by), (Value::Null, kept.clone()));
+    assert!(list(&setup).contains("npc\tA31\t-\n"));
+    let notes = everybody["notes"].to_string();
+    assert!(notes.contains("1 person is not like others"), "{notes}");
+
+    let rule = |who: Value| {
+        plan(
+            json!({ "rules": [{ "name": "Own", "who": who, "presets": ["Slim"] }], "people":
+            { "tags": { "0xA11~Skyrim.esm": { "work": "cook" }, "0xA31~Skyrim.esm": { "work": "cook" } } } }),
+        )
+    };
+    for (who, [hilde, ghost]) in [
+        (json!({ "sex": "female" }), [true, false]),
+        (json!({ "tags": ["cook"] }), [true, false]),
+        (json!({ "tags": ["ghost"] }), [false, true]),
+        (json!({ "npcs": ["Shade"] }), [false, true]),
+        // One of each kind has to fit.
+        (json!({ "tags": ["smith", "cook", "nord"] }), [true, false]),
+        (json!({ "tags": ["ghost", "cook"] }), [false, true]),
+        (json!({ "tags": ["ghost", "smith"] }), [false, false]),
+    ] {
+        let plan = rule(who.clone());
+        let found = ["Hilde", "Pale Ghost"].map(|name| gets(&plan, name).0 == "Slim");
+        assert_eq!(found, [hilde, ghost], "{who}");
+        // A record for a test is nobody, and children are in no list at all.
+        let names = plan["npcs"].to_string();
+        assert!(!names.contains("Carry") && !names.contains("Small"));
+        assert!(!list(&setup).contains("npc\tB31\t"));
+    }
+}
+
 /// By chance, only those who work hard or fight have scars. A choice of the user still counts.
 #[test]
 fn scars_are_for_those_whom_they_suit() {
