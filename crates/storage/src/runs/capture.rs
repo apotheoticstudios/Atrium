@@ -29,6 +29,18 @@ use std::{
 pub(crate) const MADE: &str = "made-";
 /// What the record calls the folder for the output of a profile.
 pub(super) const OUTPUT: &str = "Output";
+/// Tools that make all of their output again, so what the newest does not have is not wanted any
+/// more. Others, such as BodySlide, can make a single file.
+const COMPLETE: [&str; 8] = [
+    "pandora",
+    "fnis",
+    "nemesis",
+    "dyndolod",
+    "texgen",
+    "xlodgen",
+    "pgpatcher",
+    "synthesis",
+];
 
 /// Which files of an event to take.
 #[derive(Clone, Debug, Deserialize)]
@@ -224,7 +236,19 @@ impl Store {
         let output = self.keep_output(event, target, places, &mut progress)?;
         // If Atrium does something else now, they go after the next run.
         if let (Ok(_guard), Ok(run)) = (library::lock(&self.1), self.2.get(event)) {
-            self.replace_made(target, &run.subject, &HashSet::new());
+            let program = run.details.get("program").and_then(|v| v.as_str());
+            let kind = kind_of(program.unwrap_or_default().as_ref());
+            let stay = match kind.is_some_and(|kind| COMPLETE.contains(&kind)) {
+                true => Ok(HashSet::new()),
+                false => self.made_more(target, &run.subject),
+            };
+            match stay {
+                Ok(stay) => self.replace_made(target, &run.subject, &stay),
+                Err(failure) => logs::error(format!(
+                    "Old output of {}: {}",
+                    run.subject, failure.message
+                )),
+            }
         }
         Ok(output)
     }

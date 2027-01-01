@@ -1110,6 +1110,53 @@ fn only_old_output_that_nothing_uses_goes() {
     assert_eq!(stay.map(|id| is_there(&lab, id)), [true; 3]);
 }
 
+/// BodySlide can build a single outfit, and somebody can have emptied the folder for its output.
+#[test]
+fn old_output_stays_while_it_has_more_than_the_new_one() {
+    for (name, program) in [
+        ("BodySlide", "BodySlide x64.exe"),
+        ("TexGen", "TexGenx64.exe"),
+    ] {
+        let mut lab = Lab::new();
+        let tool = lab.world.dir.path().join("Tools").join(program);
+        lab.write(&format!("Tools/{program}"), "tool");
+        let add = LaunchAction::AddTool {};
+        lab.world.store.launcher(None, add, Some(&tool)).unwrap();
+        let folder = format!(
+            "local.library/profiles/default/output/{}_output",
+            name.to_lowercase()
+        );
+        // The files of each version that is there after such a run, from the oldest to the newest.
+        let mut run = |files: &[(&str, &str)]| {
+            let _ = fs::remove_dir_all(lab.world.dir.path().join(&folder));
+            std::thread::sleep(Duration::from_millis(100));
+            let target = target_of(&lab.profile("default"));
+            let store = &lab.world.store;
+            let run = store.begin_run(false, name, &tool, Some(&target), &lab.places);
+            for (path, text) in files {
+                lab.write(&format!("{folder}/meshes/{path}"), text);
+            }
+            let event = lab.finish(run.unwrap(), 0);
+            lab.output(&event, &target);
+            let sql = "SELECT variant_id FROM archives ORDER BY rowid";
+            let mut find = lab.world.store.0.prepare(sql).unwrap();
+            let all = find.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            let all = all.map(|id| lab.paths(&id.unwrap()).len());
+            all.collect::<Vec<_>>()
+        };
+        // TexGen makes everything again.
+        let left: &[usize] = match name {
+            "BodySlide" => &[2, 1],
+            _ => &[1],
+        };
+        assert_eq!(run(&[("a.nif", "1"), ("b.nif", "1")]), [2]);
+        // Each run compares with its own result, so the first one stays and the second one goes.
+        assert_eq!(run(&[("a.nif", "2")]), left, "{name}");
+        assert_eq!(run(&[("a.nif", "3")]), left, "{name}");
+        assert_eq!(run(&[("a.nif", "4"), ("b.nif", "4")]), [2], "{name}");
+    }
+}
+
 /// Such as after a full drive, or when nobody saw how it ended.
 #[test]
 fn a_mod_gets_what_it_lacks_from_the_runs_before() {

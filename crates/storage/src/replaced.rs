@@ -87,6 +87,20 @@ impl Store {
         Ok(tx.commit()?)
     }
 
+    /// The versions of this tool with a file that the one in the profile lacks, such as after somebody
+    /// emptied the folder for its output and then made a part of it again.
+    pub(crate) fn made_more(&self, target: &Target, subject: &str) -> Result<HashSet<String>> {
+        let Some((_, new)) = self.last_made(&read_rows(&self.0, &target.id)?, subject)? else {
+            return Ok(HashSet::new());
+        };
+        let sql = "SELECT DISTINCT variant_id FROM archives JOIN variant_files USING(variant_id)
+             WHERE filename=?1
+             AND path_key NOT IN (SELECT path_key FROM variant_files WHERE variant_id=?2)";
+        let mut find = self.0.prepare(sql)?;
+        let all = find.query_map([made_from(subject), new.variant_id], |r| r.get(0))?;
+        Ok(all.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Removes the replaced versions that nothing uses any more. For callers that hold the library
     /// lock.
     pub(crate) fn remove_replaced(&mut self) {
