@@ -135,6 +135,8 @@ pub struct Addon {
     pub meshes: [String; 2],
     /// Parts of each mesh by name, and the records with other textures for them.
     pub(crate) recoloured: [Vec<(String, Id)>; 2],
+    /// A mod has a mesh of its own for women, and for men only one that is in the game anyway.
+    pub(crate) borrows: bool,
 }
 
 impl Addon {
@@ -303,6 +305,8 @@ pub fn record(
                 races,
                 meshes,
                 recoloured: [recoloured(*b"MO2S"), recoloured(*b"MO3S")],
+                // `Game::look_who_borrows` says it.
+                borrows: false,
             })
         }
         b"LCTN" => {

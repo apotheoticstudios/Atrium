@@ -817,6 +817,177 @@ fn nobody_gets_invisible_things() {
     assert_eq!(given("dummy", &hidden, for_all("*", &[])).0, [""; 0]);
 }
 
+/// A mod that has a mesh of its own for women, and for men the one of the game.
+#[test]
+fn men_get_nothing_that_is_made_for_women() {
+    let her = |made: Made, id, name, slots: u32, men: &str| {
+        let worn = field("BOD2", &[slots, 2].map(u32::to_le_bytes).concat());
+        let meshes = [
+            link("RNAM", NORD),
+            text("MOD2", men),
+            text("MOD3", "her.nif"),
+        ];
+        made.record("ARMA", id + 0x100, "", &meshes).record(
+            "ARMO",
+            id,
+            name,
+            &[text("FULL", name), worn, link("MODL", id + 0x100)],
+        )
+    };
+    let world = |body, boots| {
+        let ann = [
+            base(1, 0),
+            link("RNAM", NORD),
+            link("DOFT", SIMPLE_NOW + 0x10),
+        ];
+        let game = town().record("NPC_", 0x980, "Ann", &ann);
+        let mod_ = Made::new(0, &["Skyrim.esm"]);
+        let mod_ = her(mod_, 0x0100_0800, "BrownTunic", 0x4, body);
+        let mod_ = her(mod_, 0x0100_0801, "BrownBoots", 0x80, boots);
+        let items = [0x0100_0800_u32, 0x0100_0801].map(u32::to_le_bytes);
+        let items = [field("INAM", &items.concat())];
+        (game, mod_.record("OTFT", 0x0100_0A00, "BrownSet", &items))
+    };
+    let folder = |test: &str, (game, mod_): (Made, Made)| {
+        let folder = Folder::new(&format!("suits-{test}"));
+        folder.plugins(&[("Skyrim.esm", game.bytes()), ("New.esp", mod_.bytes())]);
+        folder
+    };
+    let who = |folder: &Folder, rules: &Value| {
+        texts(&planned(folder, rules)["npcs"], |npc| {
+            npc["editor_id"].as_str().unwrap().to_owned()
+        })
+    };
+    let hers = folder("hers", world("Smock.nif", "Smock.nif"));
+    let pieces = ["0x800~New.esp", "0x801~New.esp"];
+    let uniform =
+        json!({"name": "U", "who": {}, "mods": ["*"], "kinds": ["simple"], "uniform": true});
+    for rules in [
+        json!({"rules": [], "general": {"others": true}}),
+        json!({"rules": [], "general": {"men": {"simple": 100}, "women": {"simple": 100}}}),
+        for_all("*", &[]),
+        for_all("*", &["simple"]),
+        for_all("New.esp", &["simple"]),
+        json!({"rules": [uniform]}),
+        // Also for who picks exactly this, as with clothes that have nothing for men.
+        json!({"rules": [{"name": "A", "who": {}, "outfits": ["BrownSet"]}]}),
+        json!({"rules": [{"name": "A", "who": {}, "combine": pieces}]}),
+        json!({"rules": [{"name": "A", "who": {}, "pieces": pieces}]}),
+    ] {
+        assert_eq!(who(&hers, &rules), ["Ann"], "{rules}");
+    }
+    let only_women = |folder: &Folder| {
+        let mut program = Command::new(env!("CARGO_BIN_EXE_atrium-clothing"));
+        program.arg("choices").arg(folder.data()).arg(folder.list());
+        let choices: Value = serde_json::from_slice(&program.output().unwrap().stdout).unwrap();
+        let mods = choices["mods"].as_array().unwrap().iter();
+        mods.map(|one| one["only_women"] == true)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(only_women(&hers), [false, true]);
+
+    // With a body for men, the boots of the game are fine.
+    let both = folder("both", world("his.nif", "Smock.nif"));
+    let named = json!({"rules": [{"name": "A", "who": {}, "outfits": ["BrownSet"]}]});
+    assert_eq!(who(&both, &named).len(), 9);
+    assert_eq!(only_women(&both), [false, false]);
+}
+
+/// Bob and others, with the work and the standing that the user says.
+fn with_work(all: &[(&str, &str, Option<&str>)], rules: Value) -> (Made, Value) {
+    let (mut world, mut rules, mut said) = (town(), rules, json!({}));
+    for ((name, work, standing), id) in all.iter().zip(0x980..) {
+        world = world.npc(id, name, NORD, &[link("DOFT", SIMPLE_NOW + 0x10)]);
+        said[format!("{id:#X}~Skyrim.esm").replace("0X", "0x")] =
+            json!({"work": work, "standing": standing});
+    }
+    rules["people"] = json!({"tags": said});
+    (world, rules)
+}
+
+/// Who of those with such a name gets which pieces of this mod.
+fn of_work(test: &str, wears: &[Wear], all: &[(&str, &str, Option<&str>)], rules: Value) -> String {
+    let (world, rules) = with_work(all, rules);
+    let new = clothes(Made::new(0, &["Skyrim.esm"]), 0x0100_0800, NORD, wears);
+    let folder = Folder::new(&format!("suits-{test}"));
+    folder.plugins(&[("Skyrim.esm", world.bytes()), ("New.esp", new.bytes())]);
+    let plan = planned(&folder, &rules);
+    let found = texts(&plan["npcs"], |npc| {
+        let look = &plan["looks"][npc["gets"]["id"].as_str().unwrap()];
+        let pieces = texts(look, |piece| piece["name"].as_str().unwrap().to_owned());
+        format!(
+            "{} {}",
+            npc["editor_id"].as_str().unwrap(),
+            pieces.join(" ")
+        )
+    });
+    let is_one = |one: &&String| {
+        all.iter()
+            .any(|(name, ..)| one.starts_with(&format!("{name} ")))
+    };
+    found
+        .iter()
+        .filter(is_one)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[test]
+fn nobody_with_hard_work_wears_fine_clothes() {
+    let all = [
+        ("Farmer", "farmer", None),
+        ("Miner", "miner", None),
+        ("Servant", "servant", None),
+        ("Beggar", "beggar", Some("poor")),
+        ("Captive", "prisoner", Some("poor")),
+        ("Guard", "guard", None),
+        ("Refugee", "none", Some("poor")),
+        ("Idle", "none", None),
+        ("Seller", "merchant", None),
+        ("Host", "innkeeper", None),
+        ("Singer", "bard", None),
+        ("Lord", "noble", None),
+        ("Owner", "farmer", Some("rich")),
+    ];
+    let suited = ["Idle", "Seller", "Host", "Singer", "Lord", "Owner"];
+    let wears = |name: &str| suited.map(|who| format!("{who} {name}")).join(", ");
+    let skimpy: [Wear; 1] = [("SkimpyFineTunic", 0x4, 2, 0)];
+    let fine: [Wear; 1] = [("FineTunic", 0x4, 2, 0)];
+    // The share is a wish: whom it does not suit keeps what they have.
+    let share = |kind: &str| json!({"rules": [], "general": {"men": {kind: 100}}});
+    let got = of_work("fine-skimpy", &skimpy, &all, share("skimpy"));
+    assert_eq!(got, wears("SkimpyFineTunic"));
+    let got = of_work("fine-share", &fine, &all, share("fine"));
+    assert_eq!(got, wears("FineTunic"));
+    let got = of_work("fine-mixed", &skimpy, &all, for_all("*", &["skimpy"]));
+    assert_eq!(got, wears("SkimpyFineTunic"));
+    // Whoever wants fine clothes for these people says so.
+    let got = of_work("fine-asked", &fine, &all, for_all("*", &["fine"]));
+    assert_eq!(got.matches("FineTunic").count(), all.len());
+}
+
+#[test]
+fn clothes_of_the_own_work_come_before_the_shares() {
+    let wears: [Wear; 3] = [
+        ("SkimpyFineTunic", 0x4, 2, 0),
+        ("SkimpyTunic", 0x4, 2, 0),
+        ("ChefTunic", 0x4, 2, 0),
+    ];
+    let all = [("Chef", "cook", None), ("Seller", "merchant", None)];
+    let general =
+        |others| json!({"rules": [], "general": {"men": {"skimpy": 100}, "others": others}});
+    let got = of_work("work-first", &wears, &all, general(true));
+    assert_eq!(got, "Chef ChefTunic, Seller SkimpyTunic");
+    // Without new clothes for the others, they keep those of the game.
+    let got = of_work("work-keeps", &wears, &all, general(false));
+    assert_eq!(got, "Seller SkimpyTunic");
+    // With skimpy ones for the same work, the share is right.
+    let both = [wears[1], ("SkimpyChefTunic", 0x4, 2, 0), wears[2]];
+    let got = of_work("work-both", &both, &all, general(true));
+    assert_eq!(got, "Chef SkimpyChefTunic, Seller SkimpyTunic");
+}
+
 #[test]
 fn each_type_says_whom_it_is_for() {
     let choices = run("for", town(), "choices", None).unwrap();

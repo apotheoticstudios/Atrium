@@ -134,6 +134,7 @@ impl Game {
     fn load(data: &Data, plugins_txt: &Path, everything: bool) -> io::Result<Self> {
         let active = order::active(data, plugins_txt)?;
         let mut game = Self::default();
+        let mut of_game = HashSet::new();
         let (mut full, mut light) = (0, 0);
         for plugin in &active {
             let is_light = plugin.header.as_ref().is_some_and(|h| h.light);
@@ -169,6 +170,7 @@ impl Game {
             own.missing = missing;
             own.masters = header.masters;
             let resolve = game.resolve(index);
+            let is_of_game = game.is_of_game(index);
             let mut damaged = 0;
             let strings = header.localized.then(|| Strings::read(&plugin.name, data));
             let mut file = File::open(&plugin.path)?;
@@ -220,6 +222,9 @@ impl Game {
                     if let Some(Record::Place(place)) = &read {
                         game.homes_of.extend(place.people.iter().copied());
                     }
+                    if let Some(Record::Addon(addon)) = read.as_ref().filter(|_| is_of_game) {
+                        of_game.extend(addon.meshes.iter().map(|mesh| below_meshes(mesh)));
+                    }
                     if raw.hidden {
                         game.hidden.insert(id);
                     } else {
@@ -232,6 +237,7 @@ impl Game {
             game.plugins[index].damaged = damaged;
         }
         game.forget_doubtful();
+        game.look_who_borrows(&of_game);
         let npcs = game.changed.keys().copied();
         game.npcs = npcs.filter(|id| *id != PLAYER).collect();
         game.npcs.sort();
@@ -267,6 +273,38 @@ impl Game {
             game.name(&name, id);
         }
         Ok(game)
+    }
+
+    /// If this is one of the files of the game itself.
+    fn is_of_game(&self, index: usize) -> bool {
+        let name = &self.plugins[index].name;
+        order::OFFICIAL
+            .iter()
+            .any(|one| one.eq_ignore_ascii_case(name))
+    }
+
+    /// Whoever changes something of the game itself, such as a mod with a better look for it,
+    /// borrows nothing. `of_game` has all meshes that the files of the game name.
+    fn look_who_borrows(&mut self, of_game: &HashSet<String>) {
+        let is_known = |mesh: &str| of_game.contains(&below_meshes(mesh));
+        let borrows = |(id, record): (&Id, &Option<Record>)| match record {
+            Some(Record::Addon(Addon { meshes, .. })) => {
+                let [men, women] = meshes;
+                let all = [men, women].iter().all(|mesh| !mesh.is_empty());
+                (all && is_known(men) && !is_known(women)).then_some(*id)
+            }
+            _ => None,
+        };
+        let those: Vec<_> = self.records.iter().filter_map(borrows).collect();
+        for id in those {
+            let home = self.home(id).map(|home| home.start);
+            let home = self.plugins.iter().position(|one| Some(one.start) == home);
+            if home.is_some_and(|index| !self.is_of_game(index))
+                && let Some(Some(Record::Addon(addon))) = self.records.get_mut(&id)
+            {
+                addon.borrows = true;
+            }
+        }
     }
 
     /// Makes the ID of the game from that in the file of this plugin.
@@ -545,8 +583,17 @@ impl Game {
 
     /// If men would have a hole there, because only women have a mesh of this piece. The other way
     /// round the game takes the one for men.
-    pub fn only_for_women(&self, race: &Race, armor: &Armor) -> bool {
+    pub fn leaves_a_hole(&self, race: &Race, armor: &Armor) -> bool {
         self.meshes(race, armor, false).is_empty() && !self.meshes(race, armor, true).is_empty()
+    }
+
+    /// The same, or men would only see something of the game itself there, and nothing of the mod
+    /// that this piece is from.
+    pub fn only_for_women(&self, race: &Race, armor: &Armor) -> bool {
+        let mut men = self
+            .addons(race, armor)
+            .filter(|one| !one.meshes[0].is_empty());
+        men.all(|addon| addon.borrows) && !self.meshes(race, armor, true).is_empty()
     }
 
     /// The NPCs that a part of an adult really comes from. Several if the game picks one of a

@@ -58,10 +58,25 @@ const fn best(style: &'static str, first: &'static [&'static str]) -> Made {
 
 /// The place of armor that looks as good as what dragons and Daedra leave behind.
 const STRONG: usize = 0;
+/// Fine clothes that no style says more about, such as those for a party.
+pub const FINE: usize = 1;
+/// Nobody with one of these as their main work wears them, and nobody who has little, if they are not
+/// well off.
+const NOT_FINE: [&str; 7] = [
+    "hard-workers",
+    "outdoors",
+    "servant",
+    "cook",
+    "fighters",
+    "thalmor",
+    "outlaws",
+];
 /// All others are for everybody. What has the name of a town, an army or a guild belongs to those,
 /// see `OWNERS`.
 const MADE: &[Made] = &[
     only("", &["jarl", "housecarl", "leader"], &[]),
+    // `Suits::new` says for whom.
+    only("", &[], &[]),
     // Clothes of a work.
     work("cook", &["cook"]),
     work("smith", &["smith"]),
@@ -231,9 +246,14 @@ impl Suits {
             let all = MADE.iter().enumerate().filter(|(_, made)| test(made));
             all.fold(0, |bits, (at, _)| bits | 1 << at)
         };
+        let main = tags.work.first();
+        let is_other =
+            main.is_some_and(|main| NOT_FINE.iter().any(|one| tags::means(one, main.id)));
+        let is_fine = tags.has("well-off") || !(is_other || tags.has("needy"));
         Self {
             first: bits(&|made| made.first.iter().any(&has)),
-            others: bits(&|made| made.others.is_none_or(|all| all.iter().any(&has))),
+            others: bits(&|made| made.others.is_none_or(|all| all.iter().any(&has)))
+                | u64::from(is_fine) << FINE,
         }
     }
 
@@ -265,11 +285,13 @@ pub fn place_in(rule: &Rule, kinds: &Kinds, thing: Id) -> Option<usize> {
     }
     let tag = kinds.tag(thing)?;
     let own = tag.kind.ok()?;
+    let share = rule.auto.share.map(|(_, kind)| kind);
     let is_asked_for = |kind: &Kind| {
         kind.style.is_some() && kind.takes(own)
             || tag.suits == Some(STRONG) && kind.main == Some(Main::Strong)
+            // A share of everybody does not say who.
+            || tag.suits == Some(FINE) && kind.main == Some(Main::Fine) && share.is_none()
     };
-    let share = rule.auto.share.map(|(_, kind)| kind);
     let mut asked = rule.kinds.iter().chain(&share);
     tag.suits.filter(|_| !asked.any(is_asked_for))
 }
@@ -335,7 +357,7 @@ mod tests {
     #[test]
     fn the_list_names_what_there_is() {
         assert!(MADE.len() <= 64, "one bit for each");
-        for made in &MADE[1..] {
+        for made in &MADE[2..] {
             let is_there = STYLES.iter().any(|style| style.id == made.style);
             assert!(is_there, "{}", made.style);
             let all = made.first.iter().chain(made.others.unwrap_or_default());

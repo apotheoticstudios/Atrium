@@ -535,6 +535,10 @@ impl Kinds {
         let by_name = chosen.is_none_or(|kind| kind.style.is_none());
         let work = names.iter().find_map(|words| work_of(words));
         let suits = suits_of(kind, is_strong && by_name, work.filter(|_| by_name));
+        let is_fine = armor.slots & BODY != 0
+            && kind.is_ok_and(|kind| kind.main == Some(Main::Fine))
+            && !suits.is_some_and(suits::is_only_for_some);
+        let suits = if is_fine { Some(suits::FINE) } else { suits };
         let words = names.into_iter().next().unwrap_or_default();
         Tag {
             suits,
@@ -644,7 +648,7 @@ impl Kinds {
         let suits = tags.iter().filter_map(|tag| tag.suits);
         let suits = suits.chain(suits_of(kind, false, work_of(&name)));
         Tag {
-            suits: suits.min_by_key(|at| !suits::is_only_for_some(*at)),
+            suits: suits.min_by_key(|at| (!suits::is_only_for_some(*at), *at == suits::FINE)),
             kind,
             owner: owner.or_else(|| owner_of(&name, class < 2)),
             words: name,

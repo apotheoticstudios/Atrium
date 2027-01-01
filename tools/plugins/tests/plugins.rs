@@ -519,6 +519,59 @@ fn knows_which_races_a_piece_is_for() {
     assert!(!wears("NordRace", "Ghost"));
 }
 
+/// A mod that has a mesh of its own for women, and for men one of the game.
+#[test]
+fn knows_what_is_only_made_for_women() {
+    let piece = |made: Made, id, name, [men, women]: [&str; 2]| {
+        let models = [("MOD2", men), ("MOD3", women)];
+        let models = models.iter().filter(|(_, path)| !path.is_empty());
+        let models = models.map(|(kind, path)| text(kind, path));
+        let fields: Vec<_> = [link("RNAM", NORD)].into_iter().chain(models).collect();
+        made.record("ARMA", id + 0x100, "", &fields).record(
+            "ARMO",
+            id,
+            name,
+            &[link("MODL", id + 0x100)],
+        )
+    };
+    let (old, robe) = (["armor\\Old_1.nif", "armor\\OldF_1.nif"], ["Robe.nif"; 2]);
+    let game = piece(skyrim(), 0xA00, "Old", old);
+    let game = piece(game, 0xA01, "Robe", robe);
+    // The files of the game itself may do it.
+    let game = piece(game, 0xA02, "Mixed", [old[0], "armor\\New.nif"]);
+    let own = |id: u32| 0x0100_0000 | id;
+    let all = [
+        ("Dress", [old[0], "my\\Dress.nif"]),
+        // The same file, written in another way.
+        ("Gown", ["Meshes/Armor/old_1.NIF", "my\\Gown.nif"]),
+        ("Top", ["", "my\\Top.nif"]),
+        ("Suit", ["my\\Suit.nif", "my\\SuitF.nif"]),
+        ("Copy", old),
+        ("Cap", [old[0], ""]),
+    ];
+    let mod_ = all.into_iter().zip(0x800..);
+    let mod_ = mod_.fold(addon(), |made, ((name, meshes), id)| {
+        piece(made, own(id), name, meshes)
+    });
+    // A mod with a better look for something of the game.
+    let mod_ = piece(mod_, 0xA00, "Old", [old[0], "my\\Better.nif"]);
+    let folder = Folder::new("plugins-for-women");
+    folder.plugins(&[("Skyrim.esm", game.bytes()), ("Mod.esp", mod_.bytes())]);
+    let game = folder.game().unwrap();
+    let nord = game.race(game.find("NordRace").unwrap()).unwrap();
+    let those = |test: &dyn Fn(&atrium_plugins::Armor) -> bool| {
+        let all = game.armors().filter(|armor| test(armor));
+        let mut all: Vec<_> = all.map(|armor| armor.editor_id.clone()).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(
+        those(&|armor| game.only_for_women(nord, armor)),
+        ["Dress", "Gown", "Top"]
+    );
+    assert_eq!(those(&|armor| game.leaves_a_hole(nord, armor)), ["Top"]);
+}
+
 #[test]
 fn knows_the_meshes_of_a_piece() {
     let mesh = |made: Made, id, races: &[Vec<u8>], models: &[(&str, &str)]| {

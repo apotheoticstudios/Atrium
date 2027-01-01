@@ -257,11 +257,25 @@ impl Everybody<'_> {
                 open.iter()
                     .map(|o| (o.seen.person.npc.id, (female, o.whose))),
             );
+            // Whoever can have the clothes of their own work gets no others.
+            let work = open
+                .iter()
+                .map(|one| (one.whose, self.of_work(one, &mut able)));
+            let work: HashMap<_, _> = work.filter_map(|(id, same)| Some((id, same?))).collect();
+            let can = |kind: Kind, one: &One, able: &mut Able| {
+                self.what(kind, one, able).is_some_and(|what| {
+                    let style = kind.style.and_then(suits::place_of);
+                    !work.contains_key(&one.whose)
+                        || what.owner.is_some()
+                        || one.suits.rank(style) == Rank::Work
+                        || able.rank(self, what, one) == Some(Rank::Work)
+                })
+            };
             for (kind, share) in kinds.iter().filter(|(kind, _)| kind.is_for_body()) {
                 let mut those: Vec<_> = open
                     .iter()
                     .copied()
-                    .filter(|one| self.what(**kind, one, &mut able).is_some())
+                    .filter(|one| can(**kind, one, &mut able))
                     .collect();
                 those.sort_by_cached_key(|one| {
                     (distance(**kind, one), by_chance(&one.id, &kind.to_string()))
@@ -280,7 +294,7 @@ impl Everybody<'_> {
                     let mut short = Short::default();
                     let mut counted = HashSet::new();
                     for one in &open {
-                        let has_one = self.what(**kind, one, &mut able).is_some();
+                        let has_one = can(**kind, one, &mut able);
                         if !has_one && counted.insert(one.whose) {
                             let work = one.tags.work.first().and_then(|tag| suits::several(tag.id));
                             let who = work.unwrap_or_else(|| "people without a job".into());
@@ -315,12 +329,15 @@ impl Everybody<'_> {
             let (mut bare, mut short) = (HashSet::new(), HashSet::new());
             for one in open {
                 let what = self.what(Kind::of(one.now), one, &mut able);
+                let is_made = what.is_some_and(|what| what.owner.is_some());
+                let work = work.get(&one.whose).filter(|_| !is_made);
+                let what = work.copied().or(what);
                 // They have clothes of the game on.
                 if let Some(what) = what.filter(|what| !what.of_game) {
                     // Without a slider, so its own counter goes up.
                     let same = Same {
                         kind: Kind::default(),
-                        now: what.now.or(Some(one.now)),
+                        now: what.now.or(what.kind.main),
                         ..what
                     };
                     let ids = chosen.entry((female, same)).or_default();
@@ -445,6 +462,8 @@ impl Everybody<'_> {
             _ => vec![kind],
         };
         rule.auto.owner = same.owner;
+        // For women or men is not known here.
+        rule.auto.share = Some((false, kind));
         rule
     }
 
@@ -473,22 +492,18 @@ impl Everybody<'_> {
 
     /// New clothes of the type that this one wears.
     fn new_of(&self, one: &One) -> Same {
-        Same {
-            kind: Kind::of(one.now),
-            now: None,
-            owner: None,
-            of_game: false,
-        }
+        new(one.now)
+    }
+
+    /// The clothes of their work, if a mod has some. Those of the type that they wear now first.
+    fn of_work(&self, one: &One, able: &mut Able) -> Option<Same> {
+        let mut all = [one.now].into_iter().chain(CLOTHES).map(new);
+        all.find(|same| !one.is_special && able.rank(self, *same, one) == Some(Rank::Work))
     }
 
     /// If the mods have clothes, but none of any type that this one can wear.
     fn has_nothing(&self, one: &One, able: &mut Able) -> bool {
-        let all = CLOTHES.map(|main| Same {
-            kind: Kind::of(main),
-            now: None,
-            owner: None,
-            of_game: false,
-        });
+        let all = CLOTHES.map(new);
         !all.iter()
             .any(|same| able.is_able(self, *same, one).is_some())
             && all.iter().any(|same| !able.bodies[same].is_empty())
@@ -518,6 +533,16 @@ impl Everybody<'_> {
         rule.auto.share = Some((female, kind));
         rule.auto.top = Some(share);
         rule
+    }
+}
+
+/// What the mods have of a type.
+fn new(main: Main) -> Same {
+    Same {
+        kind: Kind::of(main),
+        now: None,
+        owner: None,
+        of_game: false,
     }
 }
 
@@ -570,12 +595,17 @@ fn distance(kind: Kind, one: &One) -> usize {
 #[derive(Default)]
 struct Able {
     bodies: HashMap<Same, Vec<Id>>,
-    known: HashMap<(Same, Vec<Id>, Fits, Suits), Option<bool>>,
+    known: HashMap<(Same, Vec<Id>, Fits, Suits), Option<Rank>>,
 }
 
 impl Able {
     /// `Some(false)` if none of what they can wear suits them.
     fn is_able(&mut self, all: &Everybody, same: Same, one: &One) -> Option<bool> {
+        self.rank(all, same, one).map(|rank| rank < Rank::Not)
+    }
+
+    /// How well the best of it suits them.
+    fn rank(&mut self, all: &Everybody, same: Same, one: &One) -> Option<Rank> {
         let person = &one.seen.person;
         let races = person.races(all.game).iter().map(|race| race.id).collect();
         let key = (same, races, person.is_female(), one.suits);
@@ -592,14 +622,10 @@ impl Able {
         });
         let looks: Vec<_> = rules::looks(all.game, person).collect();
         let can = |id: &Id| looks.iter().all(|look| wearable(all.game, *look, *id));
-        let can: Vec<_> = bodies
-            .iter()
-            .filter(|id| !looks.is_empty() && can(id))
-            .collect();
+        let can = bodies.iter().filter(|id| !looks.is_empty() && can(id));
         let about = (all.game, &rule, all.kinds);
-        let suits = |id: &&Id| suits::rank(about, one.suits, **id) < Rank::Not;
-        let is_able = (!can.is_empty()).then(|| can.iter().any(suits));
-        self.known.insert(key, is_able);
-        is_able
+        let best = can.map(|id| suits::rank(about, one.suits, *id)).min();
+        self.known.insert(key, best);
+        best
     }
 }

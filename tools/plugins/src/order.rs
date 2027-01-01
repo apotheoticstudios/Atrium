@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf, absolute};
 
-const OFFICIAL: [&str; 5] = [
+pub const OFFICIAL: [&str; 5] = [
     "Skyrim.esm",
     "Update.esm",
     "Dawnguard.esm",

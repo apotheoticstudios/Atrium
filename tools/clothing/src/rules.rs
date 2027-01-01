@@ -1,5 +1,5 @@
 //! The rules of the user, and who wears what because of them.
-use crate::combine::{Made, SHIELD};
+use crate::combine::{BODY, Made, SHIELD};
 use crate::covers::Bare;
 use crate::everyone::Auto;
 use crate::fit::{Fit, Meshes};
@@ -782,7 +782,6 @@ pub fn armors<'a>(game: &'a Game, outfit: &Outfit) -> impl Iterator<Item = &'a A
 
 /// If no piece is for the body.
 fn is_bare(game: &Game, outfit: &Outfit) -> bool {
-    const BODY: u32 = 0x4;
     armors(game, outfit).all(|armor| armor.slots & BODY == 0)
 }
 
@@ -1241,18 +1240,21 @@ fn can_wear(game: &Game, races: &[&Race], thing: Id) -> Fits {
     }
 }
 
-/// If a piece only has a mesh for women. A man would be invisible there. Of an outfit only what
-/// hides skin counts, because the rest is just not there.
+/// If a piece is only made for women. A man would be invisible there, or wear something of the game
+/// instead. Of an outfit only what hides skin counts, because the rest is just not there, and boots
+/// of the game go well with clothes that are made for him.
 fn has_a_hole(game: &Game, race: &Race, thing: Id) -> bool {
     // Head, hair, body, hands and feet.
     const SKIN: u32 = 0x8F;
-    let (items, hides) = match game.outfit(thing) {
-        Some(outfit) => (&outfit.items, SKIN),
-        None => (&vec![thing], u32::MAX),
+    let Some(outfit) = game.outfit(thing) else {
+        let armor = game.armor(thing);
+        return armor.is_some_and(|armor| game.only_for_women(race, armor));
     };
-    let armors = items.iter().filter_map(|id| game.armor(*id));
-    let mut armors = armors.filter(|armor| armor.slots & hides != 0);
-    armors.any(|armor| game.only_for_women(race, armor))
+    let mut armors = outfit.items.iter().filter_map(|id| game.armor(*id));
+    armors.any(|armor| match armor.slots & BODY {
+        0 => armor.slots & SKIN != 0 && game.leaves_a_hole(race, armor),
+        _ => game.only_for_women(race, armor),
+    })
 }
 
 /// If people of this race and sex can put it on.

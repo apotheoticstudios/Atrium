@@ -364,6 +364,7 @@ fn able<'a>(game: &'a Game, rule: &Found, wearers: &Wearers, suits: Suits) -> Ab
             let race = game.race(*race);
             race.is_some_and(|race| {
                 !game.meshes(race, armor, *female).is_empty()
+                    && (*female || !game.only_for_women(race, armor))
                     && !game.lacks_mesh(race, armor, *female)
             })
         })
@@ -380,7 +381,9 @@ fn able<'a>(game: &'a Game, rule: &Found, wearers: &Wearers, suits: Suits) -> Ab
     let is_bare = |((fit, _), _): &((Fit, String), &Armor)| *fit == Fit::Bare;
     let (bare, pieces): (Vec<_>, Vec<_>) = pieces.partition(is_bare);
     let (body, parts): (Vec<_>, Vec<_>) = pieces.into_iter().partition(|(_, armor)| is_body(armor));
-    let is_made = !bare.is_empty() || !body.is_empty();
+    // The same if a type only has clothes that these cannot wear.
+    let mut all = rule.combine.iter().filter_map(|id| game.armor(*id));
+    let is_made = !bare.is_empty() || !body.is_empty() || rule.rule.by_kind && all.any(is_body);
     let best = |things| rule.best_for(game, suits, things, |(_, armor): &(_, &Armor)| armor.id);
     let mut pieces = best(body);
     let about = (game, rule.rule, rule.kinds);
