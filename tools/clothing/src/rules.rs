@@ -332,7 +332,7 @@ pub struct Ours {
 
 /// A rule with IDs.
 pub struct Found<'a> {
-    outfits: Vec<Id>,
+    pub outfits: Vec<Id>,
     /// The pieces that outfits are made of.
     pub combine: Vec<Id>,
     /// Those of them that somebody picked by hand.

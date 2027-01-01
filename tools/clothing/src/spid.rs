@@ -478,7 +478,21 @@ pub fn changes(
     let old = given([&old[0], old.get(1).map_or("", |text| text)]);
     let now = given(now);
     let all: BTreeSet<_> = old.keys().chain(now.keys()).collect();
-    let all = all.into_iter().filter(|id| old.get(*id) != now.get(*id));
+    // Another outfit of the same pieces looks the same.
+    let looks = |all: Option<&BTreeSet<(_, _, &str)>>| -> BTreeSet<_> {
+        let look = |(what, chance, thing): &(&str, &str, &str)| {
+            let outfit = find(game, thing).and_then(|id| game.outfit(id));
+            let mut items = outfit.map_or(Vec::new(), |outfit| outfit.items.clone());
+            items.sort();
+            let other = items.is_empty().then(|| thing.to_string());
+            (what.to_string(), chance.to_string(), items, other)
+        };
+        all.into_iter().flatten().map(look).collect()
+    };
+    let all = all.into_iter().filter(|id| {
+        let (old, now) = (old.get(*id), now.get(*id));
+        old != now && looks(old) != looks(now)
+    });
     let had = |id: &str| {
         let mut all = old.get(id)?.iter();
         let (.., thing) = all.find(|(what, chance, _)| *what == "Outfit" && chance.is_empty())?;

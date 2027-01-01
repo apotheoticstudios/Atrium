@@ -4471,7 +4471,8 @@ fn nobody_gets_what_is_one_of_a_kind() {
             .join(" ")
     };
     assert_eq!(gets(json!({})), "Common");
-    assert!(gets(json!({"Artifact": "heavy"})).contains("Artifact"));
+    // The mod has an outfit of just this piece, so we make no second one.
+    assert_eq!(gets(json!({"Artifact": "heavy"})), "Common Hero");
     let all = gets(json!({"New.esp": "heavy"}));
     assert!(all.contains("Trophy") && all.contains("Crown"), "{all}");
     let mods = run(&folder, "choices", None).unwrap()["mods"].clone();
@@ -5868,12 +5869,17 @@ fn a_crowd_keeps_its_clothes_after_the_next_save() {
 
 #[test]
 fn it_says_who_changes_and_gives_one_person_something_else() {
-    let mut world = town();
-    for id in 0..5 {
-        world = world.man(0x2000 + id, &format!("Smith{id}"), BANDITS);
-        world = outfit(world, 0x840 + id, &format!("New{id}"), &[0x832]);
-    }
     let new = ["New0", "New1", "New2", "New3", "New4"];
+    let coats = ["Coat0", "Coat1", "Coat2", "Coat3", "Coat4"];
+    let mut world = clothes(
+        town(),
+        0,
+        &coats.map(|name| (name, 0x4, NO_ARMOUR, 0, 5, 0)),
+    );
+    for (id, name) in (0..).zip(new) {
+        world = world.man(0x2000 + id, &format!("Smith{id}"), BANDITS);
+        world = outfit(world, 0x840 + id, name, &[0xC00 + id]);
+    }
     let folder = folder("turns", world);
     let outfits = json!({"rules": [rule("All", json!({"factions": ["BanditFaction"]}), &new)]});
     let with = |turns: Value| {
@@ -5894,6 +5900,15 @@ fn it_says_who_changes_and_gives_one_person_something_else() {
         fs::write(folder.data().join(name), format!("; Ours\n{text}")).unwrap();
     }
     assert_eq!(write(&folder, outfits.clone()).0["changes"], json!({}));
+
+    // Who picks the piece that somebody has on already changes nothing.
+    let mut picked = outfits.clone();
+    let piece = old["gets"]["name"].as_str().unwrap().replace("New", "0xC0") + "~Skyrim.esm";
+    let who = json!({"name": "Smith1", "who": {"npcs": [id]}, "outfits": [piece]});
+    picked["rules"].as_array_mut().unwrap().insert(0, who);
+    let plan = write(&folder, picked).0;
+    assert_ne!(one(&plan, id)["gets"]["id"], old["gets"]["id"]);
+    assert_eq!(plan["changes"], json!({}));
 
     // Each turn is another one, and nobody else changes.
     let mut seen = vec![old["gets"]["name"].clone()];

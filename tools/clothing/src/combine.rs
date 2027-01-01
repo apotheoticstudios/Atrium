@@ -213,6 +213,14 @@ pub fn make(
     });
     let able: HashMap<_, _> = groups.into_iter().zip(able).collect();
     let colours = strong_colours((game, &found), data, &able, &keys, seen)?;
+    // A mod can have an outfit of the same pieces already. Then a second one would only look new.
+    let mut there = HashMap::new();
+    for rule in keys.iter().map(|key| key.0).collect::<BTreeSet<_>>() {
+        for outfit in &found[rule].outfits {
+            let items = game.outfit(*outfit).map(|outfit| &*outfit.items);
+            there.extend(items.map(|items| ((rule, in_order(items)), *outfit)));
+        }
+    }
     let (mut looks, mut wanted) = (Vec::new(), BTreeSet::new());
     for fewer in FEWER {
         let task = |(rule, look, choice, wearers, own, wish): &'_ Key| {
@@ -235,8 +243,17 @@ pub fn make(
             combine(game, able, &colours, *look, wearers, *own, rule)
         });
         let made: HashMap<_, _> = tasks.into_iter().zip(made).collect();
-        looks = keys.iter().map(|key| made[&task(key)].clone()).collect();
-        wanted = looks.iter().flatten().cloned().collect();
+        let look = |key| {
+            let look = made[&task(key)].as_ref()?;
+            let old = there.get(&(key.0, in_order(look)));
+            Some(old.copied().ok_or_else(|| look.clone()))
+        };
+        looks = keys.iter().map(look).collect();
+        let new = looks
+            .iter()
+            .flatten()
+            .filter_map(|look| look.as_ref().err());
+        wanted = new.cloned().collect();
         if wanted.len() <= ROOM {
             break;
         }
@@ -247,7 +264,10 @@ pub fn make(
     let left_out = game.make_outfits(PLUGIN, &wanted);
     let made = game.outfits().filter(|outfit| is_ours(game, outfit.id));
     let made: HashMap<_, _> = made.map(|outfit| (&outfit.items, outfit.id)).collect();
-    let ids = looks.iter().map(|look| made.get(look.as_ref()?).copied());
+    let ids = looks.iter().map(|look| match look.as_ref()? {
+        Ok(old) => Some(*old),
+        Err(new) => made.get(new).copied(),
+    });
     let made = keys.into_iter().zip(ids);
     Ok(Made {
         outfits: made.filter_map(|(key, id)| Some((key, id?))).collect(),
@@ -302,6 +322,12 @@ fn strong_colours(
         }
     }
     Ok(strong)
+}
+
+fn in_order(items: &[Id]) -> Vec<Id> {
+    let mut items = items.to_vec();
+    items.sort();
+    items
 }
 
 pub fn is_ours(game: &Game, outfit: Id) -> bool {
