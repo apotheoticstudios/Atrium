@@ -248,6 +248,7 @@ fn write(
         let sex = presets::sex(preset) as usize;
         has(sex) || !has(1 - sex)
     });
+    presets::one_each(&mut all, |p| is_foreign(&bodies_of_preset(p)));
     let special = Special::read(&game);
     let bodies = catalog::Bodies::read(&all_files, &project).map_err(named(&place))?;
     let about = catalog::shapes(data, &bodies, &all, &special);

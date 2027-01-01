@@ -674,6 +674,30 @@ fn a_shape_can_have_a_star_at_its_end() {
     }
 }
 
+/// The window shows one shape for each name, and the game has to get that one.
+#[test]
+fn of_two_shapes_with_one_name_the_one_for_this_body_counts() {
+    let setup = full("of_two_shapes_with_one_name");
+    install_cbbe(&setup);
+    let sliders = || {
+        let (_, _, list) = setup.list(json!([{ "name": "All", "presets": ["Slim"] }]));
+        assert_eq!(lines(&list, "shape"), ["Slim"]);
+        lines(&list, "slider").join(" ")
+    };
+    let before = sliders();
+    let text = r#"<SliderPresets><Preset name="Slim" set="UNP Body">
+        <SetSlider name="Waist" size="both" value="50"/></Preset></SliderPresets>"#;
+    // Before the file with the other one, by its name.
+    let file = "CalienteTools/BodySlide/SliderPresets/00.xml";
+    setup.write(file, text.as_bytes());
+    assert_eq!(sliders(), before);
+    let found = setup.choices();
+    let all = found["presets"].as_array().unwrap().iter();
+    let women = all.filter(|one| one["name"] == "Slim" && one["sex"] == "female");
+    let fits: Vec<_> = women.map(|one| &one["fits"]).collect();
+    assert_eq!(fits, [true]);
+}
+
 #[test]
 fn a_shape_is_the_preset_without_the_usual_values() {
     let setup = full("a_shape_is_the_preset");

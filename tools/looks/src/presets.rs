@@ -1,6 +1,7 @@
 //! Which presets of BodySlide OBody NG uses. Read in the source of 5.3.3.
 use crate::rules::{Sex, is_fine};
 use shared::project::{Preset, Project};
+use std::collections::HashSet;
 
 /// It only looks into the folder itself, and leaves out those for clothing. Those with a name as if
 /// they were for children are left out here, so nothing can give them.
@@ -10,6 +11,14 @@ pub fn of_obody(project: &Project) -> Vec<&Preset> {
     let all = project.presets.iter().filter(in_folder);
     all.filter(|p| !is_for_clothing(&p.name) && is_fine(&p.name))
         .collect()
+}
+
+/// Of several with one name for one sex, the first that is for the body that is there. The window, the
+/// list for the game and the rules must all mean the same one.
+pub fn one_each(all: &mut Vec<&Preset>, is_foreign: impl Fn(&Preset) -> bool) {
+    all.sort_by_cached_key(|preset| is_foreign(preset));
+    let mut seen = HashSet::new();
+    all.retain(|preset| seen.insert((preset.name.clone(), sex(preset) as usize)));
 }
 
 fn is_for_clothing(preset: &str) -> bool {

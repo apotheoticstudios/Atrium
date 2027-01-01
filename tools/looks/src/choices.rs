@@ -220,7 +220,8 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
         changes(presets::sex(preset))
             && !write::is_foreign(&bodies_of_preset(preset), &report.families)
     };
-    let all = presets::of_obody(&project);
+    let mut all = presets::of_obody(&project);
+    presets::one_each(&mut all, |preset| !fits(preset));
     let about = catalog::shapes(data, &Bodies::read(&files, &project)?, &all, &special);
     let presets = all.iter().zip(about).map(|(preset, about)| {
         let fits = fits(preset);
@@ -235,7 +236,6 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
     });
     let mut presets: Vec<_> = presets.collect();
     presets.sort_by_cached_key(|preset| (preset.name.clone(), preset.sex as u8));
-    presets.dedup_by(|a, b| a.name == b.name && a.sex == b.sex);
     let skins = skins::read(&files, &report.packs, mods)?.into_iter();
     let skins: Vec<_> = skins.filter(|skin| is_fine(&skin.name)).collect();
     let colours = colours::of_skins(&files, &skins);
