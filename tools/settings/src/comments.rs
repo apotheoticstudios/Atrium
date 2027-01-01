@@ -545,11 +545,17 @@ fn words(text: &str) -> Vec<String> {
     words
 }
 
-/// The names for all numbers of a slider, if its explanation has them.
-pub fn all_names(help: &str, min: Option<f64>, max: Option<f64>) -> Vec<(i64, String)> {
+/// The names for all numbers of a slider, if its explanation has them. If only the ends of an
+/// amount have one, as in `0 = hidden, 1 = full`, the slider stays.
+pub fn all_names(
+    help: &str,
+    min: Option<f64>,
+    max: Option<f64>,
+    step: Option<f64>,
+) -> Vec<(i64, String)> {
     let names = names(help);
     let ends = [names.first(), names.last()].map(|end| end.map(|(number, _)| *number as f64));
-    if ends == [min, max] {
+    if ends == [min, max] && step.is_none_or(|step| step.fract() == 0.0) {
         names
     } else {
         Vec::new()
@@ -1239,16 +1245,18 @@ mod tests {
     #[test]
     fn a_slider_has_names_only_if_all_its_numbers_do() {
         let help = "0 = off, 1 = some, 2 = all";
-        assert_eq!(all_names(help, Some(0.0), Some(2.0)).len(), 3);
+        assert_eq!(all_names(help, Some(0.0), Some(2.0), None).len(), 3);
+        assert_eq!(all_names(help, Some(0.0), Some(2.0), Some(1.0)).len(), 3);
+        assert_eq!(all_names(help, Some(0.0), Some(2.0), Some(0.05)), []);
         for (min, max) in [
             (Some(0.0), Some(3.0)),
             (Some(1.0), Some(2.0)),
             (None, Some(2.0)),
             (None, None),
         ] {
-            assert_eq!(all_names(help, min, max), [], "{min:?} {max:?}");
+            assert_eq!(all_names(help, min, max, None), [], "{min:?} {max:?}");
         }
-        assert_eq!(all_names("How much", None, None), []);
+        assert_eq!(all_names("How much", None, None, None), []);
     }
 
     #[test]

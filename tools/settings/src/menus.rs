@@ -287,6 +287,7 @@ impl Menus {
         plugins::read(data, first, only, &mut menus)?;
         json::read(data, first, only, &mut menus);
         dmenu::read(data, first, only, &mut menus)?;
+        plugins::without_starts(&mut menus.mods);
         saves::read(data, first, only, &texts, &mut menus);
         Ok(menus)
     }
@@ -470,7 +471,7 @@ impl Reader<'_> {
                 min,
                 max,
                 step,
-                names: comments::all_names(&self.help(&control.help), min, max),
+                names: comments::all_names(&self.help(&control.help), min, max, step),
             },
             "stepper" | "enum" | "menu" => Kind::List {
                 options: options.clone(),

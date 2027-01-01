@@ -12,6 +12,7 @@ use std::{fs, io};
 
 /// Names of files that are not in the folder for plugins start with this.
 const LOOKS: &str = "Interface/";
+const STARTS: [&str; 3] = ["defaults", "default", "factory"];
 
 /// A setting, and what stands for it in the file.
 struct Line<'a> {
@@ -47,7 +48,7 @@ pub fn read(
         }
         let toml = is_toml(file);
         let brought = named(&first, &name).map(|file| both(&first, file).collect());
-        let brought: Vec<_> = brought.and_then(Result::ok).unwrap_or_default();
+        let mut brought: Vec<_> = brought.and_then(Result::ok).unwrap_or_default();
         let is_fine = brought.first().is_some_and(|text| !text.trim().is_empty());
         let problem = match text(file) {
             Ok(text) if text.trim().is_empty() => Some(at(file, EMPTY)),
@@ -72,6 +73,10 @@ pub fn read(
                 }
             }
         }
+        let is_update = !brought.is_empty();
+        if !is_update {
+            brought.extend(starts_with(file));
+        }
         let windows = [&here, &brought].into_iter().find_map(|of| about_keys(of));
         let mut settings = merged(&here, toml);
         let mut brought = merged(&brought, toml);
@@ -83,10 +88,10 @@ pub fn read(
                 Some(old) => new.help.clone_from(&old.help),
                 None => (),
             }
-            if let Some(old) = settings.iter_mut().find(|old| is_same(old, new)) {
-                if old.look.about.is_empty() {
-                    old.look.about.clone_from(&new.look.about);
-                }
+            if let Some(old) = settings.iter_mut().find(|old| is_same(old, new))
+                && old.look.about.is_empty()
+            {
+                old.look.about.clone_from(&new.look.about);
             }
         }
         for one in settings.iter_mut().chain(&mut brought) {
@@ -118,7 +123,7 @@ pub fn read(
             if let Some(old) = settings.iter_mut().find(|old| is_same(old, &new)) {
                 comments::is_still_a_key(old, &new);
                 old.default = new.value;
-            } else if whole && is_missing(&here, &new, toml) {
+            } else if is_update && whole && is_missing(&here, &new, toml) {
                 let beside = |old: &Setting| old.group.eq_ignore_ascii_case(&new.group);
                 let last = settings.iter().rposition(beside);
                 (new.default, new.missing) = (new.value.clone(), true);
@@ -161,6 +166,44 @@ pub fn read(
         }
     }
     Ok(())
+}
+
+/// What a mod starts with can be in a second file, as in `Lamp.defaults.ini` beside `Lamp.ini`.
+pub fn starts_with(file: &Path) -> Option<String> {
+    let [name, end] = [file.file_stem(), file.extension()].map(Option::unwrap_or_default);
+    let (name, end) = (name.to_string_lossy(), end.to_string_lossy());
+    let mut all = STARTS.iter();
+    all.find_map(|what| text(&file.with_file_name(format!("{name}.{what}.{end}"))).ok())
+}
+
+/// A file with what a mod starts with shows only what the one beside it does not have.
+pub fn without_starts(mods: &mut Vec<Mod>) {
+    let mut all: HashMap<String, HashSet<String>> = HashMap::new();
+    for one in mods.iter() {
+        let own = || format!("SKSE/Plugins/{}", one.name);
+        let file = one.file.clone().unwrap_or_else(own).to_lowercase();
+        let settings = one.pages.iter().flat_map(|page| &page.settings);
+        let ids = settings.map(|setting| setting.id.to_lowercase());
+        all.entry(file).or_default().extend(ids);
+    }
+    mods.retain_mut(|one| {
+        let (start, end) = one.name.rsplit_once('.').unwrap_or_default();
+        let (start, what) = start.rsplit_once('.').unwrap_or_default();
+        if !STARTS.iter().any(|one| one.eq_ignore_ascii_case(what)) {
+            return true;
+        }
+        let whole = format!("{start}.{end}");
+        let has = all.get(&format!("SKSE/Plugins/{whole}").to_lowercase());
+        let Some(has) = has.filter(|has| !has.is_empty()) else {
+            return true;
+        };
+        one.title = title(&whole);
+        for page in &mut one.pages {
+            let settings = &mut page.settings;
+            settings.retain(|setting| !has.contains(&setting.id.to_lowercase()));
+        }
+        one.pages.iter().any(|page| !page.settings.is_empty())
+    });
 }
 
 /// Puts the file of the mod in the place of a damaged one, which stays beside it. Without one, the

@@ -439,7 +439,7 @@ fn kind(line: &[String], shown: impl Fn(&str) -> String) -> Option<Kind> {
             min: number(5),
             max: number(6),
             step: number(7),
-            names: comments::all_names(&shown(&line[3]), number(5), number(6)),
+            names: comments::all_names(&shown(&line[3]), number(5), number(6), number(7)),
         },
         turns @ ("list" | "turn") => Kind::List {
             options: line[5..].to_vec(),

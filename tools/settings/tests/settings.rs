@@ -2025,6 +2025,44 @@ fn page(data: &Data, ini: &str) {
 }
 
 #[test]
+fn what_a_mod_starts_with_can_be_in_a_second_file() {
+    let data = Data::new("starts");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    page(&data, r"Data\\SKSE\\Plugins\\Lamp.ini");
+    let (ini, starts) = ("SKSE/Plugins/Lamp.ini", "SKSE/Plugins/Lamp.defaults.ini");
+    data.write(starts, "[Main]\nHeight = 2\nWick = 3\n[Use]\nOil = 0\n");
+    data.write("SKSE/Plugins/Wax.ini", "[Main]\nDrops = 7\n");
+    data.write("SKSE/Plugins/Wax.Default.ini", "[Main]\nDrops = 5\n");
+    let list = || {
+        let list: Value = serde_json::from_str(&data.run("list", &[]).unwrap()).unwrap();
+        let mut all = Vec::new();
+        for one in list["mods"].as_array().unwrap() {
+            let pages = one["pages"].as_array().unwrap().iter();
+            for s in pages.flat_map(|page| page["settings"].as_array().unwrap()) {
+                all.push(json!([one["title"], s["id"], s["value"], s["default"]]));
+            }
+        }
+        all
+    };
+    // The page alone would say 0.03 and 1.
+    let all = list();
+    let has = |one: Value| assert!(all.contains(&one), "{one} is not in {all:?}");
+    has(json!(["Lamp Light", "Height:Main", 2.0, 2.0]));
+    has(json!(["Lamp Light", "Oil:Use", 0, 0]));
+    has(json!(["Lamp Light", "Key:Use", 38, 38]));
+    has(json!(["Lamp", "Wick:Main", 3, null]));
+    has(json!(["Wax", "Drops:Main", 7, 5]));
+    assert_eq!(all.len(), 8);
+
+    let set = ["dMenu/Lamp Light.json", "Height:Main", "1.5"];
+    data.run("set", &set).unwrap();
+    let read = |file: &str| fs::read_to_string(data.0.join(file)).unwrap();
+    assert!(read(ini).contains("Height=1.5\r\n"));
+    assert!(read(ini).contains("Oil=0\r\n"));
+    assert!(read(starts).contains("Height = 2"));
+}
+
+#[test]
 fn pages_of_dmenu_are_shown_and_only_their_ini_changes() {
     let data = Data::new("dmenu");
     let _ = fs::remove_dir_all(data.0.join("MCM"));

@@ -3,7 +3,7 @@ use crate::json::short;
 use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, or_empty, save};
 use crate::needs::Needs;
 use crate::value::{self, Kind};
-use crate::{entries, ini, letters};
+use crate::{comments, entries, ini, letters, plugins};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -79,8 +79,8 @@ struct Found {
     ini: String,
     text: String,
     pages: Vec<Page>,
-    /// The INI file as the mod brought it.
-    brought: String,
+    /// The INI file as the mod brought it, and the one with what the mod starts with.
+    brought: [String; 2],
     /// What dMenu writes for the default of each setting, by its ID.
     defaults: HashMap<String, String>,
     /// The checkboxes that other settings need, by the name for that.
@@ -200,7 +200,7 @@ fn find(data: &Path, first: Option<&Path>, file: &Path) -> Result<Found, String>
     let mut found = Found {
         ini,
         text: letters::read(&bytes).ok_or(at(&there, "It is no text, so it is not shown."))?,
-        brought: brought.unwrap_or_default(),
+        brought: [brought, plugins::starts_with(&there)].map(Option::unwrap_or_default),
         pages: Vec::new(),
         defaults: HashMap::new(),
         switches: HashMap::new(),
@@ -248,6 +248,7 @@ impl Entry {
     /// `None` for groups, buttons and texts that only show something.
     fn kind(&self) -> Option<Kind> {
         let Style { min, max, step } = self.style;
+        let names = comments::all_names(&self.text.desc, min, max, step);
         let [min, max, step] = [min, max, step].map(|number| number.map(short));
         Some(match self.r#type.as_str() {
             "checkbox" => Kind::Toggle,
@@ -255,7 +256,7 @@ impl Entry {
                 min,
                 max,
                 step,
-                names: Vec::new(),
+                names,
             },
             "dropdown" => Kind::List {
                 options: self.options.clone(),
@@ -349,8 +350,9 @@ impl Found {
             if self.defaults.contains_key(&id) {
                 continue;
             }
-            let brought = ini::get(&self.brought, section, key).map(str::to_owned);
-            let default = brought.unwrap_or_else(|| entry.default(&kind));
+            let mut brought = self.brought.iter();
+            let brought = brought.find_map(|text| ini::get(text, section, key));
+            let default = brought.map_or_else(|| entry.default(&kind), str::to_owned);
             let value = ini::get(&self.text, section, key).unwrap_or(&default);
             let (value, of_default) = (shown(&kind, value), shown(&kind, &default));
             self.defaults.insert(id.clone(), default);
