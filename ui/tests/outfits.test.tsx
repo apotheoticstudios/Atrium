@@ -1068,8 +1068,10 @@ test('a measured shape is on the body, which can be turned around', async () => 
     { ...of('HIMBO', 'Mine', 'Other'), sizes },
   ]
   // The body of women is there as it is, and that of men cannot be covered.
+  const asked: string[] = []
   figure = ([body, name], turns) => {
-    if (name !== 'Mine') return {}
+    if (turns) asked.push(name)
+    if (!name.startsWith('Mine')) return {}
     if (body === 'HIMBO') return { form: posts(260) }
     return turns ? { model: ['', '', ''] } : { picture: '/4D/gP+A' }
   }
@@ -1095,6 +1097,11 @@ test('a measured shape is on the body, which can be turned around', async () => 
     await press('Turn Mine around')
     await until(() => text('.turned [role=status]').startsWith('This computer cannot'))
     expect(image(query('.turned'))).toBe(hers)
+    // As BodySlide shows it, and on others.
+    expect(chosen('Weight')).toBe('Heavy')
+    await choose('Weight', 'Slim')
+    await until(() => asked.length === 2)
+    expect(asked).toEqual(['Mine\t100', 'Mine\t0'])
     // To look at one is not to choose it.
     expect(chosen('Shape for 3BA')).toBe('Automatic')
   } finally {

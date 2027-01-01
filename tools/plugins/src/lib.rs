@@ -79,7 +79,7 @@ impl Plugin {
 /// A part of an NPC that it can take from its template.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// Race, sex, height, voice and skin.
+    /// Race, sex, height, weight, voice and skin.
     Traits = 0x1,
     /// The class.
     Stats = 0x2,

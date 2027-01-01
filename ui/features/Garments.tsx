@@ -156,12 +156,18 @@ const AT_ONCE = 12
 const AGAIN = [1000, 3000, 9000]
 type Views = Pick<ClothingPicture, 'women' | 'men' | 'why'>
 /** Clothes that somebody wants to turn around. */
-type Turning = { of: string; name: string; woman?: boolean | null }
+type Turning = {
+  of: string
+  name: string
+  woman?: boolean | null
+  /** How heavy they are, if it is a shape of somebody. */
+  weight?: number
+}
 /** Pictures of what is on the screen. While the game folder changes, there are none. */
 export function usePictures(
   ask: (things: string[]) => Promise<Views[]>,
   busy: boolean,
-  model?: (thing: string, woman: boolean) => Promise<ClothingModel>,
+  model?: (thing: string, woman: boolean, weight?: number) => Promise<ClothingModel>,
 ) {
   const [turning, turn] = useState<Turning>()
   const [all, setAll] = useState(() => new Map<string, Views | null>())

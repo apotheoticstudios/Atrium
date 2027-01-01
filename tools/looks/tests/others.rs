@@ -579,7 +579,7 @@ fn it_says_why_somebody_gets_a_look() {
     let (code, text) = ask(file.to_str().unwrap(), "0xA01~Skyrim.esm", &["--json"]);
     let answer: Value = serde_json::from_str(&text).unwrap();
     let anna = json!([{
-        "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true, "race": "Nords",
+        "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true, "race": "Nords", "weight": 100,
         "shape": "one of Slim, Strong", "example": "Slim",
         "shape_by": format!("by the rule \"Guard\"{each}"),
         "skin": "Fair", "skin_by": "by the rule \"Rest\"",
@@ -765,13 +765,13 @@ fn a_page_can_show_who_gets_what() {
     let npcs = plan["npcs"].as_array().unwrap();
     assert_eq!(npcs.len(), 5, "{npcs:?}");
     let anna = json!({
-        "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true, "race": "Nords",
+        "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true, "race": "Nords", "weight": 100,
         "shape": "Slim", "shape_by": "by the rule \"Guards\"",
         "skin": null, "skin_by": none, "paints": ["S: Dot, by the rule \"Guards\", for 30 of 100"]
     });
     assert_eq!(npcs[0], anna);
     let bjorn = json!({
-        "id": "0xA02~Skyrim.esm", "name": "Bjorn", "woman": false, "race": "Nords", "shape": null, "shape_by": none, "skin": null, "skin_by": none, "paints": []
+        "id": "0xA02~Skyrim.esm", "name": "Bjorn", "woman": false, "race": "Nords", "weight": 100, "shape": null, "shape_by": none, "skin": null, "skin_by": none, "paints": []
     });
     assert_eq!(npcs[1], bjorn);
 }

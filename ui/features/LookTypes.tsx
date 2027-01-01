@@ -138,7 +138,7 @@ const STRONG = {
 }
 
 /** The picture of one look. For a shape it can be the one for women or for men. */
-export type Draw = (name: string, woman?: boolean) => ReactNode
+export type Draw = (name: string, woman?: boolean, weight?: number) => ReactNode
 /** Some looks of one type, as its picture: the usual shape of each sex, or up to four others. */
 export function samples(
   bag: Bag,

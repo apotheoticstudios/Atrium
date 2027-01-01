@@ -51,6 +51,9 @@ pub struct Shape {
     name: String,
     sex: String,
     file: String,
+    /// From 0 to 100. Without one it is somebody heavy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weight: Option<u8>,
 }
 
 /// Only the program knows what is in the rules of the user, which count from top to bottom.
@@ -174,6 +177,9 @@ struct Person {
     /// They can follow the player.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     follows: bool,
+    /// How heavy they are, from 0 to 100. A program from before does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weight: Option<u8>,
     shape: Option<String>,
     /// If the game chooses one of several, one of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -915,16 +921,21 @@ mod tests {
             name: name.into(),
             sex: "female".into(),
             file: "Fair.ESP".into(),
+            weight: None,
         });
-        let shapes = [shape("Slim"), shape("Gone")];
+        let mut light = shape("Slim");
+        light.weight = Some(30);
+        let shapes = [shape("Slim"), light, shape("Gone")];
         let mut ask = |turns| {
             let all = world
                 .store
                 .shape_figures(stand_in(), &target, &shapes, turns);
             all.unwrap()
         };
-        assert_eq!(ask(false), json!([{ "picture": "Slim Fair.ESP" }, {}]));
-        assert_eq!(ask(true), json!([{ "model": ["Slim", "", ""] }, {}]));
+        let pictures = ["Slim Fair.ESP", "Slim Fair.ESP 30"].map(|of| json!({ "picture": of }));
+        assert_eq!(ask(false), json!([pictures[0], pictures[1], {}]));
+        let model = json!({ "model": ["Slim", "", ""] });
+        assert_eq!(ask(true), json!([model, model, {}]));
     }
 
     #[test]

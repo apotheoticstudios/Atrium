@@ -20,6 +20,8 @@ pub struct Npc {
     pub preset: bool,
     pub race: Option<Id>,
     pub height: f32,
+    /// From 0 for somebody slim to 100 for somebody heavy.
+    pub weight: f32,
     pub voice: Option<Id>,
     pub class: Option<Id>,
     pub skin: Option<Id>,
@@ -184,6 +186,7 @@ pub fn record(
                 unique: flags & 0x20 != 0,
                 race: link(*b"RNAM"),
                 height: one(*b"NAM6").map_or(Some(1.0), |data| f32_at(data, 0))?,
+                weight: one(*b"NAM7").map_or(Some(100.0), |data| f32_at(data, 0))?,
                 voice: link(*b"VTCK"),
                 class: link(*b"CNAM"),
                 skin: link(*b"WNAM"),

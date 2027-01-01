@@ -173,6 +173,8 @@ export type Looks = {
       race?: string
       /** They can follow the player. */
       follows?: boolean
+      /** From 0 for somebody slim to 100 for somebody heavy. */
+      weight?: number
       /** If the game chooses one of several shapes: one of them, as often as in the game. */
       example?: string
       /** Chance decided something of it for this one person, so there is another look for them. */

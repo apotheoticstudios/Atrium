@@ -405,7 +405,7 @@ let ownSex: Sex | null = null
 /** How often NPC clothing was asked who gets what. */
 let clothing = 0
 /** The window with this answer, and the rules that it sent. */
-type Asked = { name: string; sex: Sex; file: string }
+type Asked = { name: string; sex: Sex; file: string; weight?: number }
 /** What the program says about how a shape looks. */
 let figure: (shape: Asked, turns: boolean) => Shown = () => ({})
 async function made(
@@ -2082,12 +2082,15 @@ test('a shape is on a body, which can be turned around', async () => {
   const form: Form = [post(800, 0, 100), post(500, 60, 40), post(750, 170, 30)]
   const presets = TYPED.presets!.map((one) => ({ ...one, size: 3 }))
   // The body of men cannot be covered, so there is a dummy for it.
-  figure = ({ sex }, turns) =>
-    sex === 'male' ? { form } : turns ? { model: ['', '', ''] } : { picture: '/4D/gP+A' }
+  const asked: string[] = []
+  figure = ({ name, sex, weight }, turns) => {
+    asked.push([name, weight, turns && 'in 3D'].filter((part) => part !== false).join(' '))
+    return sex === 'male' ? { form } : turns ? { model: ['', '', ''] } : { picture: '/4D/gP+A' }
+  }
   try {
     const [hilde, olaf] = TWO.plan!.npcs
     const npcs = [
-      { ...hilde!, shape: 'one of A, B', example: 'B' },
+      { ...hilde!, shape: 'one of A, B', example: 'B', weight: 30 },
       { ...olaf!, shape: 'Lean' },
     ]
     const saved = { everybody: true, player: null, rules: [] }
@@ -2112,6 +2115,19 @@ test('a shape is on a body, which can be turned around', async () => {
     expect(document.activeElement).toBe(row()[0])
     await press('Hilde')
     expect(text('.at-bench h2.t-strong')).toBe('Hilde')
+    // All shapes are on somebody as heavy as she is, and the window can show them on others too.
+    await until(() => asked.includes('A 30'))
+    await until(() => button('Turn A around'))
+    await press('Turn A around')
+    await until(() => text('.turned [role=status]').startsWith('This computer cannot'))
+    expect(choices('Weight')).toEqual(['Their own weight', 'Slim', 'Medium', 'Heavy'])
+    expect([chosen('Weight'), asked.at(-1)]).toEqual([['Their own weight'], 'A 30 in 3D'])
+    await choose('Weight', 'Slim')
+    await until(() => asked.at(-1) === 'A 0 in 3D')
+    const before = asked.length
+    await choose('Weight', 'Their own weight')
+    expect(asked).toHaveLength(before)
+    await act(async () => document.querySelector<HTMLElement>('.turned footer button')!.click())
     await go('Guards')
     const shape = () =>
       tiles('Shape of women for Guards').find(
@@ -2122,6 +2138,9 @@ test('a shape is on a body, which can be turned around', async () => {
     await press('Turn A around')
     await until(() => text('.turned [role=status]').startsWith('This computer cannot'))
     expect(image(document.querySelector('.turned')!)).toBe('data:,dummy')
+    // A shape alone is shown as in BodySlide.
+    expect([choices('Weight'), chosen('Weight')]).toEqual([['Slim', 'Medium', 'Heavy'], ['Heavy']])
+    expect(asked.at(-1)).toBe('A 100 in 3D')
   } finally {
     Object.assign(HTMLCanvasElement.prototype, { getContext, toDataURL })
     figure = () => ({})

@@ -24,6 +24,9 @@ const few = <One extends { id: string }>(all: One[], round: number, room = ROOM)
     .sort((a, b) => a.at - b.at)
     .slice(0, room)
     .map(({ one }) => one)
+/** A shape on somebody of this weight, for its picture. Without a weight it is somebody heavy, as in BodySlide. */
+export const weighing = (shape: string, weight?: number) =>
+  weight === undefined ? shape : `${shape}\t${weight}`
 /** Some people who get a shape that can be drawn. */
 export function someOf(people: Gets[], presets: Looks['presets'], round = 0) {
   const sized = presets.filter(({ size }) => size !== undefined)
@@ -130,7 +133,7 @@ export function Crowd({
     const people = is.plan?.npcs ?? []
     const own = group === undefined ? people : people.filter((one) => isIn(one, group))
     return someOf(own, is.presets).all.map(({ one, shape, isWoman }) => ({
-      ...{ id: one.id, name: one.name, of: shape, about: shape },
+      ...{ id: one.id, name: one.name, of: weighing(shape, one.weight), about: shape },
       ...{ woman: isWoman, isExample: !!one.example },
     }))
   }, [is, group])

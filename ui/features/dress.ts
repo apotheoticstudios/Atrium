@@ -284,8 +284,10 @@ function useCraft<
       desk!.ask('clothingModel', { target: { id: profile!, revision: 0 }, thing, woman }),
     tattoos: (textures: string[]) =>
       desk!.ask('tattooPictures', { target: { id: profile!, revision: 0 }, textures }),
-    figures: (shapes: { name: string; sex: Sex; file: string }[], turns: boolean) =>
-      desk!.ask('shapeFigures', { target: { id: profile!, revision: 0 }, shapes, turns }),
+    figures: (
+      shapes: { name: string; sex: Sex; file: string; weight?: number }[],
+      turns: boolean,
+    ) => desk!.ask('shapeFigures', { target: { id: profile!, revision: 0 }, shapes, turns }),
     /** Who the user plays, which a game can change. */
     ownSex: () => desk!.ask('ownSex', { target: { id: profile!, revision: 0 } }),
     again: () => setTurn((n) => n + 1),

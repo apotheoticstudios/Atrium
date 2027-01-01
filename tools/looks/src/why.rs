@@ -26,6 +26,8 @@ pub struct PersonGets {
     /// They can follow the player.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     follows: bool,
+    /// From 0 for somebody slim to 100 for somebody heavy. If the game picks one of several, it is that of one of them.
+    weight: u8,
     shape: Option<String>,
     /// One of them, if the game chooses, as often as in the game.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -87,6 +89,11 @@ impl Known<'_> {
             group,
             race,
             follows: can_follow(&self.game.sources(npc, Part::Factions)) == Some(true),
+            weight: {
+                let all = self.game.sources(npc, Part::Traits);
+                let weight = all.first().map_or(100., |npc| npc.weight);
+                weight.clamp(0., 100.).round() as u8
+            },
             shape: one_of(&shapes),
             example: look.example.map(|at| of_sex[at].0.to_string()),
             skin: one_of(&skins),

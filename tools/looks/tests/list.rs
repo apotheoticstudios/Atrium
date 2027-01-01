@@ -1466,6 +1466,24 @@ fn paints_are_found_without_a_list() {
     }
 }
 
+/// A page shows people as slim or heavy as the game does. That comes with the sex from a template.
+#[test]
+fn people_have_the_weight_of_their_record() {
+    let weight = |weight: f32| field("NAM7", &weight.to_le_bytes());
+    let game = npc(game(), 0xA31, "Light", WOMAN, NORD, &[weight(29.6)]);
+    let game = npc(game, 0xA32, "Damaged", WOMAN, NORD, &[weight(-1e30)]);
+    let game = npc(game, 0xA33, "Without", WOMAN, NORD, &[]);
+    let game = game.from(0xA34, "Like Light", NORD, 0xA31, TRAITS);
+    let setup = full_with("people_have_the_weight", game);
+    let plan = setup.plan(&json!({ "everybody": true, "rules": [] })).1;
+    let npcs = plan["npcs"].as_array().unwrap();
+    for (id, expected) in [("A31", 30), ("A32", 0), ("A33", 100), ("A34", 30)] {
+        let id = format!("0x{id}~Skyrim.esm");
+        let one = npcs.iter().find(|one| one["id"] == id).unwrap();
+        assert_eq!(one["weight"], expected, "{id}");
+    }
+}
+
 /// RaceMenu does not know it, so the names tell, first that of the paint and then its file.
 #[test]
 fn paints_are_for_whom_they_are_made() {

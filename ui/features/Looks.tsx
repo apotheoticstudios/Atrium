@@ -4,7 +4,7 @@ import type { IconName } from '../icons'
 import type { Person, Reason } from '../people'
 import { Acts, Back, Bench, Choices, Find, Part, settled, Switch, Tiles, type Tile } from './Bench'
 import { Sliders, type Side } from './Kinds'
-import { Crowd, isIn } from './Crowd'
+import { Crowd, isIn, weighing } from './Crowd'
 import { LookBag, LookMods, type Bring } from './LookMods'
 import {
   Build,
@@ -191,36 +191,38 @@ export function Looks({
     )
     return () => void (isHere = false)
   }, [at, played])
-  /** What the program needs to know of these shapes, if they are for the body that is there. */
-  const measured = (names: string[]) =>
-    (is?.presets ?? [])
-      .filter((one) => one.size !== undefined && names.includes(one.name))
-      .map(({ name, sex, file = '' }) => ({ name, sex, file }))
+  /** What the program needs to know of a shape, if it is for the body that is there. See `weighing`. */
+  const measured = (of: string) => {
+    const [shape, weight] = of.split('\t')
+    return (is?.presets ?? [])
+      .filter((one) => one.size !== undefined && one.name === shape)
+      .map(({ name, sex, file = '' }) => ({
+        ...{ name, sex, file },
+        ...(weight && { weight: Number(weight) }),
+      }))
+  }
   /** Shapes on the installed body, which can be turned around like clothes. */
   const figures = usePictures(
-    async (names) => {
-      const shapes = measured(names)
+    async (wanted) => {
+      const asked = wanted.flatMap((of) => measured(of).map((shape) => ({ of, shape })))
+      const shapes = asked.map(({ shape }) => shape)
       const shown = shapes.length ? await maker.figures(shapes, false) : []
       const all = await Promise.all(shown.map(seen))
-      const of = (name: string, sex: Sex) =>
-        all[shapes.findIndex((one) => one.name === name && one.sex === sex)] ?? null
-      return names.map((name) => ({
-        women: of(name, 'female'),
-        men: of(name, 'male'),
-        why: null,
-      }))
+      const find = (of: string, sex: Sex) =>
+        all[asked.findIndex((one) => one.of === of && one.shape.sex === sex)] ?? null
+      return wanted.map((of) => ({ women: find(of, 'female'), men: find(of, 'male'), why: null }))
     },
     looking,
-    async (name, woman) => {
-      const shape = measured([name]).find(({ sex }) => (sex === 'female') === woman)
-      const [shown] = shape ? await maker.figures([shape], true) : []
+    async (of, woman, weight) => {
+      const shape = measured(of).find(({ sex }) => (sex === 'female') === woman)
+      const [shown] = shape ? await maker.figures([{ ...shape, weight }], true) : []
       return turnable(shown) ?? { why: 'is not in this profile any more' }
     },
   )
   const note = (
     <>
       {children}
-      <Turned pictures={figures} />
+      <Turned pictures={figures} isShape />
     </>
   )
   const frame = { title: 'NPC looks', works, close, note }
@@ -635,15 +637,16 @@ export function Looks({
   for (const one of presets) called.set(one.name, [...(called.get(one.name) ?? []), one])
   /** One picture of each kind of look: a shape as a plain figure, a skin as its colour. */
   const draw: Record<Bag, Draw> = {
-    presets: (name, woman) => {
+    presets: (name, woman, weight) => {
       const all = called.get(name) ?? []
       const own = all.filter(({ sex }) => woman === undefined || (sex === 'female') === woman)
       const isWoman = own.some(({ sex }) => sex === 'female')
       if (!own.length) return <Sign icon="people" />
-      const drawn = figures.all.get(name)
+      const of = weighing(name, weight)
+      const drawn = figures.all.get(of)
       if (own.some(({ size }) => size !== undefined) && (!drawn || drawn.women || drawn.men))
         return (
-          <Picture of={name} woman={woman} icon={isWoman ? 'woman' : 'figure'} pictures={figures} />
+          <Picture of={of} woman={woman} icon={isWoman ? 'woman' : 'figure'} pictures={figures} />
         )
       const [{ kind, size }] = own as [(typeof own)[0]]
       return <Build kind={kind} size={own.length > 1 ? undefined : size} woman={isWoman} />
@@ -655,7 +658,7 @@ export function Looks({
     },
   }
   /** The same with a picture on each. */
-  const signed = <Set extends { all: Tile[] }>(key: Bag, set: Set, sex?: Sex) => {
+  const signed = <Set extends { all: Tile[] }>(key: Bag, set: Set, sex?: Sex, weight?: number) => {
     // The same figure on all of them says nothing.
     if (key === 'presets' && !isMeasured) return set
     const woman = sex && sex === 'female'
@@ -669,10 +672,13 @@ export function Looks({
           key === 'presets' && one.value === AUTOMATIC ? (
             <Sign icon={at === YOU ? 'person' : 'suggested'} />
           ) : (
-            draw[key](one.value, woman)
+            draw[key](one.value, woman, weight)
           ),
         ...(key === 'presets' && {
-          turn: turnOf(figures, { of: one.value, name: one.name, woman: woman ?? null }),
+          turn: turnOf(figures, {
+            ...{ of: weighing(one.value, weight), name: one.name },
+            ...{ woman: woman ?? null, weight },
+          }),
         }),
       })),
     }
@@ -963,6 +969,7 @@ export function Looks({
                 now.map(({ shape }) => shape),
               ),
               sexes.length === 1 ? sexes[0] : undefined,
+              now.length === 1 ? now[0]!.weight : undefined,
             )}
           />
         )}
@@ -1837,6 +1844,7 @@ function Now({
     return [...found.values()]
   }
   const size = sizeOf(all)
+  const weight = all.length === 1 ? all[0]!.weight : undefined
   const rows = [
     ...each('Shape', 'presets', (one) => [[one.shape, one.shape_by]]),
     ...each('Skin', 'skins', (one) => [[one.skin, one.skin_by]]),
@@ -1855,7 +1863,7 @@ function Now({
           <li key={title + what + by}>
             {several(
               oneOf(what ?? '').map((name) => (
-                <Fragment key={name}>{draw[bag](name, woman)}</Fragment>
+                <Fragment key={name}>{draw[bag](name, woman, weight)}</Fragment>
               )),
             )}
             <span className="name t-strong">

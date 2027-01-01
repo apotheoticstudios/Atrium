@@ -195,13 +195,17 @@ fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
     })
 }
 
-/// The names of the shape and its file instead of what it looks like.
+/// The names of the shape and its file instead of what it looks like, and the weight if there is one.
 fn figures(args: &[String]) {
     let shapes: Vec<Value> = serde_json::from_slice(&fs::read(&args[2]).unwrap()).unwrap();
     let figure = |shape: &Value| match (&*args[0], shape["name"].as_str().unwrap()) {
         (_, "Gone") => json!({}),
         ("figure", name) => json!({ "model": [name, "", ""] }),
-        (_, name) => json!({ "picture": format!("{name} {}", shape["file"].as_str().unwrap()) }),
+        (_, name) => {
+            let weight = shape["weight"].as_u64().map(|weight| format!(" {weight}"));
+            let file = shape["file"].as_str().unwrap();
+            json!({ "picture": format!("{name} {file}{}", weight.unwrap_or_default()) })
+        }
     };
     println!("{}", shapes.iter().map(figure).collect::<Value>());
 }

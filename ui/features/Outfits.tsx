@@ -122,13 +122,16 @@ export function Outfits({
   /** Shapes on the body, which can be turned around like clothes. */
   const figures = usePictures(
     async (shapes) => {
-      const shown = await outfits.figures(shapes.map(named), false)
+      const shown = await outfits.figures(
+        shapes.map((shape) => named(shape)),
+        false,
+      )
       const all = await Promise.all(shown.map(drawn))
       return all.map((women) => ({ women, men: null, why: null }))
     },
     looking,
-    async (shape) =>
-      turnable((await outfits.figures([named(shape)], true))[0]) ?? {
+    async (shape, _, weight) =>
+      turnable((await outfits.figures([named(shape, weight)], true))[0]) ?? {
         why: 'is not there any more',
       },
   )
@@ -291,7 +294,7 @@ export function Outfits({
             : undefined
         }
       />
-      <Turned pictures={figures} />
+      <Turned pictures={figures} isShape />
     </>
   )
   const works = building
@@ -1028,7 +1031,11 @@ const slimFirst = (shapes: string[], sizes: Plan['builds'][number]['sizes']) =>
   [...shapes].sort((a, b) => (sizes[a] ?? Infinity) - (sizes[b] ?? Infinity) || 0)
 /** Two bodies can have a preset with the same name. */
 const shapeOf = ({ body }: Plan['builds'][number], preset: string) => `${body}\n${preset}`
-const named = (shape: string) => shape.split('\n') as [string, string]
+/** The program takes a weight behind the name of a preset, after a tab. */
+const named = (shape: string, weight?: number) => {
+  const [body, preset] = shape.split('\n') as [string, string]
+  return [body, weight === undefined ? preset : `${preset}\t${weight}`] as [string, string]
+}
 /** No body and no preset has this name. */
 const AUTOMATIC = ''
 /** Outfits with the same versions that do not all have the same one. */

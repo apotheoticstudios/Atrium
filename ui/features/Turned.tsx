@@ -11,65 +11,95 @@ import { FRONT, paint, turned, zoomed, type Frame, type View } from './model'
 export function Turned({
   pictures,
   next,
+  isShape = false,
 }: {
   pictures: Pictures
   /** Loads them as they will be after a build, if that changes them. */
   next?: (of: string) => Load | undefined
+  /** It is a body, which can be slim or heavy. */
+  isShape?: boolean
 }) {
   const { turning, turn } = pictures
   if (!turning) return null
   const close = () => turn!(undefined)
-  return <Shown {...turning} pictures={pictures} next={next?.(turning.of)} close={close} />
+  return <Shown {...turning} {...{ pictures, isShape, close }} next={next?.(turning.of)} />
 }
 type Load = () => ReturnType<NonNullable<Pictures['model']>>
+
+const HEAVY = 100
+/** The game draws each person somewhere between slim and heavy. */
+const WEIGHTS = [
+  { value: '0', name: 'Slim' },
+  { value: '50', name: 'Medium' },
+  { value: String(HEAVY), name: 'Heavy' },
+]
 
 function Shown({
   of,
   name,
   woman,
+  weight: own,
   pictures,
   next,
+  isShape,
   close,
-}: NonNullable<Pictures['turning']> & { pictures: Pictures; next?: Load; close: () => void }) {
+}: NonNullable<Pictures['turning']> & {
+  pictures: Pictures
+  next?: Load
+  isShape: boolean
+  close: () => void
+}) {
   const views = pictures.all.get(of)
   const both = !!views?.men && !!views.women && views.men !== views.women
   // A person has one of them on. If only one was made, it is that one.
   const female = !!views?.women && (woman !== false || !views.men)
-  const [now, setNow] = useState<Which>(female ? 'women' : 'men')
+  const [now, setNow] = useState<Which>({
+    who: female ? 'women' : 'men',
+    ...(isShape && { weight: own ?? HEAVY }),
+  })
   // What was there once stays, so that two of them can be compared without a pause.
   const [open, setOpen] = useState([now])
-  const [states, setStates] = useState<Partial<Record<Which, string>>>({})
-  const state = states[now]
+  const [states, setStates] = useState<Partial<Record<string, string>>>({})
+  const state = states[keyOf(now)]
   const view = useRef(FRONT)
   const frame = useRef<Frame>(undefined)
-  const choices = (all: { value: Which; name: string }[], label: string) => (
+  const see = (to: Partial<Which>) => {
+    const next = { ...now, ...to }
+    setNow(next)
+    if (!open.some((one) => keyOf(one) === keyOf(next))) setOpen([...open, next])
+  }
+  const choices = (all: { value: Which['who']; name: string }[], label: string) => (
     <Tiles
       label={label}
       all={all}
-      chosen={(value) => value === now}
-      press={(value) => {
-        const which = value as Which
-        setNow(which)
-        if (!open.includes(which)) setOpen([...open, which])
-      }}
+      chosen={(value) => value === now.who}
+      press={(value) => see({ who: value as Which['who'] })}
     />
   )
+  const weights = [
+    ...(own === undefined ? [] : [{ value: String(own), name: 'Their own weight' }]),
+    ...WEIGHTS.filter(({ value }) => Number(value) !== own),
+  ]
   return (
     <Dialog title={name} className="turned" close={close}>
       <div className="stage">
         {open.map((which) => (
           <Canvas
-            key={which}
-            shown={which === now}
+            key={keyOf(which)}
+            shown={keyOf(which) === keyOf(now)}
             name={state ? name : `${name} in 3D. The arrow keys turn it.`}
-            ready={states[which] === ''}
+            ready={states[keyOf(which)] === ''}
             view={view}
             frame={next && frame}
-            load={which === 'next' ? next! : () => pictures.model!(of, which === 'women')}
-            done={(why) => setStates((old) => ({ ...old, [which]: why }))}
+            load={
+              which.who === 'next'
+                ? next!
+                : () => pictures.model!(of, which.who === 'women', which.weight)
+            }
+            done={(why) => setStates((old) => ({ ...old, [keyOf(which)]: why }))}
           />
         ))}
-        {state !== '' && <Picture of={of} woman={now !== 'men'} pictures={pictures} />}
+        {state !== '' && <Picture of={of} woman={now.who !== 'men'} pictures={pictures} />}
         {state === undefined && <Track name="Progress" at={undefined} />}
       </div>
       {next
@@ -90,6 +120,14 @@ function Shown({
             ],
             'Who wears it',
           )}
+      {isShape && (
+        <Tiles
+          label="Weight"
+          all={weights}
+          chosen={(value) => Number(value) === now.weight}
+          press={(value) => see({ weight: Number(value) })}
+        />
+      )}
       <footer>
         <p className="t-small muted" role="status">
           {state === undefined
@@ -104,7 +142,9 @@ function Shown({
   )
 }
 
-type Which = 'women' | 'men' | 'next'
+/** Who has it on, and how heavy they are if that changes it. */
+type Which = { who: 'women' | 'men' | 'next'; weight?: number }
+const keyOf = ({ who, weight }: Which) => `${who} ${weight ?? ''}`
 
 /** What `turned` takes for this much of the way around. */
 const EIGHTH = 25 * Math.PI
