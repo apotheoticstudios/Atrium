@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2027-01-01, at commit `2639ad2`
+**Updated:** 2027-01-01, at commit `812b83d`
 
 ## How to use this file
 
@@ -13,7 +13,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 4. Replace old text, do not add a diary. Keep it to about one page.
 5. Write "tested" only for what you ran, and say where: Mac, GitHub or the Windows VM.
 6. This repository is public: no keys, names, emails or local paths.
-7. A push starts no tests. When your task is finished, start [one run on GitHub](DEVELOPMENT.md#tests-and-builds-on-github), and do not wait for it.
+7. A push starts no tests. When your task is finished, start [one run on GitHub](DEVELOPMENT.md#tests-and-builds-on-github), and do not wait for it. It takes about ten minutes.
 
 ## In progress
 
@@ -137,6 +137,7 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - Windows VM, build `92d38fe`: the settings files of Keyword Item Distributor are in its own folder. Skyrim starts without the message, and the log lists both files of Legacy of the Dragonborn.
 - GitHub: all Windows tests passed for `8ab2699`, `ae2a229`, `94243f5`, `341ba89`, `026aab8`, `b543b22`, `1a59f3f`, `ce077e9`, `b8c50e4`, `1525c1a`, `5908e14`, `7c03ffe`, `5f57fab`, `eb5a803`, `5d4a67e`, `0ba271a`, `026360e`, `02a4016`, `a8ba8a7`, `9a1ae5b`, `47e1d9c`, `342f68e`, `b7c66ef` and `1acff32`. For `1525c1a`, `5908e14` and `7c03ffe`, no Mac job passed.
 - Mac, `208dc89`: the file for each Skyrim was checked on the public lists of 4,900 mods, without a real download.
+- GitHub, `812b83d`: the jobs side by side run the same tests as one after another did. A broken test, a skipped and a timed-out job each made `verify` fail, tried on a branch.
 
 ## Not tested on Windows yet
 
