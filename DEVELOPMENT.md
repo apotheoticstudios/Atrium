@@ -63,7 +63,10 @@ gh workflow run phase1.yml --ref main -f game-folder=true
 
 - After a change in `tauri.conf.json`, first run `npm run tauri -- build --debug --no-bundle --ci` on your Mac. It refuses what it does not know, and no other check sees that.
 - Nobody waits for the result. Go on or end your session. Whoever sees a run that failed fixes it.
-- Only a build for the VM has to wait until `verify` has passed.
+- Only a build for the VM has to wait until `verify` has passed. That small job comes last and fails if a job with tests or checks failed, was skipped or was cancelled. `atrium-windows` may be there earlier, so it says nothing about the tests.
+- A run takes about ten minutes. Its jobs run side by side, each on its own computer: the tests of the library (`atrium-storage`), all other Rust tests, the page tests, the checks with the debug build, the tools, and their parts for the game. A new crate needs no change here, its tests run with the other ones.
+- GitHub keeps the compiled code of other people between runs, apart for each job. A new version of Rust or a change in `Cargo.lock` or a `Cargo.toml` starts it anew, so the next run takes longer. Atrium's own code is always compiled anew. The first run that passes on `main` saves these files. A pull request can read them but saves none.
+- GitHub's computers differ: the same run can take nearly twice as long on a slow one. Compare the time for compiling before you look for a slow test.
 - A change that only touches documents needs no run. `[skip ci]` in a commit is no longer needed.
 - A run takes the newest commit of `main` at its start. Runs never cancel each other, so that one is always tested and no build is lost.
 - Each of these runs has the download `atrium-windows`, for five days. A pull request starts its tests automatically, but has no such download.

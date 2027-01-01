@@ -12,11 +12,22 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
+  # Three computers side by side. Together they run every test, as the library is left out of `rest`.
+  tests:
+    name: tests (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: library, run: cargo test -p atrium-storage --locked --no-fail-fast }
+          - { part: rest, run: cargo test --workspace --exclude atrium-storage --locked --no-fail-fast }
+          - { part: pages, run: npm test }
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - &node
+        if: matrix.part != 'library'
+        uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
@@ -24,17 +35,54 @@ jobs:
       - run: |
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - run: rustup default stable
+      - &rustup
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - &stable
+        run: rustup default stable
+      - &version
+        id: rust
+        run: |
+          "version=$(rustc --version) $env:ImageOS" >> $env:GITHUB_OUTPUT
+      # Other people's code, compiled. Atrium's own is always compiled anew. Only a run that somebody
+      # here started keeps files: those of a pull request could push the files for `main` out.
+      - &kept
+        id: kept
+        uses: actions/cache/restore@v6
+        with:
+          key: ${{ github.job }} ${{ matrix.part }} ${{ steps.rust.outputs.version }} ${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          path: &paths |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/*/build/*
+            !target/*/build/atrium*
+      - if: matrix.part != 'library'
+        run: npm ci
+      # Atrium's own program has the pages in it.
+      - if: matrix.part == 'rest'
+        run: npm run build
+      - run: ${{ matrix.run }}
+      - &keep
+        if: steps.kept.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ steps.kept.outputs.cache-primary-key }}
+          path: *paths
+  checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - *node
+      - *rustup
+      - *stable
+      - *version
+      - *kept
       - run: npm ci
       - run: npm run build
       - run: cargo fmt --all --check
-      - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo clippy --all-targets --locked -p atrium-clothing -p atrium-looks -p atrium-outfits -p atrium-plugins -p atrium-settings -- -D warnings
-      - run: npm test
       - run: npm run tauri -- build --debug --no-bundle --ci
-      - run: cargo build --release --locked -p atrium-outfits -p atrium-clothing -p atrium-looks -p atrium-settings
+      - run: cargo build --locked --profile test --example bridge --example mesh -p atrium-storage -p atrium-clothing
       - uses: actions/upload-artifact@v7
         with:
           name: for-the-folder
@@ -42,7 +90,21 @@ jobs:
             target/debug/atrium.exe
             target/debug/examples/bridge.exe
             target/debug/examples/mesh.exe
-            target/release/atrium-*.exe
+          if-no-files-found: error
+          retention-days: 1
+      - *keep
+  # The programs of the tools. Keeping files does not pay here: nearly all of it is Atrium's own code.
+  tools:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - *rustup
+      - *stable
+      - run: cargo build --release --locked -p atrium-outfits -p atrium-clothing -p atrium-looks -p atrium-settings
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tools
+          path: target/release/atrium-*.exe
           if-no-files-found: error
           retention-days: 1
   # What the tools put into the game.
@@ -86,10 +148,17 @@ jobs:
             tools/${{ matrix.part }}/engine/build/windows/x64/releasedbg/${{ matrix.name }}.pdb
           if-no-files-found: error
           retention-days: 5
+  # Everybody waits for this name. A job that was skipped or cancelled has not passed either.
+  verify:
+    if: always()
+    needs: [tests, checks, tools, engine]
+    runs-on: windows-latest
+    steps:
+      - run: if ('${{ join(needs.*.result, ' ') }}' -notmatch '^success( success)*$') { throw 'Not every job has passed.' }
   # One folder with Atrium and its tools, and a script that works with each of them as a user does.
   folder:
     if: github.event_name != 'pull_request'
-    needs: [verify, engine]
+    needs: [checks, tools, engine]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -99,8 +168,14 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: for-the-folder
-          path: target
-      - uses: actions/download-artifact@v8
+          path: target/debug
+      - &programs
+        uses: actions/download-artifact@v8
+        with:
+          name: tools
+          path: target/release
+      - &engines
+        uses: actions/download-artifact@v8
         with:
           pattern: engine-*
           path: engines
@@ -135,38 +210,33 @@ jobs:
           retention-days: 5
   # Only with `game-folder`. It runs beside the tests, so its files are there before those are done.
   test-build:
+    name: test-build (${{ matrix.part }})
     if: github.event_name == 'workflow_dispatch' && inputs.game-folder
-    needs: engine
+    needs: [tools, engine]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # As fast as Atrium gets, for measuring. It has no console, which the tests of a deployment need.
+          - { part: release, name: atrium-only-for-tests-with-a-spare-copy-of-skyrim-optimized }
+          - { part: debug, flag: --debug, name: atrium-only-for-tests-with-a-spare-copy-of-skyrim }
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: rustup toolchain install stable --profile minimal
-      - run: rustup default stable
+      - *node
+      - *rustup
+      - *stable
+      - *version
+      - *kept
       - run: npm ci
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: engine-*
-          path: engines
-          merge-multiple: true
-      - run: cargo build --release --locked -p atrium-outfits -p atrium-clothing -p atrium-looks -p atrium-settings
-      # As fast as Atrium gets, for measuring. It has no console, which the tests of a deployment need.
-      - run: npm run tauri -- build --no-bundle --ci --features game-folder
-      - run: tools/together/pack.ps1 target/release/atrium.exe target/release engines optimized
+      - run: npm run tauri -- build ${{ matrix.flag }} --no-bundle --ci --features game-folder
+      - *programs
+      - *engines
+      - run: tools/together/pack.ps1 target/${{ matrix.part }}/atrium.exe target/release engines folder
       - uses: actions/upload-artifact@v7
         with:
-          name: atrium-only-for-tests-with-a-spare-copy-of-skyrim-optimized
-          path: optimized
+          name: ${{ matrix.name }}
+          path: folder
           if-no-files-found: error
           retention-days: 5
-      - run: npm run tauri -- build --debug --no-bundle --ci --features game-folder
-      - run: tools/together/pack.ps1 target/debug/atrium.exe target/release engines with-console
-      - uses: actions/upload-artifact@v7
-        with:
-          name: atrium-only-for-tests-with-a-spare-copy-of-skyrim
-          path: with-console
-          if-no-files-found: error
-          retention-days: 5
+      - *keep
