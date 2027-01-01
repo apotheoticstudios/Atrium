@@ -72,6 +72,8 @@ export type ModMenu = {
   title: string
   /** The name of its mod in Atrium, if that is another one. */
   from?: string
+  /** The category that its mod has in Library. */
+  category?: string
   /** The first page of a menu often has no title. */
   pages: { title: string; settings: ModSetting[] }[]
   /** All profiles have the same file, because no mod brought it. */

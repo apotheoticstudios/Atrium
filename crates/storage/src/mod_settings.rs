@@ -218,6 +218,12 @@ impl Mod {
         // Only their files can be damaged and still be in the list, without a setting.
         self.has("plugin") || self.damaged.is_some()
     }
+    /// The library writes "Other" where nobody chose one.
+    fn set_category(&mut self, category: &str) {
+        if category != "Other" {
+            self.rest.insert("category".into(), category.into());
+        }
+    }
     fn file(&self) -> String {
         let name = self.name.to_lowercase();
         if let Some(file) = &self.file {
@@ -728,9 +734,7 @@ impl Store {
     fn name_plugins(&self, from: &HashMap<String, String>, mods: &mut [Mod]) -> Result<()> {
         let mut names = HashMap::new();
         for variant in from.values() {
-            let sql = "SELECT name FROM variants WHERE id=?1";
-            let name: String = self.0.query_row(sql, [variant], |r| r.get(0))?;
-            names.insert(variant, name);
+            names.insert(variant, self.about(variant)?);
         }
         let has_name = |name: &str| {
             let mut known = JSON
@@ -739,17 +743,25 @@ impl Store {
             name.starts_with("dMenu/") || known.any(|own| own == name)
         };
         let of = |one: &Mod| {
-            let name = one.name.to_lowercase();
+            // A page of dMenu is for the plugin with the file, not for dMenu.
+            let file = one.file();
+            let name = file.strip_prefix("skse/plugins/").unwrap_or(&file);
             let plugin = name.split(['/', '.']).next().unwrap_or_default();
             let variant = from
                 .get(&format!("{plugin}.dll"))
-                .or_else(|| from.get(&name));
-            variant.filter(|_| one.is_plugin() && !has_name(&one.name))
+                .or_else(|| from.get(name));
+            variant.filter(|_| one.is_plugin())
         };
-        let all: Vec<_> = mods.iter().map(of).collect();
+        let mut all: Vec<_> = mods.iter().map(of).collect();
+        for (one, variant) in mods.iter_mut().zip(&mut all) {
+            if let Some(variant) = variant {
+                one.set_category(&names[variant].1);
+            }
+            variant.take_if(|_| has_name(&one.name));
+        }
         for (one, variant) in mods.iter_mut().zip(&all) {
             if let Some(variant) = variant {
-                let named = &names[variant];
+                let named = &names[variant].0;
                 // The folder has the name of the mod too, or nearly.
                 let file = one.title.rsplit(": ").next().unwrap_or_default();
                 let is_only = all
@@ -768,7 +780,8 @@ impl Store {
     }
 
     /// A menu has the name that the game shows. Notes the one of its mod too, if it is another one,
-    /// so that a search finds both. It is the first mod with the menu, and not a translation of it.
+    /// so that a search finds both, and its category. It is the first mod with the menu, and not a
+    /// translation of it.
     fn note_mods(&self, analysis: &Analysis, mods: &mut [Mod]) -> Result<()> {
         let menus = mods.iter().enumerate().filter(|(_, one)| !one.is_plugin());
         let wanted: HashMap<_, _> = menus
@@ -778,19 +791,27 @@ impl Store {
                 [(helper, at), (format!("scripts/{name}.pex"), at)]
             })
             .collect();
-        let sql = "SELECT name FROM variants WHERE id=?1";
         for file in &analysis.files {
             let key = file.key.strip_prefix("data/").unwrap_or(&file.key);
             let (Some(at), Some(first)) = (wanted.get(key), file.providers.first()) else {
                 continue;
             };
-            let name: String = self.0.query_row(sql, [&first.variant_id], |r| r.get(0))?;
+            let (name, category) = self.about(&first.variant_id)?;
             let one = &mut mods[*at];
+            one.set_category(&category);
             if letters(&name) != letters(&one.title) {
                 one.rest.insert("from".into(), name.into());
             }
         }
         Ok(())
+    }
+
+    /// The name of a version, and the category that it has in Library.
+    fn about(&self, variant: &str) -> Result<(String, String)> {
+        let sql = "SELECT name,category FROM variants WHERE id=?1";
+        Ok(self
+            .0
+            .query_row(sql, [variant], |r| Ok((r.get(0)?, r.get(1)?)))?)
     }
 }
 
@@ -1820,25 +1841,40 @@ mod tests {
             let settings = json!([{ "id": "a", "place": place, "value": 1, "default": null }]);
             json!({ "name": name, "title": title, "pages": [{ "title": "", "settings": settings }] })
         };
+        let mut page = one("dMenu/Glow.json", "Glow page", "plugin");
+        page["file"] = file.into();
         let mut all: Vec<Mod> = serde_json::from_value(json!([
             one("Glow.ini", "Glow", "plugin"),
             one("Wick", "LBC", "file"),
             one("moth_mcm", "long-burning candles", "save"),
             one("Moss", "Moss", "file"),
+            page,
         ]))
         .unwrap();
+        let sql = "UPDATE variants SET category=?1 WHERE name=?2";
+        for of in [
+            ("Lights", "Glowing Lamps"),
+            ("Immersion", "Long Burning Candles"),
+            ("Translations", "All in German"),
+        ] {
+            world.store.0.execute(sql, of).unwrap();
+        }
         world.store.name_plugins(&first.from, &mut all).unwrap();
         world.store.note_mods(&analysis, &mut all).unwrap();
         let all: Vec<_> = all
             .iter()
-            .map(|one| (&*one.title, one.rest.get("from").and_then(Value::as_str)))
+            .map(|one| {
+                let of = |key: &str| one.rest.get(key).and_then(Value::as_str);
+                (&*one.title, of("from"), of("category"))
+            })
             .collect();
         let expected = [
-            ("Glowing Lamps", None),
-            ("LBC", Some("Long Burning Candles")),
+            ("Glowing Lamps", None, Some("Lights")),
+            ("LBC", Some("Long Burning Candles"), Some("Immersion")),
             // The same, only written in another way.
-            ("long-burning candles", None),
-            ("Moss", None),
+            ("long-burning candles", None, Some("Immersion")),
+            ("Moss", None, None),
+            ("Glow page", None, Some("Lights")),
         ];
         assert_eq!(all, expected);
     }

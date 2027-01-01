@@ -380,6 +380,11 @@ export const harmOf = (setting: ModSetting, value: Value) => {
 const LONG = 240
 /** One look finds something among so many settings, so there is no search. */
 const FEW = 5
+/** The same for categories among so many mods. */
+const MANY = 12
+/** What has no mod, and mods without a category. */
+const OTHER = 'Other'
+const categoryOf = ({ category }: ModMenu) => category ?? OTHER
 
 type Props = {
   /** What the search has from the start, such as the name of one setting. */
@@ -564,6 +569,8 @@ export function ModSettings({
   const [picked, setPicked] = useState<number>()
   /** The search in the open mod. */
   const [inside, setInside] = useState('')
+  /** Only the mods of this category are in the list. */
+  const [category, setCategory] = useState('')
   /** They are still there after the window was closed. */
   const [drafts, setDrafts] = useState(() => draftsOf(profile.id))
   const latest = useRef(drafts)
@@ -1061,10 +1068,10 @@ export function ModSettings({
   )
   /** The mods with what the search finds in each, and all of them without one. */
   const found = useMemo(() => {
-    const mods = (all?.mods ?? []).map((menu) => {
-      const title = [plain(menu.title), menu.from, fileOf(menu)].join('\n').toLowerCase()
+    const words = wanted.split(/\s+/)
+    const look = (menu: ModMenu, title: string) => {
       // As in `skyui font`: what the name of the mod does not have, its settings need.
-      const rest = wanted.split(/\s+/).filter((word) => !title.includes(word))
+      const rest = words.filter((word) => !title.includes(word))
       const own = !rest.length
       const pages = own
         ? menu.pages
@@ -1079,13 +1086,34 @@ export function ModSettings({
         const name = `${nameOf(one)}\n${one.title}`.toLowerCase()
         return rest.every((word) => name.includes(word))
       }
-      const rank = own ? 0 : all.some(isNamed) ? 1 : 2
+      const rank = own ? 0 : all.some(isNamed) ? 1 : 3
       return { menu, pages, any, rank, total: all.filter(isSetting).length }
+    }
+    const mods = (all?.mods ?? []).map((menu) => {
+      const title = [plain(menu.title), menu.from, fileOf(menu)].join('\n').toLowerCase()
+      const own = look(menu, title)
+      // The category of the mod only helps where no name has what somebody searches.
+      const category = menu.category?.toLowerCase() ?? ''
+      if ((own.any && own.rank < 3) || !words.some((word) => category.includes(word))) return own
+      const more = look(menu, `${title}\n${category}`)
+      return more.any ? { ...more, rank: 2 } : own
     })
     return mods
       .filter(({ any }) => any)
       .sort((a, b) => a.rank - b.rank || order.compare(plain(a.menu.title), plain(b.menu.title)))
   }, [all, wanted, has])
+
+  /** How many mods each category of Library has here. */
+  const sizes = useMemo(() => {
+    const sizes = new Map<string, number>()
+    for (const menu of all?.mods ?? [])
+      sizes.set(categoryOf(menu), (sizes.get(categoryOf(menu)) ?? 0) + 1)
+    const last = (name: string) => +(name === OTHER)
+    return new Map([...sizes].sort(([a], [b]) => last(a) - last(b) || order.compare(a, b)))
+  }, [all])
+  // After a deployment, there can be no such mod any more.
+  const only = sizes.has(category) ? category : ''
+  const listed = only ? found.filter(({ menu }) => categoryOf(menu) === only) : found
 
   /** The lines at the left. The open one stays in sight with its pages, also when the search ends. */
   const rail = useRef<HTMLDivElement>(null)
@@ -1102,7 +1130,7 @@ export function ModSettings({
     window.addEventListener('resize', show)
     return () => window.removeEventListener('resize', show)
     // Who comes from the details of a mod has chosen it before the list is there.
-  }, [wanted, chosen, !all])
+  }, [wanted, chosen, only, !all])
 
   /** Not as the mod brought it. If nobody knows that, not as it was saved. */
   const differs = useCallback(
@@ -1214,7 +1242,7 @@ export function ModSettings({
   }
 
   // Where the search finds nothing, the pages for all mods are still there.
-  const pinned = !wanted || !found.length
+  const pinned = !wanted || !listed.length
   const goTo = (page: string) => {
     setCalm(fine)
     setPicked(undefined)
@@ -1231,7 +1259,7 @@ export function ModSettings({
   const open =
     onKeys || onChanged || onEarlier || onSaves || onFresh || onTheirs
       ? undefined
-      : (found.find(({ menu }) => chosen?.split('\n').includes(menu.name)) ?? found[0])
+      : (listed.find(({ menu }) => chosen?.split('\n').includes(menu.name)) ?? listed[0])
   const pages = open?.pages.filter(({ settings }) => settings.length) ?? []
   const page = pages[at] ?? pages[0]
   /** Shift and the like that a key has in settings of their own. The key says and sets them too. */
@@ -1671,6 +1699,24 @@ export function ModSettings({
               setAt(0)
             }}
           />
+          {all.mods.length > MANY && sizes.size > 1 && (
+            <select
+              className="t-small"
+              aria-label="Which mods"
+              value={only}
+              onChange={(e) => {
+                setCategory(e.currentTarget.value)
+                setAt(0)
+              }}
+            >
+              <option value="">All mods</option>
+              {[...sizes].map(([name, size]) => (
+                <option key={name} value={name}>
+                  {name} ({size.toLocaleString('en-US')})
+                </option>
+              ))}
+            </select>
+          )}
           <div className="scroll" ref={rail} {...railKeys}>
             {allKeys.lines.length > 0 && pinned && (
               <RailLine
@@ -1733,9 +1779,9 @@ export function ModSettings({
                 go={() => goTo(THEIRS)}
               />
             )}
-            {found.length > 0 && (
+            {listed.length > 0 && (
               <div className="cats">
-                {found.map(({ menu, total }) => (
+                {listed.map(({ menu, total }) => (
                   <div key={menu.name}>
                     <RailLine
                       name={plain(menu.title)}
@@ -2076,7 +2122,11 @@ export function ModSettings({
               )}
             </>
           ) : (
-            <p className="t-body">No settings match.</p>
+            <p className="t-body">
+              {found.length
+                ? `Nothing in “${only}” matches, but ${count(found.length, 'other mod')} ${found.length > 1 ? 'do' : 'does'}.`
+                : 'No settings match.'}
+            </p>
           )}
         </section>
       </Told>

@@ -1137,6 +1137,54 @@ test('a mod is found by the name that its menu has, the one in Atrium, and the o
   expect(lineOf('Moss')!.dataset.hint).toBeUndefined()
 })
 
+test('many mods can be looked at by their category in Library, and the search finds it', async () => {
+  const mods = structuredClone(MODS)
+  const [lamp, rain] = mods.mods
+  const more = Array.from({ length: 11 }, (_, i) => ({
+    ...{ ...rain, name: `Moss${i}.ini`, title: `Moss ${i}` },
+    category: i < 9 ? 'Immersion' : undefined,
+  }))
+  const names = () => lines().map((ln) => ln.querySelector('span')!.textContent)
+  const choice = () => document.querySelector<HTMLSelectElement>('.at-lograil select')
+  const choose = (name: string) =>
+    act(async () => {
+      choice()!.value = name
+      choice()!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  mods.mods = [{ ...lamp, category: 'Lamps and Light' }, { ...rain, category: 'Weather' }, ...more]
+  await open({ mods })
+  expect([...choice()!.options].map((one) => one.text)).toEqual([
+    ...['All mods', 'Immersion (9)', 'Lamps and Light (1)', 'Weather (1)', 'Other (2)'],
+  ])
+  await act(async () => lineOf('Magic Lamp')!.click())
+  await choose('Weather')
+  expect(names()).toEqual(['Quiet Rain'])
+  expect(text('.at-logbar h2')).toBe('Quiet Rain')
+  // What is there for all mods does not go.
+  expect(lineOf('Changed')).toBeTruthy()
+  await type(labelled('Search all settings'), 'lamp key')
+  expect(text('.at-mcm')).toBe('Nothing in “Weather” matches, but 1 other mod does.')
+  await type(labelled('Search all settings'), '')
+  // The one that was open before is open again.
+  await choose('')
+  expect(text('.at-logbar h2')).toBe('Magic Lamp')
+  // The category comes after names, and before what only an explanation has.
+  await type(labelled('Search all settings'), 'light')
+  expect(names()).toEqual(['Magic Lamp'])
+  await type(labelled('Search all settings'), 'weather key')
+  expect(names()).toEqual(['Quiet Rain'])
+  expect(document.querySelectorAll('.at-mcm li')).toHaveLength(1)
+  await type(labelled('Search all settings'), 'immersion')
+  expect(names()).toHaveLength(9)
+})
+
+test('a few mods need no choice of a category', async () => {
+  const mods = structuredClone(MODS)
+  mods.mods[0].category = 'Weather'
+  await open({ mods })
+  expect(document.querySelector('.at-lograil select')).toBeNull()
+})
+
 test('what has the name that somebody searches is above what only mentions it', async () => {
   const mods = structuredClone(MODS)
   mods.mods[1].pages[0].settings[0].title = 'Light at night'
@@ -2268,7 +2316,7 @@ test('where the search finds nothing, the pages for all mods are still there', a
   expect(text('.at-mcm')).toBe('No settings match.')
   await act(async () => lineOf('All keys')!.click())
   expect(find.value).toBe('')
-  expect(text('.at-bench h2.t-strong')).toContain('All keys')
+  expect(text('.at-logbar h2')).toContain('All keys')
 })
 
 test('the page with the changes says what each setting was, and what the mod has', async () => {

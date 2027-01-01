@@ -2238,7 +2238,7 @@ ol {
 .at-prof .at-facts > li > .t-num {
   text-align: left;
 }
-:is(.at-prof, .at-set, .at-pane) select {
+:is(.at-prof, .at-set, .at-pane, .at-librail) select {
   appearance: none;
   box-sizing: border-box;
   width: 100%;
@@ -2261,7 +2261,7 @@ ol {
   /* The row makes room for buttons without an edge. A message below leaves none above. */
   margin: 6px 8px 6px 0;
 }
-:is(.at-prof, .at-set, .at-pane) select option {
+:is(.at-prof, .at-set, .at-pane, .at-librail) select option {
   background: var(--sheet);
   color: var(--ink);
 }
