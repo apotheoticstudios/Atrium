@@ -448,6 +448,17 @@ fn write(ready: &Ready, rules: &Rules) -> Result<(Option<Plan>, Files)> {
     Ok((Some(plan), files))
 }
 
+/// Which program it is, and which part for the game is beside it. A newer Atrium brings others, and the
+/// looks have to be made again for both.
+pub(crate) fn edition(program: Option<PathBuf>) -> String {
+    let all = program.map(|program| [program.with_file_name("AtriumLooks.dll"), program]);
+    let about = |file: PathBuf| {
+        let file = fs::metadata(file).ok()?;
+        Some(format!("{} {:?}\n", file.len(), file.modified().ok()))
+    };
+    all.into_iter().flatten().filter_map(about).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,6 +619,21 @@ mod tests {
         let earlier = now["earlier"].as_array().unwrap();
         let lists: Vec<_> = earlier.iter().map(|one| &one["rules"]).collect();
         assert_eq!(lists, [&all, &json!(heights), &json!(guards())]);
+    }
+
+    #[test]
+    fn a_newer_part_for_the_game_is_a_change() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("atrium-looks");
+        let now = || edition(Some(program.clone()));
+        assert_eq!(edition(None), "");
+        fs::write(&program, "one").unwrap();
+        let alone = now();
+        fs::write(folder.path().join("AtriumLooks.dll"), "one").unwrap();
+        let both = now();
+        assert!(!alone.is_empty() && both != alone && now() == both);
+        fs::write(folder.path().join("AtriumLooks.dll"), "another").unwrap();
+        assert_ne!(now(), both);
     }
 
     #[test]

@@ -190,8 +190,11 @@ impl Store {
             return Ok(reads);
         }
         // These leave out whom the user names.
-        let people = serde_json::to_string(&self.people(profile)?).unwrap_or_default();
-        Ok(reads.map(|reads| hex(Sha256::new().chain_update(reads).chain_update(people))))
+        let mut all = serde_json::to_string(&self.people(profile)?).unwrap_or_default();
+        if own.kind == "looks" {
+            all += &looks::edition(own.program.find());
+        }
+        Ok(reads.map(|reads| hex(Sha256::new().chain_update(reads).chain_update(all))))
     }
     /// What a tool is about to work with. `saw` keeps it, once that went well.
     pub(crate) fn sees(&self, profile: &str, own: &Own) -> Result<Option<String>> {
@@ -235,7 +238,7 @@ impl Store {
             key: "OUTDATED_OUTPUT:own".into(),
             level: "warning",
             title: format!("The {names} are out of date"),
-            text: "Mods changed since Atrium made them. Update makes them again and deploys them."
+            text: "Mods or Atrium changed since they were made. Update makes them again and deploys them."
                 .into(),
             fix: Some("update"),
             ..Problem::default()
