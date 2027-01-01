@@ -1,4 +1,5 @@
 import { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { expect, test, vi } from 'vitest'
 import type {
   CollectionsApi,
@@ -8,6 +9,7 @@ import type {
   SetDetails,
   SetQuery,
 } from '../collections'
+import { Share } from '../features/CollectionDialogs'
 import type { Load, Loads } from '../nexus'
 import type { SiteAction } from '../sites'
 import {
@@ -1062,6 +1064,27 @@ test('Exporting asks which files to include, and says what others will miss', as
     },
   )
   expect(text('.at-says')).toContain('Only share it if you may.Oak')
+})
+
+test('Exporting warns about files that a tool made from other mods', async () => {
+  const rows = [await add('Oak', 1)]
+  await dispatch({ type: 'save', target: { id: 'default', revision: 1 }, rows })
+  const [oak] = (await workspace()).variants
+  const show = async (variant: typeof oak) => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const variants = new Map([[rows[0].variantId, variant]])
+    const own = { api: desktop().api, profile: await profile('default'), variants }
+    const save = async () => ({ id: 'default', revision: 2 })
+    await act(async () => root.render(<Share {...own} save={save} close={() => {}} />))
+    const said = text('.at-share')
+    await act(async () => root.unmount())
+    host.remove()
+    return said
+  }
+  expect(await show(oak)).not.toContain('may share')
+  const made = { ...oak, id: 'made-1', name: 'Outfits Output' }
+  expect(await show(made)).toContain('Outfits Output can have files from your other mods.')
 })
 
 test('A list that cannot be read says why and can be tried again', async () => {

@@ -5664,8 +5664,11 @@ body {
   padding-top: 8px;
 }
 .at-share .list {
-  max-height: min(180px, 100vh - 460px);
+  max-height: clamp(120px, 100vh - 460px, 180px);
   margin-top: 14px;
+}
+.at-share .list + p {
+  margin: 10px 0 0;
 }
 .at-dialog.at-share {
   width: 520px;
@@ -5674,7 +5677,7 @@ body {
   grid-template-columns: 20px minmax(0, 1fr) auto;
 }
 .at-dialog.at-getcol .list {
-  max-height: min(300px, 100vh - 420px);
+  max-height: clamp(120px, 100vh - 420px, 300px);
 }
 .at-getcol form > :is(p, .at-ask) {
   margin: 12px 0 0;

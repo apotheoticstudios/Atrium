@@ -8,7 +8,8 @@ import { isLive, setOf, type Leaving, type Own, type Shelf } from './collect'
 import { Bar, Confirm, Dialog } from './Dialog'
 import { failure } from './failure'
 import { hint } from './Hint'
-import { count } from './words'
+import { isMade } from './pairs'
+import { count, list } from './words'
 
 const MADE = 'Made by Atrium - '
 const Wrong = ({ children }: { children: string }) =>
@@ -333,6 +334,7 @@ export function Share({
     .filter((row) => row.enabled)
     .map((row) => variants.get(row.variantId)!)
     .filter(({ archive }) => !archive?.nexus?.fileId && !archive?.filename.startsWith(MADE))
+  const made = unknown.filter(isMade).map(({ name }) => name)
   async function go(e: FormEvent) {
     e.preventDefault()
     if (busy) return
@@ -400,7 +402,7 @@ export function Share({
             <h3
               className="t-small"
               {...hint(
-                'Atrium does not know where these are from. Others have to find those that you leave out',
+                'Nexus Mods does not have these, or Atrium does not know it. Others have to find or make those that you leave out',
               )}
             >
               Files to include
@@ -433,6 +435,11 @@ export function Share({
               )
             })}
           </div>
+        )}
+        {made.length > 0 && (
+          <p className="t-small muted">
+            {list(made)} can have files from your other mods. Only include what you may share.
+          </p>
         )}
         <Wrong>{error}</Wrong>
         <footer>

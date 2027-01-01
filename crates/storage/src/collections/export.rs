@@ -12,6 +12,7 @@ use crate::{
     library,
     nexus::GAME,
     preview::{data_path, own_key, Analysis, ROOT},
+    runs,
     unpack::{self, hex},
     Failure, LibraryFile, Progress, Result, Store, Target,
 };
@@ -109,7 +110,7 @@ impl Store {
             ..Manifest::default()
         };
         let mut files = Vec::new();
-        let [mut unknown, mut brought] = [const { Vec::new() }; 2];
+        let [mut unknown, mut made, mut brought] = [const { Vec::new() }; 3];
         let mut families = HashMap::new();
         let mut places = HashMap::new();
         for (at, id) in analysis.order.iter().enumerate() {
@@ -142,6 +143,10 @@ impl Store {
                 };
                 (entry.choices, entry.hashes) = (None, Vec::new());
                 brought.push(known.name.clone());
+            } else if id.starts_with(runs::MADE) {
+                let what = "Make these files on your own";
+                entry.source.instructions = format!("{what}: {}", known.filename);
+                made.push(known.name.clone());
             } else if entry.source.kind != "nexus" {
                 unknown.push(known.name.clone());
             }
@@ -238,6 +243,7 @@ impl Store {
 
         let mut notes = Vec::new();
         Note::add(&mut notes, "Atrium does not know which file on Nexus Mods these mods come from, so others have to find them on their own. Set the page of each mod, or say in the instructions where to get it.", unknown);
+        Note::add(&mut notes, "These mods were made on this computer, so nobody else has them. Include their files if you may share them, or say in the instructions how to make them.", made);
         Note::add(
             &mut notes,
             "The collection has the files of these mods. Only share it if you may share them.",

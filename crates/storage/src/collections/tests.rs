@@ -1623,6 +1623,59 @@ fn an_export_comes_back_the_same() {
     assert_eq!(other.store.collected_rules(&profile).unwrap()[0].1, rules);
 }
 
+/// Nobody finds these on a page, so others hear what they are.
+#[test]
+fn an_export_says_what_a_tool_made_on_this_computer() {
+    let mut world = World::new();
+    let path = world.pack("Oak.zip", &[("textures/oak.dds", b"oak")]);
+    let oak = world.import(&path, "Oak", "1");
+    world.save("Default", vec![row(&oak)], Policy::default());
+    let file = world.dir.path().join("built.nif");
+    fs::write(&file, b"built").unwrap();
+    let from = crate::runs::Gathered {
+        name: "Outfits Output".into(),
+        filename: crate::runs::made_from("Outfits"),
+        time: 0,
+        asked: false,
+        game: false,
+    };
+    let mesh = "meshes/built.nif".to_owned();
+    let files = BTreeMap::from([(mesh.clone(), (mesh.clone(), file, mesh, false))]);
+    let target = world.target("Default");
+    let made = world
+        .store
+        .make_version(from, files, Some(&target), &mut |_| true)
+        .unwrap();
+    for bundled in [vec![], vec![made.variant_id]] {
+        let (target, analysis) = (world.target("Default"), world.analysis("Default"));
+        let left_out = bundled.is_empty();
+        let about = Export {
+            name: "Mine".into(),
+            author: String::new(),
+            description: String::new(),
+            install_instructions: String::new(),
+            bundled,
+        };
+        let dest = world.dir.path().join(format!("{left_out}.zip"));
+        let rules = PluginRules::default();
+        let notes = world
+            .store
+            .export_collection(&target, &analysis, about, rules, &dest, |_| true)
+            .unwrap();
+        assert_eq!(notes[0].names, ["Oak"]);
+        assert_eq!(notes[1].names, ["Outfits Output"]);
+        assert_eq!(notes[1].message.contains("made on this computer"), left_out);
+        let id = world
+            .store
+            .add_collection(&dest, None, |_| true)
+            .unwrap()
+            .id;
+        let entry = world.store.manifest(&id).unwrap().mods.remove(1);
+        let said = "Make these files on your own: Files that Outfits wrote";
+        assert_eq!(entry.source.instructions == said, left_out);
+    }
+}
+
 /// The names that Vortex reads. They have to stay as they are.
 #[test]
 fn an_export_has_the_form_that_vortex_expects() {

@@ -94,7 +94,7 @@ export function conflictsOf(files: PreviewFile[], rows: Row[], variants: Variant
 }
 
 /** What a tool made from the other mods. */
-const isMade = (mod: Variant) => mod.id.startsWith('made-')
+export const isMade = (mod: Variant) => mod.id.startsWith('made-')
 /** What Outfit builder built, and what somebody built with BodySlide. The library asks the same. */
 const isBuilt = (mod: Variant) => mod.archive?.filename === 'Files that Outfits wrote'
 const isBuiltByHand = (mod: Variant) => /bodyslide/i.test(mod.archive?.filename ?? '')
