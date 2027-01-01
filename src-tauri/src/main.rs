@@ -749,6 +749,12 @@ fn main() {
         sites::site,
         solved::inbox_action
     ]);
+    let mut context = tauri::generate_context!();
+    // On Windows, F5 would load the page again, also in the middle of a build. The command line of
+    // Tauri does not know this in tauri.conf.json yet.
+    for window in &mut context.config_mut().app.windows {
+        window.browser_accelerator_keys = false;
+    }
     let app = tauri::Builder::default()
         // This one has to come first, so that a second start ends before it does anything else.
         .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
@@ -796,7 +802,7 @@ fn main() {
             }
             commands(invoke)
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("Unable to start Atrium");
     logs::start(app.handle());
     app.run(|_, event| {

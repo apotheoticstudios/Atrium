@@ -61,6 +61,7 @@ If a build goes into the VM, start this one instead. It is the same run, and als
 gh workflow run phase1.yml --ref main -f game-folder=true
 ```
 
+- After a change in `tauri.conf.json`, first run `npm run tauri -- build --debug --no-bundle --ci` on your Mac. It refuses what it does not know, and no other check sees that.
 - Nobody waits for the result. Go on or end your session. Whoever sees a run that failed fixes it.
 - Only a build for the VM has to wait until `verify` has passed.
 - A change that only touches documents needs no run. `[skip ci]` in a commit is no longer needed.
