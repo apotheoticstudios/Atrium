@@ -1480,21 +1480,26 @@ export function ModSettings({
   const isOpen = (menu: ModMenu, setting: ModSetting) =>
     isSetting(setting) && !isFixed(setting) && valueOf(menu, setting) === null
   /** Whether anything is known about a setting of this mod, besides its name. */
-  const explains = open?.menu.pages.some(({ settings }) =>
-    settings.some(
+  const ofOpen = open?.menu.pages.flatMap(({ settings }) => settings) ?? []
+  /** Such as a menu with a button for a backup. */
+  const isForGame = ofOpen.length > 0 && !ofOpen.some(isSetting)
+  const explains =
+    isForGame ||
+    ofOpen.some(
       (one) =>
-        one.default !== null || helpOf(one) || one.why || one.needs || isOpen(open.menu, one),
-    ),
-  )
+        one.default !== null || helpOf(one) || one.why || one.needs || isOpen(open!.menu, one),
+    )
   /** What the line below a page says about one of its settings, or before anybody points at one. */
   const about = (key: string) => {
     const line = byId.get(key)
     if (!line) {
       const has = (is: (one: ModSetting) => unknown) =>
         pages.some(({ settings }) => settings.some(is))
-      const text = has((one) => isOpen(open!.menu, one))
-        ? `“?” and “${UNKNOWN}”: ${OPEN}`
-        : has(helpOf) && 'Point at a setting to see what it is for.'
+      const text = isForGame
+        ? 'Nothing to set here. This menu only has buttons and texts for the game.'
+        : has((one) => isOpen(open!.menu, one))
+          ? `“?” and “${UNKNOWN}”: ${OPEN}`
+          : has(helpOf) && 'Point at a setting to see what it is for.'
       return <p className="t-small muted">{text}</p>
     }
     const { menu } = line
@@ -1715,7 +1720,7 @@ export function ModSettings({
                       here={menu === open?.menu}
                       own={changedOf.get(menu)! > 0}
                       worst={menu.damaged ? DAMAGED : harmed.has(menu.name) ? HARM : undefined}
-                      end={menu.damaged ? '' : total.toLocaleString('en-US')}
+                      end={menu.damaged || !total ? '' : total.toLocaleString('en-US')}
                       go={() => {
                         setChosen(menu.name)
                         setAt(0)

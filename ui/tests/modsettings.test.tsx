@@ -2627,6 +2627,15 @@ test('if a mod says nothing about its settings, its page has the room', async ()
   expect(document.querySelector('.at-told')).toBeNull()
 })
 
+test('a menu that only has buttons for the game says that there is nothing to set', async () => {
+  const button = { kind: 'shown', place: 'game', value: 'Press it' } as const
+  await open({ mods: only([own({ ...button, id: 'a\tb\tSave', title: 'Backup' })]) })
+  expect(mods()).toEqual(['Lamp'])
+  expect(text('.at-told')).toBe(
+    'Nothing to set here. This menu only has buttons and texts for the game.',
+  )
+})
+
 test('the line below a page says what the setting under the pointer is for', async () => {
   await open()
   const told = () => text('.at-told')
