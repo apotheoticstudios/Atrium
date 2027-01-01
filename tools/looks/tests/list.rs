@@ -2037,9 +2037,10 @@ fn one_person_with_several_records_is_one() {
     );
     assert_eq!(number("A23"), "A23");
 
-    // A page can leave all of them alone at once, and says why.
+    // A page can leave all of them alone at once, and says why. What NPC clothing knows of people is no fault.
     let rules = setup.0.0.join("rules.json");
-    let people = json!({ "never": ["0xA11~Skyrim.esm"] });
+    let tags = json!({ "0xA12~Skyrim.esm": { "work": "cook" } });
+    let people = json!({ "never": ["0xA11~Skyrim.esm"], "tags": tags });
     fs::write(&rules, json!({ "rules": [], "people": people }).to_string()).unwrap();
     let mut program = Command::new(env!("CARGO_BIN_EXE_atrium-looks"));
     program.arg("write").arg(setup.0.data()).arg(setup.0.list());

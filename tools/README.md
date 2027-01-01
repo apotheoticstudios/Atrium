@@ -42,7 +42,7 @@ Only while BodySlide runs, there is a second one beside it, `CalienteTools\BodyS
 If parts are left out, `BuildSelection.xml` has a line for each of them during the build. The file of the user is `BuildSelection.xml.before` meanwhile, and comes back after it, also after a build that was stopped.
 It builds only what has changed since the last build in the same output folder. With that folder, `plan` says whether a build is needed.
 `shape` writes one mesh into the file as a build would make it for a heavy body, without BodySlide, so that a window can show it before that. It moves the points as the sliders of the preset do, and cuts off what a build cuts off. The light on it is that of the mesh before. It writes nothing and ends with 0 if it cannot tell, such as for a mesh of the older Skyrim.
-`figures` and `figure` say what shapes look like on the installed body, as in NPC looks below. They take a file with a line for each: the body, a tab, and the preset. Nothing of one that is not there.
+`figures` and `figure` say what shapes look like on the installed body, as in NPC looks below. They take a file with a line for each: the body, a tab, and the preset. After another tab can come how heavy somebody is, from 0 to 100; without it they are heavy, as BodySlide shows a preset. Nothing of one that is not there.
 
 Nothing has to be chosen. The builder takes a body, a preset and one of the sets that make the same mesh by itself, and says what told it.
 `--body`, `--preset` and `--set <name of the set>` change that. `--prefer <type>` is for all clothes that come with and without something: `physics`, `skimpy` or `heels`, or `no-physics`, `no-skimpy` or `no-heels`.
@@ -421,7 +421,7 @@ It draws tattoos into small PNG files, 256 x 256: only the part of the texture w
 cargo run -p atrium-looks -- figures <Data folder> <shapes.json>
 ```
 
-It says what shapes look like on the installed body, in the order of the file, which has a list of `{ "name", "sex", "file" }` as `choices` names them. Each has a `picture`: the body as the sliders make it, with the hands, the feet and the head that are installed, in one grey, without its skin and **always in plain underwear**. The program takes the body out below that and puts a smooth cloth there, so the details of a mesh are in no picture and in nothing that this prints. `src/figure.rs` does that, and there is no other way out. It is base64 of two bytes for each dot of 160 x 280, how solid it is and how light, and after a 0 comes how many dots are empty. `figure` instead of `figures` gives a `model` for a window that turns it: points, normals and triangles. A normal is as long as light gets there. A part that does not fit to the body is left out, and its place is closed.
+It says what shapes look like on the installed body, in the order of the file, which has a list of `{ "name", "sex", "file" }` as `choices` names them. `weight` beside them is how heavy somebody is, from 0 to 100, and the body is as the game makes it for them; without it they are heavy, as BodySlide shows a preset. Each has a `picture`: the body as the sliders make it, with the hands, the feet and the head that are installed, in one grey, without its skin and **always in plain underwear**. The program takes the body out below that and puts a smooth cloth there, so the details of a mesh are in no picture and in nothing that this prints. The cloth follows the outline of the body, a quarter of a unit thick, and everything else is exactly the mesh. `src/figure.rs` does that, and there is no other way out. It is base64 of two bytes for each dot of 160 x 280, how solid it is and how light, and after a 0 comes how many dots are empty. `figure` instead of `figures` gives a `model` for a window that turns it: points, normals and triangles. A normal is as long as light gets there. A part that does not fit to the body is left out, and its place is closed.
 
 A body that this cannot cover has a `form` instead, for a plain dummy as in a shop: the outline of the trunk, of the right leg and of the right arm, every 2.5 % of the height from the top, as cloth would lie around it. Each has its height, its middle from left to right and from back to front, and how far it goes from there to 16 sides, in thousandths of the height of the body. Without a trunk, legs or arms there is neither.
 
@@ -435,7 +435,7 @@ It says as JSON what the part in the game did when Skyrim ran last: `people` is 
 cargo run -p atrium-looks -- why <Data folder> <plugins.txt> <rules.json or --everybody> <NPC> [--json]
 ```
 
-It says in words what one NPC gets and by which rule, or why nothing. With `--json` it is a list, as `npcs` of `write`, since several can have the name. Whoever is not surely an adult is refused. The NPC can be the name that the game shows, an EditorID, or like `0x1A696~Skyrim.esm`. It writes nothing.
+It says in words what one NPC gets and by which rule, or why nothing. With `--json` it is a list, as `npcs` of `write`, since several can have the name. `weight` is how heavy the game makes them, from 0 to 100. Whoever is not surely an adult is refused. The NPC can be the name that the game shows, an EditorID, or like `0x1A696~Skyrim.esm`. It writes nothing.
 
 ```
 cargo run -p atrium-looks -- write <Data folder> <plugins.txt> <rules.json or --everybody> <output folder> [--json]

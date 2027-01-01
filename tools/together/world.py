@@ -99,7 +99,7 @@ def game():
             flags = struct.pack('<I', k % 2 | (0x20 if unique else 0)) + bytes(20)
             race_of = RACES.get(name) or {5: 0x804, 6: 0x805, 7: 0x806}.get(k // 2 % 8, 0x801)
             out.append(record('NPC_', form, text('EDID', f'{mesh(name)}{k}'), text('FULL', f'{name} {k + 1}' if unique else name), field('ACBS', flags),
-                              link('RNAM', race_of), link('DOFT', wears[clothes]), *(field('SNAM', struct.pack('<I', one) + bytes(4)) for one in (0x2000 + n, town, *([0x5C84D] if name == 'Housecarl' else [])))))
+                              link('RNAM', race_of), link('DOFT', wears[clothes]), field('NAM7', struct.pack('<f', k * 30 % 101)), *(field('SNAM', struct.pack('<I', one) + bytes(4)) for one in (0x2000 + n, town, *([0x5C84D] if name == 'Housecarl' else [])))))
     chests = b''
     for n, (name, deals) in enumerate(SHOPS):
         out += [record('FLST', 0x2200 + n, text('EDID', name + 'Goods'), *(link('LNAM', word) for word in deals)), record('CONT', 0x2210 + n, text('EDID', name + 'Chest')),

@@ -109,6 +109,9 @@ pub struct People {
     pub never: Vec<String>,
     /// If the rules are also about those who can follow the player.
     pub followers: bool,
+    /// What the user knows better about somebody. Only NPC clothing uses it so far.
+    #[allow(dead_code)]
+    pub tags: HashMap<String, serde_json::Value>,
 }
 
 /// Why no rule is about somebody.
