@@ -8,8 +8,8 @@ use crate::rules::{
     Given, Groups, Named, Others, can_give, given, in_parallel, is_no_piece, is_placeholder,
     is_somebody, is_unfit, named,
 };
-use crate::tags;
-use crate::types::{MAINS, ON_TOP, OWNERS, STYLES};
+use crate::types::{MAINS, ON_TOP, OWNERS, STYLES, part_of};
+use crate::{suits, tags};
 use atrium_plugins::{Armor, Game, Id, Race};
 use serde::Serialize;
 use serde_json::Value;
@@ -119,6 +119,12 @@ struct Type {
     /// The categories that have this style.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     of: Vec<String>,
+    /// The older style that it is a part of. Whoever chose that one gets this too.
+    #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
+    part_of: Option<&'static str>,
+    /// Who gets it by itself, such as "Only for cooks". Nothing if everybody does.
+    #[serde(rename = "for", skip_serializing_if = "Option::is_none")]
+    for_whom: Option<String>,
 }
 
 /// A mod with something to wear.
@@ -299,7 +305,7 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
         let also = records.get(&npc.id).into_iter().flatten();
         let also = also.filter(|id| **id != npc.id);
         let own = (0..OWNERS.len()).filter(|at| OWNERS[*at].races.is_empty());
-        let own = own.filter(|at| kinds.owners.has(For::Some(*at), &person));
+        let own = own.filter(|at| kinds.is_for(game, For::Some(*at), &person));
         Some(Known {
             own: own.collect(),
             now: person
@@ -481,6 +487,8 @@ fn types() -> Types {
                 name,
                 top: ON_TOP.contains(main),
                 of: Vec::new(),
+                part_of: None,
+                for_whom: None,
             })
             .collect(),
         styles: STYLES
@@ -490,6 +498,8 @@ fn types() -> Types {
                 name: style.name,
                 top: false,
                 of: style.of.iter().filter_map(|main| name(*main)).collect(),
+                part_of: part_of(style.id),
+                for_whom: suits::for_whom(style.id),
             })
             .collect(),
         tags: tags::names(),

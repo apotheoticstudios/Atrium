@@ -24,6 +24,7 @@ mod rules;
 mod shops;
 mod skypatcher;
 mod spid;
+mod suits;
 mod tags;
 mod texture;
 mod types;

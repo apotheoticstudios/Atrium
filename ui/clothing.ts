@@ -7,8 +7,9 @@ export type Kind = string
 export type ClothingTypes = {
   /** The categories. Those with `top` go on top of the clothes, such as hats. */
   mains: { id: string; name: string; top?: boolean }[]
-  /** The subtypes, with the categories that have them. */
-  styles: { id: string; name: string; of: string[] }[]
+  /** The subtypes, with the categories that have them, the older one that each is a part of, and
+   * who gets it by itself, such as "Only for cooks". */
+  styles: { id: string; name: string; of: string[]; in?: string; for?: string }[]
 }
 /** The first rule that is about somebody counts. */
 export type ClothingRule = {

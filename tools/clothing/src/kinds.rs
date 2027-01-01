@@ -4,14 +4,17 @@
 use crate::combine::{BODY, FEET, HANDS_AND_FEET, HEAD, JEWELLERY, is_ours, slots, to_combine};
 use crate::covers::Covering;
 use crate::fit::Meshes;
+use crate::leaders;
 use crate::person::{Person, all, any, same};
 use crate::rules::{armors, can_give};
 use crate::spid::can_name;
+use crate::suits::{self, Suits};
 use crate::tags::{self, Said, Tags};
 pub use crate::types::{For, Kind, Main, is_private, words};
 use crate::types::{
     MODERN, ON_TOP, OWNERS, cloth_of, has, is_for_creatures, is_foreign, is_garment, is_modern,
-    is_no_clothes, is_robe, is_skimpy, is_underwear, owner_of, style_in, style_of,
+    is_no_clothes, is_not_real, is_robe, is_skimpy, is_underwear, owner_of, style_in, style_of,
+    work_of,
 };
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit};
 use std::cmp::Reverse;
@@ -70,6 +73,9 @@ enum Label {
 /// By plugins and by reasons.
 type Unsure = HashMap<String, BTreeMap<&'static str, Vec<Id>>>;
 
+/// What somebody is, and what suits them.
+type About = (Arc<Tags>, Suits);
+
 /// What is known about a piece or an outfit.
 #[derive(Clone, Debug)]
 pub struct Tag {
@@ -82,6 +88,8 @@ pub struct Tag {
     pub private: bool,
     /// How many words of its name it shares with the clothes in its mod that fit it best.
     best: usize,
+    /// Whom it is made for, by its place in the list of `suits.rs`.
+    pub suits: Option<usize>,
 }
 
 /// What a mod has.
@@ -127,7 +135,7 @@ pub struct Kinds {
     /// What the user says about people.
     pub said: HashMap<Id, Said>,
     /// By the IDs of a person. To find them takes some time, and many rules ask.
-    people: RwLock<HashMap<Vec<Id>, Arc<Tags>>>,
+    people: RwLock<HashMap<Vec<Id>, About>>,
     /// Only if the user wants no others.
     pub covering: Option<Covering>,
 }
@@ -145,16 +153,33 @@ impl Kinds {
         })
     }
 
-    /// What this person is, as the user says or as the game shows it.
-    pub fn tags_of(&self, game: &Game, person: &Person) -> Arc<Tags> {
+    /// What this person is, as the user says or as the game shows it, and what suits them.
+    pub fn about(&self, game: &Game, person: &Person) -> About {
         let known = |all: &HashMap<_, _>| all.get(&person.ids).cloned();
-        if let Some(tags) = known(&self.people.read().unwrap()) {
-            return tags;
+        if let Some(about) = known(&self.people.read().unwrap()) {
+            return about;
         }
-        let tags = Arc::new(tags::of(game, person, self.said.get(&person.npc.id)));
+        let tags = tags::of(game, person, self.said.get(&person.npc.id));
+        let suits = Suits::new(&tags, leaders::leads(person));
+        let about = (Arc::new(tags), suits);
         let mut all = self.people.write().unwrap();
-        all.insert(person.ids.clone(), Arc::clone(&tags));
-        tags
+        all.insert(person.ids.clone(), about.clone());
+        about
+    }
+
+    /// If clothes that are made for these are made for this person. What the user says about their
+    /// work counts more than the factions.
+    pub fn is_for(&self, game: &Game, owner: For, person: &Person) -> bool {
+        let tag = match owner {
+            For::Some(at) => OWNERS[at].tag(),
+            _ => None,
+        };
+        let has = |tag| self.about(game, person).0.has(tag);
+        let said = self.said.get(&person.npc.id);
+        match tag {
+            Some(tag) if said.is_some_and(|said| said.work.is_some()) => has(tag),
+            _ => self.owners.has(owner, person) || tag.is_some_and(has),
+        }
     }
 
     pub fn read(game: &Game, decided: &Decided) -> Self {
@@ -291,6 +316,7 @@ impl Kinds {
                         skimpy: tag.private,
                         main: Some(main),
                     });
+                    tag.suits = suits_of(tag.kind, false, work_of(&tag.words));
                 }
                 tag.best = own().map(|body| alike(body, tag)).max().unwrap_or(0);
                 match tag.kind {
@@ -375,7 +401,7 @@ impl Kinds {
         let bodies = outfit.map_or(Vec::new(), |outfit| bodies(game, outfit));
         let all = bodies.iter().filter(|a| !self.of_one.contains_key(&a.id));
         let mut all = all.filter_map(|armor| self.tag(armor.id)?.owner);
-        all.any(|owner| self.owners.has(owner, person))
+        all.any(|owner| self.is_for(game, owner, person))
     }
 
     /// If these are parts of one set, and how good they go together. Less is better. What goes with
@@ -501,8 +527,15 @@ impl Kinds {
             }
             _ => own.map(with_style),
         };
+        let is_strong = class < 2 && style_of(Main::Strong, &names).is_some_and(is_strong);
+        // Whoever chose a style knows better than the name.
+        let chosen = self.things.get(&armor.id).copied().flatten();
+        let by_name = chosen.is_none_or(|kind| kind.style.is_none());
+        let work = names.iter().find_map(|words| work_of(words));
+        let suits = suits_of(kind, is_strong && by_name, work.filter(|_| by_name));
         let words = names.into_iter().next().unwrap_or_default();
         Tag {
+            suits,
             kind,
             owner: owner_of(&words, class < 2),
             words,
@@ -606,7 +639,10 @@ impl Kinds {
             }
             _ => of_all(),
         };
+        let suits = tags.iter().filter_map(|tag| tag.suits);
+        let suits = suits.chain(suits_of(kind, false, work_of(&name)));
         Tag {
+            suits: suits.min_by_key(|at| !suits::is_only_for_some(*at)),
             kind,
             owner: owner.or_else(|| owner_of(&name, class < 2)),
             words: name,
@@ -635,6 +671,16 @@ impl Kinds {
 }
 
 /// What makes armor strong stands first in the list of styles.
+/// An amulet of Mara is not only for her priests.
+fn suits_of(
+    kind: Result<Kind, &'static str>,
+    is_strong: bool,
+    work: Option<&str>,
+) -> Option<usize> {
+    let is_one = |kind: &Kind| kind.main != Some(Main::Jewelry);
+    suits::of(kind.ok().filter(is_one)?, is_strong, work)
+}
+
 fn is_strong(style: &str) -> bool {
     ["daedric", "dragon", "stalhrim", "ebony", "glass", "madness"].contains(&style)
 }
@@ -700,7 +746,9 @@ pub fn is_for_people(game: &Game, outfit: &Outfit) -> bool {
     let bodies = bodies(game, outfit);
     let has_clothes = armors(game, outfit).any(is_one);
     let has_gear = || outfit.items.iter().any(|id| game.armor(*id).is_none());
-    (has_clothes || has_gear()) && (bodies.is_empty() || bodies.into_iter().any(is_one))
+    !is_not_real(&outfit.editor_id)
+        && (has_clothes || has_gear())
+        && (bodies.is_empty() || bodies.into_iter().any(is_one))
 }
 
 /// The races of all people, not of animals.

@@ -27,6 +27,7 @@ import {
   visit,
   wait,
 } from './app'
+import { takes } from '../features/Kinds'
 import { nexus } from './site'
 
 app.own = true
@@ -1653,6 +1654,16 @@ test('modern clothes are only for those that they are chosen for', async () => {
   await choose(label, 'Simple clothes')
   await looked()
   expect(chosen('Simple clothes: ' + label)).toEqual(['Modern'])
+})
+
+test('an older type also has what is a type of its own now', () => {
+  const styles = [
+    { id: 'tavern', name: 'Tavern', of: ['simple'] },
+    { id: 'cook', name: 'Cook', of: ['simple'], in: 'tavern' },
+  ]
+  const types = { ...SHOP.types, styles }
+  expect(takes(types, 'simple/tavern', 'simple/cook')).toBe(true)
+  expect(takes(types, 'simple/cook', 'simple/tavern')).toBe(false)
 })
 
 test('a type that is the same as Automatic still shows its subtypes', async () => {

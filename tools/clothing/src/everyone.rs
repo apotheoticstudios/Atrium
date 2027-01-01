@@ -6,32 +6,30 @@ use crate::rules::{
     Given, Groups, Others, Rule, Rules, given, in_parallel, is_somebody, is_stripped,
 };
 use crate::spid::What;
-use crate::types::{OWNERS, TASTES};
-use crate::{choices, general, groups};
+use crate::suits::{self, Rank, Suits};
+use crate::types::OWNERS;
+use crate::{choices, general, groups, rules};
 use atrium_plugins::{Game, Id};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// All mods with clothes that nobody wears yet, and those in `Rules::also`.
 const ALL: &str = "*";
-/// With fewer clothes of a style than this, a whole group would look the same.
-const ENOUGH: usize = 3;
 
 /// What only the program decides, for rules that go by types.
 #[derive(Clone, Debug, Default)]
 pub struct Auto {
     /// The mods that came from the star.
     pub all: BTreeSet<String>,
-    /// Also what these mods have for another group or race.
-    pub of_others: bool,
     /// The mods are the files of the game, so only what many people wear there.
     pub of_game: bool,
     /// Only clothes that are made for these, and what they have in the game.
     pub owner: Option<For>,
     /// Only these people.
     pub only: Option<HashSet<Id>>,
-    /// Styles that suit these people best.
-    pub taste: &'static [&'static str],
+    /// What suits most of these people, if that matters: where all get the same, and where there
+    /// are several types to choose from.
+    pub suits: Option<Suits>,
     /// The type of a slider that this stands for, for women or men.
     pub share: Option<(bool, Kind)>,
     /// How many of 100 have something of this type on top of their clothes.
@@ -86,13 +84,6 @@ pub fn for_town(name: &str) -> Value {
     })
 }
 
-/// The styles that suit a group of people.
-pub fn taste(group: Option<&str>) -> &'static [&'static str] {
-    let mut all = TASTES.iter();
-    let own = all.find(|(name, _)| group.is_some_and(|group| same(group, name)));
-    own.map_or(&[], |(_, styles)| styles)
-}
-
 /// Puts the names of the mods into the rules. One that stays with the type that people wear
 /// becomes one rule for each type. What is made for some people goes to them first, and to nobody
 /// else. Behind all of them come the rules for those who have none.
@@ -105,7 +96,7 @@ pub fn expand(
 ) -> Rules {
     let takes_all = |rule: &Rule| rule.mods.iter().any(|name| name == ALL);
     let survey = (rules.general.is_some() || rules.rules.iter().any(takes_all))
-        .then(|| Survey::new(game, others));
+        .then(|| Survey::new(game, others, kinds));
     let free = survey.as_ref().map_or(Vec::new(), |survey| {
         unworn(game, survey, kinds, &rules.also)
     });
@@ -114,7 +105,7 @@ pub fn expand(
     if free.is_empty() && is_read && survey.is_some() {
         problems.push("There is no mod with clothes that nobody wears yet.".into());
     }
-    let special = special(game, kinds, &free);
+    let of_free = special(game, kinds, &free);
     // A town that keeps its clothes also gets nothing from the rules for the work of its people.
     let general = rules.general.as_ref();
     let keeps = general.map_or(&[][..], |general| &general.keeps).iter();
@@ -153,25 +144,12 @@ pub fn expand(
         }
         rule.mods = mods.into_iter().collect();
         rule.by_kind = true;
-        if let [group] = &*rule.who.groups {
-            rule.auto.taste = taste(Some(group));
-        }
-        for owner in special.iter().filter(|_| !rule.auto.all.is_empty()) {
+        for owner in of_free.iter().filter(|_| !rule.auto.all.is_empty()) {
             expanded.extend(for_owner(game, &rule, *owner, kinds));
         }
         if !rule.kinds.is_empty() {
-            // Whoever chooses a type wants it, also if all of it is made for others.
-            let has = |rule: &Rule| {
-                let mut all = rule.kinds.iter();
-                all.any(|kind| !bodies(game, rule, kinds, *kind).is_empty())
-            };
-            rule.auto.of_others = !has(&rule);
-            // What is made for one person or for nobody comes last.
-            if !has(&rule) {
-                let all = std::mem::take(&mut rule.auto.all);
-                if !has(&rule) {
-                    (rule.auto.of_others, rule.auto.all) = (false, all);
-                }
+            if rule.uniform || rule.kinds.len() > 1 {
+                rule.auto.suits = most(game, &rule, kinds);
             }
             expanded.push(rule);
             continue;
@@ -180,6 +158,9 @@ pub fn expand(
             if rule.who.wears.is_empty() || rule.who.wears.contains(&kind) {
                 let mut one = rule.clone();
                 (one.who.wears, one.kinds) = (vec![kind], vec![kind]);
+                if rule.uniform {
+                    one.auto.suits = most(game, &one, kinds);
+                }
                 expanded.push(one);
             }
         }
@@ -199,7 +180,7 @@ pub fn expand(
             survey,
             free: &free,
             own: &of_game(game),
-            special: &special,
+            special: &of_free,
             people: &rules.people,
             keeps: &general.keeps,
             at_home: &at_home,
@@ -213,6 +194,24 @@ pub fn expand(
     expanded.sort_by_key(|rule| !rule.is_choice());
     rules.rules = expanded;
     rules
+}
+
+/// What suits the most of those whom a rule is about.
+fn most(game: &Game, rule: &Rule, kinds: &Kinds) -> Option<Suits> {
+    let adults: Adults = game.adults().map(|npc| (npc.id, npc)).collect();
+    let found = rules::find(game, &adults, rule, kinds, &mut Vec::new());
+    let all: Vec<_> = adults.values().copied().collect();
+    let suits = in_parallel(&all, |npc| {
+        let person = Person::new(game, &adults, npc, None);
+        let fits = is_somebody(game, &person) && found.fits(game, &person, npc.id);
+        fits.then(|| kinds.about(game, &person).1)
+    });
+    let mut counts: BTreeMap<Suits, usize> = BTreeMap::new();
+    for suits in suits.into_iter().flatten() {
+        *counts.entry(suits).or_default() += 1;
+    }
+    let most = counts.into_iter().max_by_key(|(_, count)| *count);
+    Some(most.map_or_else(Suits::default, |(suits, _)| suits))
 }
 
 /// The files of the game itself that are active.
@@ -252,6 +251,15 @@ pub fn for_owner(game: &Game, rule: &Rule, owner: For, kinds: &Kinds) -> Option<
     is_there.then_some(one)
 }
 
+/// If a rule gives what a mod made for these. Whoever names the mod wants it for everybody.
+fn gives(rule: &Rule, name: &str, owner: Option<For>) -> bool {
+    match (rule.auto.owner, owner) {
+        (own, owner) if own == owner => true,
+        (Some(_), _) | (_, Some(For::Creatures)) => false,
+        _ => !rule.auto.all.contains(name),
+    }
+}
+
 /// The outfits and the pieces for the body that a rule may give of one type.
 pub fn bodies(game: &Game, rule: &Rule, kinds: &Kinds, kind: Kind) -> Vec<Id> {
     let fits = |name: &str, id: &Id| {
@@ -261,15 +269,10 @@ pub fn bodies(game: &Game, rule: &Rule, kinds: &Kinds, kind: Kind) -> Vec<Id> {
         let Some(tag) = kinds.tag(*id) else {
             return false;
         };
-        // Whoever names a mod or a style wants it for these people.
-        let is_named = !rule.auto.all.contains(name) || kind.style.is_some();
-        let is_theirs = match (rule.auto.owner, tag.owner) {
-            (_, Some(For::Creatures)) => false,
-            (Some(own), owner) => owner == Some(own),
-            (None, Some(For::Some(_))) if rule.auto.of_others => true,
-            (None, owner) => owner.is_none() || is_named,
-        };
-        is_theirs
+        // Whoever names a style wants it for these people.
+        let is_asked_for = kind.style.is_some() && rule.auto.owner.is_none();
+        let is_theirs = is_asked_for && tag.owner != Some(For::Creatures);
+        (is_theirs || gives(rule, name, tag.owner))
             && tag
                 .kind
                 .is_ok_and(|one| kind.takes(one) && one.is_for_body())
@@ -282,15 +285,7 @@ pub fn bodies(game: &Game, rule: &Rule, kinds: &Kinds, kind: Kind) -> Vec<Id> {
         let all = stock.outfits.iter().chain(&stock.bodies);
         all.filter(move |id| fits(name, id)).copied()
     });
-    let mut all: Vec<_> = all.collect();
-    let suits = |id: &Id| {
-        let style = kinds.kind(*id).and_then(|kind| kind.style);
-        style.is_some_and(|style| rule.auto.taste.contains(&style))
-    };
-    if kind.style.is_none() && all.iter().filter(|id| suits(id)).count() >= ENOUGH {
-        all.retain(suits);
-    }
-    all
+    all.collect()
 }
 
 /// What a rule gives of the first of its types that its mods have at all: outfits, and pieces with
@@ -306,16 +301,20 @@ pub fn things(game: &Game, rule: &Rule, kinds: &Kinds) -> (Vec<Id>, Vec<Id>) {
         .kinds
         .iter()
         .map(|kind| (*kind, bodies(game, rule, kinds, *kind)));
-    let first = found.into_iter().find(|(_, all)| !all.is_empty());
+    let about = (game, rule, kinds);
+    let suits = |id: &Id| {
+        let most = rule.auto.suits;
+        most.is_none_or(|suits| suits::rank(about, suits, *id) < Rank::Not)
+    };
+    let found: Vec<_> = found.filter(|(_, all)| !all.is_empty()).collect();
+    let first = found.iter().find(|(_, all)| all.iter().any(suits));
+    let first = first.or(found.first()).cloned();
     let stock = || rule.mods.iter().filter_map(|name| kinds.stock(name));
     // What is made for others stays with them.
     let is_theirs = |id: &Id| {
         let owner = kinds.tag(*id).and_then(|tag| tag.owner);
-        let is_named = |name: &String| !rule.auto.all.contains(name);
-        owner.is_none()
-            || owner == rule.auto.owner
-            || (rule.auto.of_others && matches!(owner, Some(For::Some(_))))
-            || game.home(*id).is_some_and(|home| is_named(&home.name))
+        let home = game.home(*id);
+        owner.is_none() || home.is_some_and(|home| gives(rule, &home.name, owner))
     };
     let Some((kind, mut all)) = first else {
         // Boots or gloves alone go with what people have on.
@@ -387,7 +386,7 @@ pub struct Survey<'a> {
 }
 
 impl<'a> Survey<'a> {
-    fn new(game: &'a Game, others: &Others) -> Self {
+    fn new(game: &'a Game, others: &Others, kinds: &Kinds) -> Self {
         let adults: Adults = game.adults().map(|npc| (npc.id, npc)).collect();
         let homes_of = choices::homes_of(game);
         let with_sellers = choices::with_sellers(game);
@@ -398,6 +397,8 @@ impl<'a> Survey<'a> {
             if !is_somebody(game, &person) {
                 return None;
             }
+            // It takes some time, and here many can do it at once.
+            kinds.about(game, &person);
             let given = given(game, others, &adults, npc);
             let is_outfit = |given: &Given| given.what == What::Outfit && given.fits.is_some();
             let is_stripped = is_stripped(game, &given);

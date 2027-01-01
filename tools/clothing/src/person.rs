@@ -92,6 +92,24 @@ pub struct Person<'a> {
     pub stats: Vec<&'a Npc>,
     pub factions: Vec<&'a Npc>,
     pub inventory: Vec<&'a Npc>,
+    /// For each of `factions`, those with a rank below zero that count.
+    later: Vec<Vec<Id>>,
+}
+
+/// The war can bring others to these jobs. Until then only those who rule have them, though the
+/// game has all of them in the faction, with a rank below zero.
+const AT_COURT: [&str; 3] = ["JobJarlFaction", "JobStewardFaction", "JobHousecarlFaction"];
+
+/// The factions in which somebody has a rank below zero. All jarls and priests have their job like
+/// that.
+pub fn later_factions(game: &Game, npc: &Npc) -> Vec<Id> {
+    let is = |id: &Id, name: &str| {
+        game.other(*id)
+            .is_some_and(|one| same(&one.editor_id, name))
+    };
+    let rules = npc.factions.iter().any(|id| is(id, "GovRuling"));
+    let counts = |id: &&Id| rules || !AT_COURT.iter().any(|name| is(id, name));
+    npc.later_factions.iter().filter(counts).copied().collect()
 }
 
 /// If something is true for all of them, for none, or it depends.
@@ -128,6 +146,10 @@ impl<'a> Person<'a> {
             traits: from(Part::Traits),
             base: from(Part::Base),
             stats: from(Part::Stats),
+            later: from(Part::Factions)
+                .iter()
+                .map(|npc| later_factions(game, npc))
+                .collect(),
             factions: from(Part::Factions),
             inventory: from(Part::Inventory),
             ids: ids.clone(),
@@ -268,9 +290,9 @@ impl<'a> Person<'a> {
     }
 
     /// If this one is of a race or in a faction, also when the game has them there with a rank
-    /// below zero. All jarls and priests have their job like that, but SPID does not count it.
+    /// below zero. SPID does not count that.
     pub fn belongs_to(&self, id: Id) -> Fits {
-        let later = each(&self.factions, |npc| npc.later_factions.contains(&id));
+        let later = each(&self.later, |all| all.contains(&id));
         any([self.has(id, Some(false)), later])
     }
 }

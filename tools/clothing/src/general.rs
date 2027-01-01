@@ -1,15 +1,18 @@
 //! How many of all women and men wear which type of clothes, for those whom no rule is about.
-use crate::everyone::{Auto, Seen, Survey, bodies, for_owner, taste};
+use crate::everyone::{Auto, Seen, Survey, bodies, for_owner};
 use crate::groups::is_town;
 use crate::kinds::{For, Kind, Kinds, Main, is_creature};
 use crate::person::{Fits, same, several_records};
 use crate::rules::{
     self, Groups, People, Rule, Sex, Who, by_chance, first_record, is_placeholder, wearable,
 };
+use crate::suits::{self, NOTHING, Rank, Suits};
+use crate::tags::Tags;
 use crate::types::CLOTHES;
 use atrium_plugins::{Game, Id};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 /// The name of all rules that this makes.
 pub const NAME: &str = "General";
@@ -107,7 +110,6 @@ struct Same {
     kind: Kind,
     /// What they wear now, if that matters.
     now: Option<Main>,
-    group: Option<&'static str>,
     /// Whom the clothes are made for.
     owner: Option<For>,
     /// No mod has any, so these are clothes of the game itself.
@@ -123,7 +125,8 @@ struct One<'a> {
     now: Main,
     /// The type of that outfit.
     wears: Option<Kind>,
-    group: Option<&'static str>,
+    tags: Arc<Tags>,
+    suits: Suits,
     /// Those of the special clothes that are for this one.
     owners: Vec<For>,
     /// Only something as special may take the place of what they wear.
@@ -200,15 +203,17 @@ impl Everybody<'_> {
             // What a whole army wears is not as special as clothes that only one has.
             let owners = self.special.iter().copied();
             let owners = owners.filter(|owner| !has_own_look || matches!(owner, For::One(_)));
+            let (tags, suits) = self.kinds.about(game, person);
             all[usize::from(female)].push(One {
                 seen,
                 whose,
                 id: game.text_id(whose),
                 now,
                 wears: outfit.and_then(|id| self.kinds.kind(id)),
-                group,
+                tags,
+                suits,
                 owners: owners
-                    .filter(|owner| self.kinds.owners.has(*owner, person))
+                    .filter(|owner| self.kinds.is_for(game, *owner, person))
                     .collect(),
                 is_special,
             });
@@ -286,6 +291,8 @@ impl Everybody<'_> {
                     };
                     let ids = chosen.entry((female, same)).or_default();
                     ids.insert(one.seen.person.npc.id);
+                } else if able.is_able(self, self.new_of(one), one) == Some(false) {
+                    kept.insert(one.seen.person.npc.id, NOTHING);
                 } else if self.has_nothing(one, &mut able) {
                     kept.insert(one.seen.person.npc.id, "nothing new is made for their race");
                     if bare.insert(one.whose) {
@@ -404,7 +411,6 @@ impl Everybody<'_> {
             _ => vec![kind],
         };
         rule.auto.owner = same.owner;
-        rule.auto.taste = taste(same.group);
         rule
     }
 
@@ -413,12 +419,10 @@ impl Everybody<'_> {
         let any = Same {
             kind,
             now: kind.main.is_none().then_some(one.now),
-            group: one.group.filter(|group| !taste(Some(group)).is_empty()),
             owner: None,
             of_game: false,
         };
         let own = one.owners.iter().map(|owner| Same {
-            group: None,
             owner: Some(*owner),
             ..any
         });
@@ -430,7 +434,17 @@ impl Everybody<'_> {
         };
         let others = [any, of_game].into_iter().filter(|_| !one.is_special);
         let mut all = own.chain(others);
-        all.find(|same| able.is_able(self, *same, one))
+        all.find(|same| able.is_able(self, *same, one) == Some(true))
+    }
+
+    /// New clothes of the type that this one wears.
+    fn new_of(&self, one: &One) -> Same {
+        Same {
+            kind: Kind::of(one.now),
+            now: None,
+            owner: None,
+            of_game: false,
+        }
     }
 
     /// If the mods have clothes, but none of any type that this one can wear.
@@ -438,11 +452,11 @@ impl Everybody<'_> {
         let all = CLOTHES.map(|main| Same {
             kind: Kind::of(main),
             now: None,
-            group: None,
             owner: None,
             of_game: false,
         });
-        !all.iter().any(|same| able.is_able(self, *same, one))
+        !all.iter()
+            .any(|same| able.is_able(self, *same, one).is_some())
             && all.iter().any(|same| !able.bodies[same].is_empty())
     }
 
@@ -494,20 +508,27 @@ fn nearest(now: Main) -> [Main; 6] {
     }
 }
 
-/// How far a type is from what somebody wears now. Warriors are the first to get new armor.
+/// How far a type is from what somebody wears now. Warriors are the first to get new armor, and
+/// those who are well off fine clothes.
 fn distance(kind: Kind, one: &One) -> usize {
     let armor = [Main::Heavy, Main::Light, Main::Strong];
-    let suits = kind
-        .style
-        .is_some_and(|style| taste(one.group).contains(&style));
+    let place = kind.style.and_then(suits::place_of);
+    let suits = place.is_some() && one.suits.rank(place) < Rank::Fine;
+    let fits = match kind.main {
+        Some(Main::Fine) => &["rich", "ruler", "noble", "merchant", "bard"][..],
+        Some(Main::Robes) => &["mage", "priest", "warlock", "healer", "scholar"],
+        _ => &[],
+    };
     match kind.main {
         // Whoever wears it already comes first.
         _ if one.has(kind) => 0,
         _ if suits => 1,
         None => 1,
         Some(main) if main == one.now => 1,
-        Some(main) if armor.contains(&main) == armor.contains(&one.now) => 2,
-        Some(_) => 3,
+        _ if fits.iter().any(|tag| one.tags.has(tag)) => 2,
+        Some(Main::Fine) if one.tags.has("poor") || one.tags.has("prisoner") => 5,
+        Some(main) if armor.contains(&main) == armor.contains(&one.now) => 3,
+        Some(_) => 4,
     }
 }
 
@@ -515,19 +536,20 @@ fn distance(kind: Kind, one: &One) -> usize {
 #[derive(Default)]
 struct Able {
     bodies: HashMap<Same, Vec<Id>>,
-    known: HashMap<(Same, Vec<Id>, Fits), bool>,
+    known: HashMap<(Same, Vec<Id>, Fits, Suits), Option<bool>>,
 }
 
 impl Able {
-    fn is_able(&mut self, all: &Everybody, same: Same, one: &One) -> bool {
+    /// `Some(false)` if none of what they can wear suits them.
+    fn is_able(&mut self, all: &Everybody, same: Same, one: &One) -> Option<bool> {
         let person = &one.seen.person;
         let races = person.races(all.game).iter().map(|race| race.id).collect();
-        let key = (same, races, person.is_female());
+        let key = (same, races, person.is_female(), one.suits);
         if let Some(known) = self.known.get(&key) {
             return *known;
         }
+        let rule = all.rule(same);
         let bodies = self.bodies.entry(same).or_insert_with(|| {
-            let rule = all.rule(same);
             let mut found = rule
                 .kinds
                 .iter()
@@ -536,7 +558,13 @@ impl Able {
         });
         let looks: Vec<_> = rules::looks(all.game, person).collect();
         let can = |id: &Id| looks.iter().all(|look| wearable(all.game, *look, *id));
-        let is_able = !looks.is_empty() && bodies.iter().any(can);
+        let can: Vec<_> = bodies
+            .iter()
+            .filter(|id| !looks.is_empty() && can(id))
+            .collect();
+        let about = (all.game, &rule, all.kinds);
+        let suits = |id: &&Id| suits::rank(about, one.suits, **id) < Rank::Not;
+        let is_able = (!can.is_empty()).then(|| can.iter().any(suits));
         self.known.insert(key, is_able);
         is_able
     }

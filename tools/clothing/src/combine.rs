@@ -9,6 +9,7 @@ use crate::picture;
 use crate::rules::{
     self, Found, Rules, absent, by_chance, in_parallel, is_no_piece, is_somebody, not_there,
 };
+use crate::suits::{self, Rank, Suits};
 use crate::warm::Warm;
 use atrium_plugins::{Armor, Data, Game, Id, ROOM, Race};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -51,8 +52,11 @@ type Wearers = BTreeSet<(Id, bool)>;
 type Shared = HashMap<(usize, String), Wearers>;
 
 /// What an outfit is made for: the rule, which of its looks, which choice for the body that is,
-/// who can wear it, what this one wears now if that is sure, and what it should rather be.
-type Key = (usize, u64, usize, Wearers, Option<Id>, Wish);
+/// who can wear it, what this one wears now if that is sure, what suits this one, and what it
+/// should rather be.
+type Key = (usize, u64, usize, Wearers, Option<Id>, Suits, Wish);
+/// All who can have the same pieces of a rule.
+type Alike<'a> = (usize, &'a Wearers, Suits);
 /// If something warm is better, and if it is for a leader.
 type Wish = (bool, bool);
 
@@ -104,6 +108,7 @@ fn keys(
         warm.is_for(game, (number, rule), person),
         leaders::is_one(rule, person),
     );
+    let suited = rule.suits(game, person);
     let under = rule.under(game);
     let is_body = |id: &&Id| {
         let armor = game.armor(**id);
@@ -124,7 +129,7 @@ fn keys(
             let (first, last) = options.split_at((luck + choice) % options.len().max(1));
             let one = last.iter().chain(first).find(suits).copied();
             let own = one.filter(|id| game.outfit(*id).is_some()).or(own);
-            (number, look, choice, wearers.clone(), own, wish)
+            (number, look, choice, wearers.clone(), own, suited, wish)
         };
         (0..choices).map(key).collect::<Vec<_>>()
     });
@@ -174,7 +179,9 @@ pub fn make(
     let with_body = |groups: BTreeSet<(usize, Wearers)>| -> HashSet<(usize, Wearers)> {
         let groups: Vec<_> = groups.into_iter().collect();
         let fits = in_parallel(&groups, |(rule, all)| {
-            has_body(&able(game, &found[*rule], all))
+            // All with a uniform have the same there.
+            let suits = found[*rule].rule.auto.suits.unwrap_or_default();
+            has_body(&able(game, &found[*rule], all, suits))
         });
         let groups = groups.into_iter().zip(fits);
         groups
@@ -206,10 +213,10 @@ pub fn make(
     let keys: Vec<_> = keys.into_iter().collect();
 
     // Many need the same, so each thing is only worked out once.
-    let groups: BTreeSet<_> = keys.iter().map(|key| (key.0, &key.3)).collect();
+    let groups: BTreeSet<_> = keys.iter().map(alike).collect();
     let groups: Vec<_> = groups.into_iter().collect();
-    let able = in_parallel(&groups, |(rule, wearers)| {
-        able(game, &found[*rule], wearers)
+    let able = in_parallel(&groups, |(rule, wearers, suits)| {
+        able(game, &found[*rule], wearers, *suits)
     });
     let able: HashMap<_, _> = groups.into_iter().zip(able).collect();
     let colours = strong_colours((game, &found), data, &able, &keys, seen)?;
@@ -223,9 +230,9 @@ pub fn make(
     }
     let (mut looks, mut wanted) = (Vec::new(), BTreeSet::new());
     for fewer in FEWER {
-        let task = |(rule, look, choice, wearers, own, wish): &'_ Key| {
-            let group = (*rule, wearers.clone());
-            match !found[*rule].is_under(game, *own) && has_body(&able[&(*rule, wearers)]) {
+        let task = |(rule, look, choice, wearers, own, suits, wish): &'_ Key| {
+            let group = (*rule, wearers.clone(), *suits);
+            match !found[*rule].is_under(game, *own) && has_body(&able[&(*rule, wearers, *suits)]) {
                 true => (group, (look % (LOOKS / fewer), *choice), None, *wish),
                 false => (
                     group,
@@ -237,8 +244,9 @@ pub fn make(
         };
         let tasks: BTreeSet<_> = keys.iter().map(task).collect();
         let tasks: Vec<_> = tasks.into_iter().collect();
-        let made = in_parallel(&tasks, |((rule, wearers), look, own, (is_warm, leads))| {
-            let able = &able[&(*rule, wearers)];
+        let made = in_parallel(&tasks, |(group, look, own, (is_warm, leads))| {
+            let (rule, wearers, suits) = group;
+            let able = &able[&(*rule, wearers, *suits)];
             let rule = (&found[*rule], is_warm.then_some(&warm), *leads);
             combine(game, able, &colours, *look, wearers, *own, rule)
         });
@@ -282,15 +290,14 @@ pub fn make(
 fn strong_colours(
     (game, found): (&Game, &[Found]),
     data: &Data,
-    able: &HashMap<(usize, &Wearers), Able>,
+    able: &HashMap<Alike, Able>,
     keys: &[Key],
     seen: Option<&Path>,
 ) -> io::Result<HashMap<Id, f32>> {
     if able.is_empty() {
         return Ok(HashMap::new());
     }
-    let is_kept =
-        |key: &&Key| found[key.0].is_under(game, key.4) || !has_body(&able[&(key.0, &key.3)]);
+    let is_kept = |key: &&Key| found[key.0].is_under(game, key.4) || !has_body(&able[&alike(key)]);
     let keeps = keys.iter().filter(is_kept);
     let keeps: BTreeSet<_> = keeps.filter_map(|key| key.4).collect();
     let keeps = keeps.iter().filter_map(|own| game.outfit(*own));
@@ -338,13 +345,20 @@ pub fn is_ours(game: &Game, outfit: Id) -> bool {
 /// The pieces that these can wear, those for the body first, with the name of each.
 type Able<'a> = Vec<((Fit, String), &'a Armor)>;
 
-fn has_body(able: &Able) -> bool {
-    able.first()
-        .is_some_and(|(_, armor)| armor.slots & BODY != 0)
+fn is_body(armor: &Armor) -> bool {
+    armor.slots & BODY != 0
 }
 
-fn able<'a>(game: &'a Game, rule: &Found, wearers: &Wearers) -> Able<'a> {
-    let suits = |armor: &&Armor| {
+fn has_body(able: &Able) -> bool {
+    able.first().is_some_and(|(_, armor)| is_body(armor))
+}
+
+fn alike(key: &Key) -> Alike<'_> {
+    (key.0, &key.3, key.5)
+}
+
+fn able<'a>(game: &'a Game, rule: &Found, wearers: &Wearers, suits: Suits) -> Able<'a> {
+    let wearable = |armor: &&Armor| {
         let mut wearers = wearers.iter();
         wearers.all(|(race, female)| {
             let race = game.race(*race);
@@ -361,13 +375,22 @@ fn able<'a>(game: &'a Game, rule: &Found, wearers: &Wearers) -> Able<'a> {
     };
     let pieces = rule.combine.iter().filter_map(|id| game.armor(*id));
     let pieces = pieces
-        .filter(suits)
+        .filter(wearable)
         .map(|armor| ((fit(armor), game.text_id(armor.id)), armor));
     let is_bare = |((fit, _), _): &((Fit, String), &Armor)| *fit == Fit::Bare;
-    let (bare, mut pieces): (Vec<_>, Vec<_>) = pieces.partition(is_bare);
-    pieces.sort_by_key(|(_, armor)| armor.slots & BODY == 0);
+    let (bare, pieces): (Vec<_>, Vec<_>) = pieces.partition(is_bare);
+    let (body, parts): (Vec<_>, Vec<_>) = pieces.into_iter().partition(|(_, armor)| is_body(armor));
+    let is_made = !bare.is_empty() || !body.is_empty();
+    let best = |things| rule.best_for(game, suits, things, |(_, armor): &(_, &Armor)| armor.id);
+    let mut pieces = best(body);
+    let about = (game, rule.rule, rule.kinds);
+    let for_others = |armor: &Armor| {
+        suits::rank(about, suits, armor.id) == Rank::Not
+            && !suits::is_named(game, rule.rule, armor.id)
+    };
+    pieces.extend(parts.into_iter().filter(|(_, armor)| !for_others(armor)));
     // The shoes of clothes that nobody wants are no reason to change somebody.
-    match bare.is_empty() || has_body(&pieces) {
+    match !is_made || has_body(&pieces) {
         true => pieces,
         false => Vec::new(),
     }

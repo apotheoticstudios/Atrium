@@ -11,6 +11,7 @@ use crate::person::{
     Adults, Fits, Person, all, any, can_follow, each, same, several_records, without,
 };
 use crate::spid::What;
+use crate::suits::{self, Rank, Suits};
 use crate::types::OWNERS;
 use crate::{combine, everyone, groups, leaders, skypatcher, spid, tags};
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit, Part, Race, Users, childish};
@@ -364,6 +365,8 @@ pub struct Found<'a> {
     except: Group<'a>,
     /// Only of a rule for uniforms.
     armies: Vec<Id>,
+    /// What decides for these clothes whom they suit, see `suits::places`.
+    places: u64,
     pub kinds: &'a Kinds,
     pub rule: &'a Rule,
 }
@@ -411,7 +414,7 @@ impl Group<'_> {
         let [races, classes, factions, groups] = &self.forms;
         let forms = [races, classes, factions].map(|ids| one(ids, has));
         let is_member = |id: &Option<Id>| id.map_or(Some(false), |id| person.belongs_to(id));
-        let tags = (!self.who.tags.is_empty()).then(|| self.kinds.tags_of(game, person));
+        let tags = (!self.who.tags.is_empty()).then(|| self.kinds.about(game, person).0);
         let others = [
             one(groups, is_member),
             one(&self.keywords, |name| person.is_called(name)),
@@ -450,6 +453,24 @@ impl Found<'_> {
             }
         });
         fits.max().unwrap_or_default()
+    }
+
+    /// What suits this person, of what this rule has. All with a uniform get the same.
+    pub fn suits(&self, game: &Game, person: &Person) -> Suits {
+        let own = || self.kinds.about(game, person).1;
+        let suits = self.rule.auto.suits.unwrap_or_else(own);
+        suits.among(self.places)
+    }
+
+    /// Those of these things that suit the best, if the rule leaves that to the tool.
+    pub fn best_for<T>(
+        &self,
+        game: &Game,
+        suits: Suits,
+        things: Vec<T>,
+        id: impl Fn(&T) -> Id,
+    ) -> Vec<T> {
+        suits::best_of((game, self.rule, self.kinds), suits, things, id)
     }
 
     fn things(&self, what: What) -> &[Id] {
@@ -498,7 +519,7 @@ impl Found<'_> {
         let is_theirs = |owner| match owner {
             // Then it is in `only`, because the game may pick this one for somebody else.
             For::One(_) => true,
-            _ => self.kinds.owners.has(owner, person),
+            _ => self.kinds.is_for(game, owner, person),
         };
         let by_itself = self.rule.by_kind || auto.share.is_some();
         auto.only.as_ref().is_none_or(|only| only.contains(&id))
@@ -1045,8 +1066,19 @@ pub fn plan(
     }
     planner.keep_gear(&outfits);
     planner.count(kinds, &rules.crowd);
+    let keep = planner.plan.not.iter();
+    let keep = keep.filter(|one| one.what == What::Outfit && one.why == suits::NOTHING);
+    let keep = keep.filter_map(|one| game.find(&one.npc.named.id));
+    let keep: BTreeSet<_> = keep.map(|id| first_record(&planner.records, id)).collect();
     let used: BTreeSet<_> = planner.used;
     let mut plan = planner.plan;
+    if !keep.is_empty() {
+        plan.problems.push(format!(
+            "Some people keep their clothes, because nothing in your mods suits them. People with \
+             that: {}.",
+            keep.len()
+        ));
+    }
     if !used.is_empty() {
         let (bytes, needs) = game.plugin_with(&used);
         plan.plugin = Some(Ours {
@@ -1890,7 +1922,17 @@ impl<'a> Planner<'a> {
             let made = made.into_iter();
             able.extend(made.map(|id| (rule.fit(game, looks(game, person), id), id)));
         }
+        let suited = rule.suits(game, person);
+        let is_there = !able.is_empty();
+        able = rule.best_for(game, suited, able, |(_, id)| *id);
         if able.is_empty() {
+            let about = (game, rule.rule, rule.kinds);
+            let for_others = |id: &Id| suits::rank(about, suited, *id) == Rank::Not;
+            let combine = rule.combine.iter().filter(|_| what == What::Outfit);
+            let mut all = rule.things(what).iter().chain(combine);
+            if is_there || all.all(for_others) {
+                return Err(suits::NOTHING.into());
+            }
             let why = whys.entry(alike).or_insert_with(|| {
                 let combine = rule.combine.iter().filter(|_| what == What::Outfit);
                 let mut things = rule.things(what).iter().chain(combine);
@@ -2208,6 +2250,8 @@ pub fn find<'a>(
         problem("There is nothing to give, so the rule does nothing.".into());
     }
     let mut group = |who| group(game, adults, who, kinds, &mut problem);
+    let all = [&outfits, &combine, &pieces];
+    let places = suits::places(rule, kinds, all.into_iter().flatten());
     Found {
         outfits,
         combine,
@@ -2220,6 +2264,7 @@ pub fn find<'a>(
             true => groups::factions(game, groups::ARMIES).unwrap_or_default(),
             false => Vec::new(),
         },
+        places,
         kinds,
         rule,
     }

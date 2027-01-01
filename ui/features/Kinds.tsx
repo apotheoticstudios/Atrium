@@ -28,11 +28,12 @@ export function split({ mains }: ClothingTypes, kind: Kind) {
 /** Whether a type has this one in it. Skimpy and modern clothes and masks have to be asked for. */
 export function takes(types: ClothingTypes, kind: Kind, one: Kind) {
   const [all, own] = [split(types, kind), split(types, one)]
+  const part = types.styles.find(({ id }) => id === own.style)?.in
   return (
     all.skimpy === own.skimpy &&
     (!['mask', MODERN].includes(own.style!) || !!all.style) &&
     (!all.main || all.main === own.main) &&
-    (!all.style || all.style === own.style)
+    (!all.style || all.style === own.style || all.style === part)
   )
 }
 /** "Light armor · Skimpy · Elven" */

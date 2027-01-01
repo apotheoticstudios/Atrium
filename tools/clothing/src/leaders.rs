@@ -17,11 +17,16 @@ const WORDS: [&str; 7] = [
     "warlord",
 ];
 
-/// If this person leads others, and this rule leaves the choice to the tool.
-pub fn is_one(rule: &Found, person: &Person) -> bool {
+/// If this person leads others.
+pub fn leads(person: &Person) -> bool {
     let names = [person.name(), &person.npc.editor_id];
     let mut names = names.iter().map(|name| words(name));
-    rule.rule.by_kind && !rule.rule.uniform && names.any(|words| has(&words, &WORDS))
+    names.any(|words| has(&words, &WORDS))
+}
+
+/// The same, where the rule leaves the choice to the tool.
+pub fn is_one(rule: &Found, person: &Person) -> bool {
+    rule.rule.by_kind && !rule.rule.uniform && leads(person)
 }
 
 /// The third of these outfits and pieces that protects best, or that costs most among clothes. At

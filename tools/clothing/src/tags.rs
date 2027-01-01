@@ -1,6 +1,6 @@
 //! What somebody does, how well off they are, where they are from and how they fight, each with
 //! the reason. NPC looks uses this file too, so it only needs the reader and `person`.
-use super::person::Person;
+use super::person::{Person, later_factions};
 use atrium_plugins::{Game, Id, Npc, words};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -60,8 +60,8 @@ pub fn said(
 /// All tags that there are, for a window: ID and name.
 #[derive(Serialize)]
 pub struct Names {
-    work: Vec<[&'static str; 2]>,
-    standing: Vec<[&'static str; 2]>,
+    pub work: Vec<[&'static str; 2]>,
+    pub standing: Vec<[&'static str; 2]>,
     origin: Vec<[&'static str; 2]>,
     fights: Vec<[&'static str; 2]>,
     age: Vec<[&'static str; 2]>,
@@ -674,10 +674,6 @@ pub const WORK: [Work; 38] = [
     },
 ];
 
-/// The war can bring others to these. Until then only those who rule have them, though the game
-/// has all of them in the faction, with a rank below zero.
-const AT_COURT: [&str; 3] = ["jarl", "steward", "housecarl"];
-
 /// Names with a word of some work in them that say nothing about it.
 const NO_WORK: [&str; 3] = ["vampire s thrall", "dragon priest", "guard dog"];
 
@@ -872,14 +868,12 @@ pub fn of(game: &Game, person: &Person, said: Option<&Said>) -> Tags {
     };
     let all = [
         common(&person.factions, |npc| {
-            let rules = npc.factions.iter().any(|id| is(other(*id), "GovRuling"));
-            let is_later = |id: &Id| !npc.factions.contains(id) && !rules;
-            let all = npc.factions.iter().chain(&npc.later_factions);
+            let later = later_factions(game, npc);
+            let all = npc.factions.iter().chain(&later);
             let all = all.flat_map(|id| {
                 let name = other(*id);
                 let why = format!("is in the faction \"{name}\"");
-                let mut sure = by(name, |work| work.jobs, Certain, why.clone());
-                sure.retain(|(at, ..)| !(is_later(id) && AT_COURT.contains(&WORK[*at].id)));
+                let sure = by(name, |work| work.jobs, Certain, why.clone());
                 let likely = by(name, |work| work.factions, Likely, why);
                 sure.into_iter().chain(likely)
             });

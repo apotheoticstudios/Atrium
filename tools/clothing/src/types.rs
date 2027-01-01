@@ -1,5 +1,6 @@
 //! The types of clothes: a category, if it is skimpy, and a style, such as `light/skimpy/elven`.
 //! Which words of a name stand for which style. These are plain words, from no other list.
+use crate::suits;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
@@ -75,7 +76,9 @@ impl Kind {
         self.skimpy == one.skimpy
             && is_asked_for
             && (self.main.is_none() || self.main == one.main)
-            && (self.style.is_none() || self.style == one.style)
+            && (self.style.is_none()
+                || self.style == one.style
+                || one.style.is_some_and(|own| part_of(own) == self.style))
     }
 
     pub fn is_for_body(self) -> bool {
@@ -158,6 +161,17 @@ pub struct Style {
     pub of: &'static [Main],
     /// One of these is enough. With a space, both words are needed.
     words: &'static [&'static str],
+}
+
+/// Styles that are also part of another one, so that whoever asks for that gets them too.
+pub fn part_of(style: &str) -> Option<&'static str> {
+    match style {
+        "cook" => Some("tavern"),
+        "miner" | "smith" => Some("worker"),
+        "bard" | "jester" => Some("party"),
+        "prisoner" => Some("beggar"),
+        _ => None,
+    }
 }
 
 const ARMOR: &[Main] = &[Main::Heavy, Main::Light, Main::Strong];
@@ -568,20 +582,13 @@ pub const STYLES: &[Style] = &[
         &[Main::Fine],
         &["wedding", "bride", "bridal", "groom"],
     ),
+    style("jester", "Jester", &[Main::Fine], &["jester"]),
+    style("bard", "Bard", &[Main::Fine], &["bard", "bards"]),
     style(
         "party",
         "Party and dance",
         &[Main::Fine],
-        &[
-            "party",
-            "dancer",
-            "ball",
-            "masquerade",
-            "bard",
-            "bards",
-            "jester",
-            "harem",
-        ],
+        &["party", "dancer", "ball", "masquerade", "harem"],
     ),
     style(
         "noble",
@@ -599,19 +606,25 @@ pub const STYLES: &[Style] = &[
         ],
     ),
     // Simple clothes.
+    style("prisoner", "Prisoner", &[Main::Simple], &["prisoner"]),
+    style(
+        "cook",
+        "Cook",
+        &[Main::Simple],
+        &["cook", "cooks", "chef", "chefs"],
+    ),
+    style("miner", "Miner", &[Main::Simple], &["miner", "miners"]),
+    style(
+        "smith",
+        "Smith",
+        &[Main::Simple],
+        &["blacksmith", "blacksmiths", "smith", "apron"],
+    ),
     style(
         "beggar",
         "Beggar",
         &[Main::Simple],
-        &[
-            "beggar",
-            "ragged",
-            "rags",
-            "prisoner",
-            "torn",
-            "tattered",
-            "afflicted",
-        ],
+        &["beggar", "ragged", "rags", "torn", "tattered", "afflicted"],
     ),
     style(
         "farmer",
@@ -632,17 +645,11 @@ pub const STYLES: &[Style] = &[
         "Worker",
         &[Main::Simple],
         &[
-            "miner",
-            "miners",
             "worker",
             "workers",
-            "blacksmith",
-            "blacksmiths",
-            "smith",
             "lumberjack",
             "woodcutter",
             "craftsman",
-            "apron",
             "stable",
             "gardener",
         ],
@@ -660,9 +667,6 @@ pub const STYLES: &[Style] = &[
             "wench",
             "maid",
             "servant",
-            "cook",
-            "chef",
-            "chefs",
             "waitress",
         ],
     ),
@@ -948,6 +952,13 @@ pub fn style_in(main: Main, names: &[Vec<String>], is_modern: bool) -> Option<&'
     modern
         .map(|style| style.id)
         .or_else(|| style_of(main, names))
+}
+
+/// The work that a name is about, whatever category the thing is of: "Mage Boots" can be armor.
+pub fn work_of(words: &[String]) -> Option<&'static str> {
+    let mut all = STYLES.iter().filter(|style| suits::is_work(style.id));
+    all.find(|style| has(words, style.words))
+        .map(|style| style.id)
 }
 
 pub fn is_modern(words: &[String]) -> bool {
@@ -1242,6 +1253,19 @@ const NO_CLOTHES: &[&str] = &[
     "delete",
     "xx",
 ];
+/// What nobody can see or what is only there to try something, whatever the player reads: the
+/// invisible things of a mod can have the names of real ones.
+const NOT_REAL: &[&str] = &[
+    "invisible",
+    "dummy",
+    "empty",
+    "test",
+    "token",
+    "debug",
+    "placeholder",
+    "naked",
+    "nude",
+];
 /// Folders of meshes that are bodies, or things for scenes.
 const NO_MESHES: [&str; 9] = [
     "character assets\\",
@@ -1273,6 +1297,10 @@ fn is_technical(name: &str) -> bool {
             .any(|part| name.contains(part))
 }
 
+pub fn is_not_real(editor_id: &str) -> bool {
+    has(&words(editor_id), NOT_REAL)
+}
+
 /// If this is no clothes at all. `meshes` are all that anybody wears with it.
 pub fn is_no_clothes(name: &str, editor_id: &str, meshes: &[&str]) -> bool {
     let in_folder = |mesh: &&str| {
@@ -1287,7 +1315,7 @@ pub fn is_no_clothes(name: &str, editor_id: &str, meshes: &[&str]) -> bool {
     let is_none = (name.is_empty() || is_foreign(name)) && by_id()
         || is_technical(name)
         || is_none(&words(name));
-    is_none || !meshes.is_empty() && meshes.iter().all(in_folder)
+    is_none || is_not_real(editor_id) || !meshes.is_empty() && meshes.iter().all(in_folder)
 }
 
 /// `ClothesFineDress01` is "clothes", "fine" and "dress", and `KSWigs` is "ks" and "wigs". In lower
@@ -1379,6 +1407,21 @@ const fn race(
 /// All of them, also those of a hold.
 const GUARDS: &str = "guards";
 impl Owner {
+    /// What people like these are called in `tags.rs`, if that is all of them.
+    pub fn tag(&self) -> Option<&'static str> {
+        match self.name {
+            "the Thalmor" => Some("thalmor"),
+            "the Forsworn" => Some("forsworn"),
+            "vampires" => Some("vampire"),
+            "necromancers and cultists" => Some("warlock"),
+            "priests" => Some("priest"),
+            "beggars" => Some("beggar"),
+            "bards" => Some("bard"),
+            "Jarls" => Some("jarl"),
+            _ => None,
+        }
+    }
+
     /// Any guard can wear what is only called the armor of a guard.
     pub fn is_army(&self) -> bool {
         self.uniform && self.name != GUARDS
@@ -1564,7 +1607,7 @@ pub const OWNERS: &[Owner] = &[
     ),
     faction(
         "beggars",
-        &["beggar", "ragged", "rags", "prisoner"],
+        &["beggar", "ragged", "rags"],
         &["FavorJobsBeggarsFaction"],
     ),
     faction(
@@ -1580,7 +1623,11 @@ pub const OWNERS: &[Owner] = &[
     ),
     race("Khajiit", &["khajiit"], &["KhajiitRace*"]),
     race("Argonians", &["argonian"], &["ArgonianRace*"]),
-    race("Redguards", &["redguard"], &["RedguardRace*"]),
+    race(
+        "Redguards",
+        &["redguard", "hammerfell", "alik"],
+        &["RedguardRace*"],
+    ),
     race(
         "dark elves",
         &["dunmer", "dunmeri", "telvanni", "redoran", "hlaalu"],
@@ -1592,14 +1639,7 @@ pub const OWNERS: &[Owner] = &[
     race("Dremora", &["dremora"], &["DremoraRace*"]),
 ];
 /// Clothes that somebody would only wear on one day, or that are one of a kind.
-const FOR_NOBODY: &[&str] = &[
-    "wedding",
-    "bride",
-    "bridal",
-    "nightingale",
-    "jester",
-    "archmage",
-];
+const FOR_NOBODY: &[&str] = &["wedding", "bride", "bridal", "nightingale", "archmage"];
 /// Not people.
 const CREATURES: &[&str] = &[
     "hagraven",
@@ -1655,40 +1695,6 @@ pub fn owner_of(words: &[String], is_armor: bool) -> Option<For> {
     OWNERS.iter().position(is_one).map(For::Some)
 }
 
-/// Which styles suit the people of a group best. All others wear anything.
-pub const TASTES: &[(&str, &[&str])] = &[
-    ("Jarls and stewards", &["royal", "noble"]),
-    ("Housecarls", &["knight", "nordic", "steel", "scaled"]),
-    ("Mages", &["mage"]),
-    ("Priests", &["priest"]),
-    (
-        "Guards",
-        &["guard", "chain", "steel", "scaled", "nordic", "fur"],
-    ),
-    ("Soldiers", &["steel", "chain", "iron", "leather"]),
-    ("Thalmor", &["thalmor", "elven"]),
-    ("Companions", &["wolf", "nordic", "steel", "fur"]),
-    ("Thieves Guild", &["thief", "leather"]),
-    ("Dark Brotherhood", &["assassin"]),
-    (
-        "Vampire hunters and Silver Hand",
-        &["dawnguard", "ranger", "steel"],
-    ),
-    ("Vampires", &["vampire", "noble"]),
-    ("Warlocks and necromancers", &["necromancer", "mage"]),
-    ("Forsworn", &["forsworn", "fur", "bone"]),
-    (
-        "Bandits",
-        &["bandit", "fur", "iron", "leather", "chain", "scaled"],
-    ),
-    ("Beggars", &["beggar"]),
-    (
-        "Shopkeepers, innkeepers and bards",
-        &["merchant", "tavern", "party", "worker"],
-    ),
-    ("Farmers and workers", &["farmer", "worker"]),
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1740,9 +1746,8 @@ mod tests {
         assert_eq!(ids.len(), STYLES.len(), "two styles with one name");
         // More has no room in the list below a picture.
         assert!(STYLES.iter().all(|style| style.name.len() <= 16));
-        let all = TASTES.iter().flat_map(|(_, styles)| *styles);
-        for style in all {
-            assert!(ids.contains(style), "{style}");
+        for of in STYLES.iter().filter_map(|style| part_of(style.id)) {
+            assert!(ids.contains(&of), "{of}");
         }
     }
 
@@ -1754,6 +1759,9 @@ mod tests {
         assert!(kind("skimpy").takes(kind("light/skimpy/elven")));
         assert!(!kind("light/elven").takes(kind("light/fur")));
         assert!(!kind("skimpy").takes(kind("light/elven")));
+        // An older rule for the tavern was also about cooks.
+        assert!(kind("simple/tavern").takes(kind("simple/cook")));
+        assert!(!kind("simple/cook").takes(kind("simple/tavern")));
     }
 
     #[test]
@@ -1767,7 +1775,8 @@ mod tests {
             (Main::Strong, "Dragon Bone Plate", Some("dragon")),
             (Main::Robes, "Novice Robes of Alteration", Some("mage")),
             (Main::Fine, "Queen's Gown", Some("royal")),
-            (Main::Simple, "Miner's Clothes", Some("worker")),
+            (Main::Simple, "Miner's Clothes", Some("miner")),
+            (Main::Simple, "Chef's Apron", Some("cook")),
             (Main::Hats, "Straw Hat", Some("hat")),
             (Main::Simple, "Sports Shirt", Some("modern")),
             (Main::Light, "Vault Suit", None),

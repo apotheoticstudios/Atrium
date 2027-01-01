@@ -187,10 +187,14 @@ fn says_why_and_nothing_about_children() {
     assert_eq!(tags("adults", world()), ["Ann: cook common nord peaceful"]);
 }
 
-/// Who gets the clothes of a rule, from `plan`.
-fn dressed(test: &str, world: Made, rules: &Value) -> (Vec<String>, Vec<String>) {
+/// The plan for these rules.
+fn plan(test: &str, world: Made, rules: &Value) -> Value {
     let folder = Folder::new(&format!("tags-{test}"));
     folder.plugins(&[("Skyrim.esm", world.bytes())]);
+    planned(&folder, rules)
+}
+
+fn planned(folder: &Folder, rules: &Value) -> Value {
     let path = folder.0.join("rules.json");
     fs::write(&path, rules.to_string()).unwrap();
     let mut program = Command::new(env!("CARGO_BIN_EXE_atrium-clothing"));
@@ -198,13 +202,22 @@ fn dressed(test: &str, world: Made, rules: &Value) -> (Vec<String>, Vec<String>)
     let output = program.arg(path).output().unwrap();
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{error}");
-    let plan: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let all = |key: &str, text: &dyn Fn(&Value) -> String| {
-        plan[key].as_array().unwrap().iter().map(text).collect()
-    };
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn texts(all: &Value, text: impl Fn(&Value) -> String) -> Vec<String> {
+    all.as_array().unwrap().iter().map(text).collect()
+}
+
+/// Who gets new clothes by these rules, and what is wrong with them.
+fn dressed(test: &str, world: Made, rules: &Value) -> (Vec<String>, Vec<String>) {
+    let plan = plan(test, world, rules);
     let name = |npc: &Value| npc["editor_id"].as_str().unwrap().to_owned();
     let problem = |one: &Value| one.as_str().unwrap().to_owned();
-    (all("npcs", &name), all("problems", &problem))
+    (
+        texts(&plan["npcs"], name),
+        texts(&plan["problems"], problem),
+    )
 }
 
 #[test]
@@ -240,4 +253,216 @@ fn a_rule_can_be_for_a_tag_and_the_user_knows_better() {
     assert_eq!(who, [""; 0]);
     let text = "Rule \"R\": There is no tag with the name chef.";
     assert!(problems.iter().any(|one| one == text), "{problems:?}");
+}
+
+const ARMOR: u32 = 0x870;
+const SIMPLE_NOW: u32 = 0x871;
+const ARMED_NOW: u32 = 0x872;
+
+/// Clothes: EditorID, slots, 0 and 1 for armor and 2 for cloth, and how well it protects.
+type Wear = (&'static str, u32, u32, u32);
+
+fn clothes(mut mod_: Made, first: u32, race: u32, all: &[Wear]) -> Made {
+    for ((name, slots, weight, rating), at) in all.iter().zip(0..) {
+        let id = first + at * 2;
+        let worn = field("BOD2", &[*slots, *weight].map(u32::to_le_bytes).concat());
+        let data = field("DATA", &[5u32, 0].map(u32::to_le_bytes).concat());
+        let rating = field("DNAM", &rating.to_le_bytes());
+        let mesh = [link("RNAM", race), text("MOD2", &format!("{name}.nif"))];
+        mod_ = mod_.record("ARMA", id + 1, "", &mesh).record(
+            "ARMO",
+            id,
+            name,
+            &[text("FULL", name), worn, data, rating, link("MODL", id + 1)],
+        );
+    }
+    mod_
+}
+
+/// People of each kind, in simple clothes or armor of the game.
+fn town() -> Made {
+    let mut world = clothes(
+        world()
+            .record("FACT", 0x815, "JobBlacksmithFaction", &[])
+            .record("FACT", 0x816, "JobCourtWizardFaction", &[])
+            .record("FACT", 0x817, "BanditFaction", &[])
+            .record("FACT", 0x818, "JobHousecarlFaction", &[]),
+        ARMOR,
+        NORD,
+        &[("Smock", 0x4, 2, 0), ("Mail", 0x4, 1, 2500)],
+    );
+    for (id, piece) in [(SIMPLE_NOW, ARMOR), (ARMED_NOW, ARMOR + 2)] {
+        world = world.record("OTFT", id + 0x10, "", &[link("INAM", piece)]);
+    }
+    let (simple, armed) = (SIMPLE_NOW + 0x10, ARMED_NOW + 0x10);
+    for (at, (name, wears, faction)) in [
+        ("Anton", simple, Some(COOK)),
+        ("Smith", simple, Some(0x815)),
+        ("Bob", simple, None),
+        ("Wizard", simple, Some(0x816)),
+        ("Bandit1", armed, Some(0x817)),
+        ("Bandit2", armed, Some(0x817)),
+        ("BanditChief", armed, Some(0x817)),
+        ("Carl", armed, Some(0x818)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let faction = faction.map_or(Vec::new(), |id| member(id, 0));
+        world = world.npc(
+            0x900 + at as u32,
+            name,
+            NORD,
+            &[link("DOFT", wears), faction],
+        );
+    }
+    world
+}
+
+/// Who gets which pieces of this mod, like "Anton: ChefTunic".
+fn given(test: &str, wears: &[Wear], rules: Value) -> (Vec<String>, Value) {
+    let own = 0x0100_0800;
+    let new = clothes(Made::new(0, &["Skyrim.esm"]), own, NORD, wears);
+    let folder = Folder::new(&format!("suits-{test}"));
+    folder.plugins(&[("Skyrim.esm", town().bytes()), ("New.esp", new.bytes())]);
+    let plan = planned(&folder, &rules);
+    let all = texts(&plan["npcs"], |npc| {
+        let look = &plan["looks"][npc["gets"]["id"].as_str().unwrap()];
+        let pieces = texts(look, |piece| piece["name"].as_str().unwrap().to_owned());
+        format!(
+            "{}: {}",
+            npc["editor_id"].as_str().unwrap(),
+            pieces.join(" ")
+        )
+    });
+    (all, plan)
+}
+
+fn for_all(mods: &str, kinds: &[&str]) -> Value {
+    json!({"rules": [{"name": "All", "who": {}, "mods": [mods], "kinds": kinds}]})
+}
+
+#[test]
+fn clothes_of_a_work_are_only_for_those_who_have_it() {
+    let chef: [Wear; 1] = [("ChefTunic", 0x4, 2, 0)];
+    let all = for_all("*", &[]);
+    let (who, plan) = given("must", &chef, all.clone());
+    assert_eq!(who, ["Anton: ChefTunic"]);
+    // All others keep their own, and the plan says it once.
+    let why = "nothing in your mods suits them";
+    let keep = plan["not"].as_array().unwrap().iter();
+    let keep: Vec<_> = keep.filter(|one| one["why"] == why).collect();
+    assert_eq!(keep.len(), 3, "{keep:?}");
+    let told = "Some people keep their clothes, because nothing in your mods suits them. People \
+                with that: 3.";
+    let problems = plan["problems"].as_array().unwrap();
+    assert_eq!(problems.iter().filter(|one| **one == told).count(), 1);
+    // The same if somebody asks for a whole type, in a rule or with a slider.
+    assert_eq!(given("type", &chef, for_all("*", &["simple"])).0, who);
+    let slider = json!({"rules": [], "general": {"men": {"simple": 100}}});
+    assert_eq!(given("slider", &chef, slider).0, who);
+    let others = json!({"rules": [], "general": {"others": true}});
+    let (by_itself, plan) = given("others", &chef, others);
+    assert_eq!(by_itself, who);
+    let mut keep = plan["not"].as_array().unwrap().iter();
+    let bob = keep.find(|one| one["name"] == "Bob").unwrap();
+    assert_eq!(bob["why"], why);
+    // With clothes for everybody, a cook still looks like one.
+    let more: [Wear; 2] = [chef[0], ("BrownTunic", 0x4, 2, 0)];
+    assert_eq!(
+        given("more", &more, all).0,
+        [
+            "Anton: ChefTunic",
+            "Smith: BrownTunic",
+            "Bob: BrownTunic",
+            "Wizard: BrownTunic"
+        ]
+    );
+}
+
+#[test]
+fn whoever_asks_for_exactly_these_clothes_gets_them() {
+    let chef: [Wear; 2] = [("ChefTunic", 0x4, 2, 0), ("BrownTunic", 0x4, 2, 0)];
+    let chefs =
+        |(who, _): (Vec<String>, Value)| who.iter().filter(|one| one.contains("ChefTunic")).count();
+    assert_eq!(
+        chefs(given("style", &chef, for_all("*", &["simple/cook"]))),
+        8
+    );
+    // An older rule for the tavern, when that was one style.
+    assert_eq!(
+        chefs(given("older", &chef, for_all("*", &["simple/tavern"]))),
+        8
+    );
+    let named = json!({"rules": [{"name": "A", "who": {}, "outfits": ["0x800~New.esp"]}]});
+    assert_eq!(chefs(given("named", &chef, named)), 8);
+    let slider = json!({"rules": [], "general": {"men": {"simple/cook": 50}}});
+    let (who, _) = given("half", &chef, slider);
+    assert!(who.len() == 4 && who[0].starts_with("Anton"), "{who:?}");
+    // A mod that is chosen by its name and has nothing else is for all of them.
+    assert_eq!(chefs(given("mod", &chef[..1], for_all("New.esp", &[]))), 4);
+    assert_eq!(chefs(given("mod-more", &chef, for_all("New.esp", &[]))), 1);
+}
+
+#[test]
+fn no_smith_wears_the_boots_of_a_mage() {
+    let boots: [Wear; 2] = [("MageBoots", 0x80, 0, 500), ("BrownTunic", 0x4, 2, 0)];
+    let (who, plan) = given("mage", &boots, for_all("*", &["simple", "light"]));
+    assert_eq!(who.len(), 8);
+    assert!(!plan["looks"].to_string().contains("MageBoots"), "{who:?}");
+    let robe: [Wear; 1] = [("MageTunic", 0x4, 2, 0)];
+    let (who, _) = given("wizard", &robe, for_all("*", &["robes"]));
+    assert_eq!(who, ["Wizard: MageTunic"]);
+}
+
+#[test]
+fn strong_armor_is_for_those_who_lead() {
+    // The user says that it is heavy armor, and it still looks like that.
+    let armor: [Wear; 1] = [("DragonplateCuirass", 0x4, 1, 2000)];
+    let mut rules = for_all("*", &[]);
+    rules["clothes"] = json!({"New.esp": "heavy"});
+    let (who, _) = given("strong", &armor, rules);
+    let lead = ["BanditChief", "Carl"].map(|name| format!("{name}: DragonplateCuirass"));
+    assert_eq!(who, lead);
+    let (who, _) = given("asked", &armor, for_all("*", &["strong"]));
+    assert_eq!(who.len(), 8);
+}
+
+#[test]
+fn nobody_gets_invisible_things() {
+    // Mods give them the name of real ones.
+    let own = 0x0100_0800;
+    let new = clothes(
+        Made::new(0, &["Skyrim.esm"]),
+        own,
+        NORD,
+        &[("BrownTunic", 0x4, 2, 0)],
+    );
+    let new = new.record(
+        "OTFT",
+        0x0100_0900,
+        "MyInvisibleOutfit",
+        &[link("INAM", own)],
+    );
+    let folder = Folder::new("suits-invisible");
+    folder.plugins(&[("Skyrim.esm", town().bytes()), ("New.esp", new.bytes())]);
+    let plan = planned(&folder, &for_all("*", &[]));
+    assert!(!plan.to_string().contains("MyInvisibleOutfit"));
+    let hidden: [Wear; 1] = [("DummyTunic", 0x4, 2, 0)];
+    assert_eq!(given("dummy", &hidden, for_all("*", &[])).0, [""; 0]);
+}
+
+#[test]
+fn each_type_says_whom_it_is_for() {
+    let choices = run("for", town(), "choices", None).unwrap();
+    let styles = choices["types"]["styles"].as_array().unwrap();
+    let of = |id: &str| styles.iter().find(|style| style["id"] == id).unwrap();
+    assert_eq!(of("cook")["for"], "Only for cooks");
+    assert_eq!(of("cook")["in"], "tavern");
+    assert_eq!(
+        of("tavern")["for"],
+        "Mostly for innkeepers, servants and waitresses"
+    );
+    assert_eq!(of("royal")["for"], "Mostly for Jarls and rulers");
+    assert_eq!(of("elven")["for"], Value::Null);
 }

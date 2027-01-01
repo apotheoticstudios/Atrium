@@ -8,6 +8,7 @@ use crate::fit::Fit;
 use crate::leaders;
 use crate::person::{Fits, Person};
 use crate::spid::{Share, What};
+use crate::suits;
 use atrium_plugins::Id;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -185,6 +186,10 @@ impl Planner<'_> {
 
         // Thousands of people are alike in what they can wear.
         let mut known: HashMap<(Vec<Id>, Fits, Id), Option<Fit>> = HashMap::new();
+        let rank = |person: &Person, thing: Id| {
+            let about = (game, rule.rule, rule.kinds);
+            suits::rank(about, rule.suits(game, person), thing)
+        };
         let mut suits = |person: &Person, thing: Id| {
             let races = person.races(game).iter().map(|race| race.id).collect();
             let known = known.entry((races, person.is_female(), thing));
@@ -216,6 +221,7 @@ impl Planner<'_> {
                 let is_new = is_new && (has_it || !rule.has_over(game, own.thing));
                 let is_new = is_new && (best.contains(&thing) || !leaders.contains(&person.npc.id));
                 // `None` is less than all others.
+                let is_new = is_new && rank(person, thing) <= rank(person, own.thing);
                 let fits = is_new.then(|| suits(person, thing)).flatten();
                 fits.is_some_and(|fits| suits(person, own.thing).is_none_or(|own| fits <= own))
             });
