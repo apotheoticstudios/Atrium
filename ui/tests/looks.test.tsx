@@ -1980,6 +1980,8 @@ test('the user knows better what a look is, and whom it is for', async () => {
       ['Large', '1'],
     ],
   ])
+  // The name that is read aloud has the number too.
+  expect(document.querySelector('.subs button')!.ariaLabel).toMatch(/Toned, 2$/)
   expect(lines('6 shapes').at(-1)).toEqual(['Made for somebody', 'For Orcs', '1'])
   // A tattoo is there by its place and by its style.
   expect(cards('3 tattoos')).toEqual([

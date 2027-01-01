@@ -198,7 +198,7 @@ export function LookMods({
                             <button
                               key={kind}
                               className="at-link t-small muted"
-                              aria-label={name}
+                              aria-label={`${name}, ${number(own)}`}
                               onClick={() => go(bag.key, kind, find)}
                             >
                               {lastOf(name)} {number(own)}
