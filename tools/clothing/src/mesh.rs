@@ -501,14 +501,15 @@ impl<'a> Mesh<'a> {
         }
         let says = |text: &str| CLOTHES.iter().any(|word| text.contains(word));
         let of_clothes = files.iter().any(|file| says(file));
+        let has_body = words.any(|word| BODIES.contains(&word));
         // "UUNP_Outfit" is made on that body.
         let is_body = [4, 5].contains(&kind)
             || flags & SKIN_TINT != 0
-            || words.any(|word| BODIES.contains(&word)) && !(of_clothes && says(name));
+            || has_body && !(of_clothes && says(name));
         let is_part = parts_in(name).next().is_some();
         let skin = is_body || is_part && !of_clothes || files.iter().any(is_skin);
         let texture = files.into_iter().next().unwrap_or_default();
-        Some((texture, place, [skin, layer, is_part]))
+        Some((texture, place, [skin, layer, has_body || is_part]))
     }
 
     /// How the points of a mesh with bones come to their place on somebody who stands still. Each
@@ -914,6 +915,7 @@ mod tests {
         assert_eq!(named("Feet", [0., 7.]), [true]);
         // Made on a body, with the texture of armour. Without that one it is the body.
         assert_eq!(named("UUNP.00_Outfit.003", [80., 120.]), [false]);
+        assert_eq!(named("UUNP Outfit", [5., 110.]), [true]);
         let plate = Plate {
             name: "UUNP Outfit",
             textures: &["textures\\mod\\a.dds"],

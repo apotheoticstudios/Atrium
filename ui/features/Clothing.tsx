@@ -1470,7 +1470,7 @@ export function Clothing({
       told: (sex: Side, kind: Kind) => {
         if (own(sex, kind) === undefined) return 'Automatic'
         const most = reached(sex, kind)
-        if (most !== undefined) return `Only ${most}% possible`
+        if (most !== undefined) return `Reaches ${most}%`
         const n = looking ? undefined : plan?.general?.[sex].types[kind]
         return n === undefined ? '' : people(n)
       },

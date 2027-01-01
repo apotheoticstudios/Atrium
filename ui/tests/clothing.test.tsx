@@ -2203,7 +2203,7 @@ test('the sliders say how many wear each type, and never more than all', async (
   await slide('Women: Skimpy clothes', 50)
   await looked()
   // With fewer than the user wants, it says so, for whom, and what would help.
-  expect(row('Women: Skimpy clothes')).toBe('50%Only 21% possible')
+  expect(row('Women: Skimpy clothes')).toBe('50%Reaches 21%')
   expect(text('.at-pane')).toContain(
     '21 of 100 women: your mods have no skimpy clothes for farmers, miners and 2 more. Most need skimpy simple clothes.',
   )
