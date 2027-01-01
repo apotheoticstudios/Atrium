@@ -9,8 +9,8 @@ use crate::rules::{armors, can_give};
 use crate::spid::can_name;
 pub use crate::types::{For, Kind, Main, is_private, words};
 use crate::types::{
-    MODERN, ON_TOP, OWNERS, cloth_of, has, is_for_creatures, is_garment, is_modern, is_no_clothes,
-    is_robe, is_skimpy, is_underwear, owner_of, style_in, style_of,
+    MODERN, ON_TOP, OWNERS, cloth_of, has, is_for_creatures, is_foreign, is_garment, is_modern,
+    is_no_clothes, is_robe, is_skimpy, is_underwear, owner_of, style_in, style_of,
 };
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit};
 use std::cmp::Reverse;
@@ -624,9 +624,13 @@ fn on_top(armor: &Armor, names: &[Vec<String>]) -> Option<Main> {
     by_name.copied().or_else(by_place)
 }
 
-/// The name, and then the EditorID, which can be the one of a copy.
+/// The name, and then the EditorID, which can be the one of a copy. The other way round if the name
+/// is in another language.
 fn names(armor: &Armor) -> Vec<Vec<String>> {
-    let names = [&armor.name, &armor.editor_id];
+    let mut names = [&armor.name, &armor.editor_id];
+    if is_foreign(&armor.name) {
+        names.reverse();
+    }
     let names = names.into_iter().filter(|name| !name.is_empty());
     names.map(|name| words(name)).collect()
 }

@@ -1219,6 +1219,14 @@ const NO_MESHES: [&str; 9] = [
     "malefeet",
 ];
 
+/// If a name is surely not English, so that no word here fits it: "Пальто" or "Rüstung". The
+/// EditorID of such a thing is still the one of its maker.
+///
+/// shortcut: "Stadtwache" looks like English. Ask for the language of the game if that matters.
+pub fn is_foreign(name: &str) -> bool {
+    name.chars().any(|c| c.is_alphabetic() && !c.is_ascii())
+}
+
 /// If the name of this is one that only a program reads, such as `$TNG_TCT` or `sr_FHUTest01`.
 fn is_technical(name: &str) -> bool {
     name.starts_with('$') || name.contains('_') || name.contains("DUPLICATE")
@@ -1233,11 +1241,11 @@ pub fn is_no_clothes(name: &str, editor_id: &str, meshes: &[&str]) -> bool {
     let is_none = |words: &[String]| {
         has(words, NO_CLOTHES) || has(words, OF_A_BODY) && !has(words, SURELY_WORN)
     };
+    let by_id = || has(&words(editor_id), &["skin"]) || is_none(&words(editor_id));
     // Real clothes have a name, but not if the file with the names is missing.
-    let is_none = match name.is_empty() {
-        true => has(&words(editor_id), &["skin"]) || is_none(&words(editor_id)),
-        false => is_technical(name) || is_none(&words(name)),
-    };
+    let is_none = (name.is_empty() || is_foreign(name)) && by_id()
+        || is_technical(name)
+        || is_none(&words(name));
     is_none || !meshes.is_empty() && meshes.iter().all(in_folder)
 }
 
@@ -1856,5 +1864,9 @@ mod tests {
         assert!(is_army("Stormcloak Cuirass") && is_army("Winterhold Guard's Armor"));
         assert!(!is_army("Guard's Armor"));
         assert!(is_for_creatures(&words("Hagraven Feathers")));
+        assert!(is_no_clothes("Парик", "KSWigs01", &[]));
+        assert!(!is_no_clothes("Пальто", "FurCoat", &[]));
+        // The EditorID can be the one of a copy, so it only counts if the name says nothing.
+        assert!(!is_no_clothes("Tailor’s Coat", "KSWigs01", &[]));
     }
 }

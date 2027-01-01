@@ -6336,6 +6336,37 @@ fn says_what_the_things_of_a_mesh_are_called() {
 }
 
 #[test]
+fn a_game_in_another_language_is_sorted_by_the_names_that_stay() {
+    let own = 0x0100_0000;
+    let mut mod_ = Made::new(0, &["Skyrim.esm"]);
+    let things = [
+        (0x800, "GuardHoldCuirass", "Кираса", 0x4),
+        (0x801, "FurWigs01", "Парик", 0x2),
+        (0x802, "GuardHoldCuirass02", "Iron Cuirass", 0x4),
+    ];
+    for (id, editor_id, name, slots) in things {
+        let mesh = [link("RNAM", NORD), text("MOD2", &format!("{name}.nif"))];
+        // Heavy armor.
+        let worn = field("BOD2", &[slots, 1u32].map(u32::to_le_bytes).concat());
+        let fields = [text("FULL", name), worn, link("MODL", own + id + 0x100)];
+        mod_ = mod_.record("ARMA", own + id + 0x100, "", &mesh);
+        mod_ = mod_.record("ARMO", own + id, editor_id, &fields);
+    }
+    let folder = Folder::new("clothing-languages");
+    folder.plugins(&[("Skyrim.esm", city().bytes()), ("Mod.esp", mod_.bytes())]);
+    let choices = run(&folder, "choices", None).unwrap();
+    let mods = choices["mods"].as_array().unwrap();
+    let mod_ = mods.iter().find(|one| one["name"] == "Mod.esp").unwrap();
+    let all = mod_["clothes"].as_object().unwrap().values();
+    let all = all.flat_map(|all| all.as_array().unwrap());
+    let all: BTreeMap<_, _> = all
+        .map(|one| (one["name"].as_str().unwrap(), &one["for"]))
+        .collect();
+    let wanted = [("Iron Cuirass", &Value::Null), ("Кираса", &json!("guards"))];
+    assert_eq!(all, BTreeMap::from(wanted));
+}
+
+#[test]
 fn a_mod_whose_name_others_cannot_read_gives_nothing() {
     let own = 0x0100_0000;
     let things: [Wear; 3] = [
