@@ -310,7 +310,7 @@ fn part_of(place: &str) -> (&'static str, &'static str) {
 
 /// If two have the same name, the first counts.
 fn add(all: &mut Vec<Skin>, name: &str, textures: Textures) {
-    if !textures.is_empty() && find(all, name).is_none() {
+    if !textures.is_empty() && !name.trim().is_empty() && find(all, name).is_none() {
         all.push(Skin::new(name.to_owned(), textures));
     }
 }

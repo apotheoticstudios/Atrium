@@ -4,13 +4,14 @@ use shared::project::{Preset, Project};
 use std::collections::HashSet;
 
 /// It only looks into the folder itself, and leaves out those for clothing. Those with a name as if
-/// they were for children are left out here, so nothing can give them.
+/// they were for children are left out here, so nothing can give them, and so are those without a name,
+/// which no list can name.
 pub fn of_obody(project: &Project) -> Vec<&Preset> {
     let folder = project.folder.join("SliderPresets");
     let in_folder = |p: &&Preset| p.file.parent() == Some(&folder);
     let all = project.presets.iter().filter(in_folder);
-    all.filter(|p| !is_for_clothing(&p.name) && is_fine(&p.name))
-        .collect()
+    let all = all.filter(|p| !is_for_clothing(&p.name) && is_fine(&p.name));
+    all.filter(|p| !p.name.trim().is_empty()).collect()
 }
 
 /// Of several with one name for one sex, the first that is for the body that is there. The window, the

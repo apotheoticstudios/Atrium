@@ -1204,8 +1204,15 @@ fn folders_of_other_mods_can_be_skins() {
             "Fantasy": { "folder": "loose", "keyFolder": "female", "variant": "Fantasy",
                 "keys": { "Odd.dds": "female\\femalehead.dds" } },
             "Not there": { "folder": "nowhere" },
-            "fair": { "folder": "loose" }
+            "fair": { "folder": "loose" },
+            " ": { "folder": "loose" }
         } }),
+    );
+    let found = setup.choices();
+    let mut skins = found["skins"].as_array().unwrap().iter();
+    assert!(
+        !skins.any(|skin| skin["name"] == " "),
+        "no list can name it"
     );
     let rules = json!([{ "name": "All", "skins": ["both", "Plain", "Fantasy", "Fair"] }]);
     let (code, text, list) = setup.list(rules);

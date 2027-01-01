@@ -175,6 +175,7 @@ fn a_look_named_after_somebody_is_theirs() {
         "Lucy",
         "Meeko Body",
         "Tia",
+        " ",
     ] {
         let text = format!(
             "<SliderPresets><Preset name=\"{name}\" set=\"CBBE Body\">{SLIDER}</Preset></SliderPresets>"
