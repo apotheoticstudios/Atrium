@@ -705,10 +705,11 @@ fn as_spelled(file: PathBuf) -> PathBuf {
         .map_or_else(|| file.clone(), |one| one.path())
 }
 
-fn custom_names(file: &Path) -> [String; 2] {
+fn custom_names(file: &Path) -> [String; 4] {
     let text = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
     let (name, end) = (text(file.file_stem()), text(file.extension()));
-    ["custom", "user"].map(|whose| format!("{name}_{whose}.{end}"))
+    // As `TheosRenderPipeline.User.ini`.
+    ["_custom", "_user", ".custom", ".user"].map(|whose| format!("{name}{whose}.{end}"))
 }
 
 fn is_toml(file: &Path) -> bool {

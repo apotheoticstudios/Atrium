@@ -1402,6 +1402,8 @@ fn keys_and_levels_say_what_they_are_by_their_names() {
     data.write("SKSE/Plugins/Lamp_user.ini", "[Talk]\niOtherLamp=2\n");
     let toml = "[Keybinds]\nsOilKey = \".\"\nsWaxKey = \"shift+x\"\nsGas = \"gas\"\n";
     data.write("SKSE/Plugins/Oil.toml", toml);
+    data.write("SKSE/Plugins/Wax.ini", "[Talk]\niDrops=1\n");
+    data.write("SKSE/Plugins/Wax.User.ini", "[Talk]\niDrops=2\n");
     let list = data.list();
     let short = |name: &str| -> Value {
         let mut mods = list["mods"].as_array().unwrap().iter();
@@ -1425,6 +1427,7 @@ fn keys_and_levels_say_what_they_are_by_their_names() {
         ["sGas", "text", "gas"]
     ]);
     assert_eq!(short("Oil.toml"), oil);
+    assert_eq!(short("Wax.ini"), json!([["iDrops", "number", 2]]));
     let words = &list["mods"].as_array().unwrap()[1]["pages"][0]["settings"];
     assert_eq!(words[4]["words"][2], "info");
     assert_eq!(words[5]["words"], Value::Null);
@@ -1436,6 +1439,9 @@ fn keys_and_levels_say_what_they_are_by_their_names() {
         data.text("SKSE/Plugins/Oil.toml")
             .contains("sOilKey = \"[\"\n")
     );
+    set("Wax.ini", "iDrops:Talk", "3");
+    assert!(data.text("SKSE/Plugins/Wax.ini").contains("iDrops=1"));
+    assert!(data.text("SKSE/Plugins/Wax.User.ini").contains("iDrops=3"));
     set("Lamp.ini", "iOtherLamp:Talk", "3");
     assert!(
         data.text("SKSE/Plugins/Lamp_user.ini")
