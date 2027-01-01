@@ -6,11 +6,12 @@
 //! - Settings files that no mod supplies are kept as text, to show later which lines changed.
 //! - A folder that is missing or cannot be read keeps its last list. An unplugged drive is no change.
 //! - Atrium's own staging and unfinished files are never in a list.
+use super::capture::OUTPUT;
 use crate::{
     events::{from_hex, now, today, Events, FileChange, Happened},
     journal::STAGE,
     launcher::is_regular,
-    logs,
+    logs, outfits,
     path_key::fold,
     preview,
 };
@@ -127,9 +128,11 @@ impl From<Saved> for Listing {
     }
 }
 
-/// Whether a file or folder is one that Atrium itself needs for a while.
-fn is_ours(path: &str) -> bool {
-    path.split('/').any(|part| part.starts_with(STAGE))
+/// Whether a file or folder is one that Atrium itself needs for a while, or that our own builder made
+/// beside the output of the other tools.
+fn is_ours(folder: &Folder, path: &str) -> bool {
+    let is_built = folder.name == OUTPUT && path.split('/').next() == Some(outfits::FOLDER);
+    is_built || path.split('/').any(|part| part.starts_with(STAGE))
 }
 
 /// Adds to the record what the folder holds now, and returns what changed since the last look.
@@ -174,6 +177,7 @@ pub(crate) fn look(
         let error = gap.error.as_deref().unwrap_or_default();
         logs::error(format!("Looking at {}: {error}", folder.file(&gap.path)));
     }
+    let is_ours = |path: &str| is_ours(folder, path);
     new.folders.retain(|name, _| !is_ours(name));
     for files in new.folders.values_mut() {
         files.retain(|file| !is_ours(&file.name));

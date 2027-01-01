@@ -188,7 +188,6 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - `folder_arguments_and_environment_arrive_as_they_are` in `crates/run` failed once on a busy Mac and passed afterwards, also 120 times in a row on a busy one.
 - Nothing in the page uses the commands `compare_folder`, `inspect_package` and `related_mods` of `src-tauri` any more.
 - One message of `crates/storage` still uses another word than the pages: "then continue" beside a button called **Resume** (`collections/run.rs`).
-- After a build of outfits, the next start of the game writes “… files changed that Atrium did not change itself” into the history and counts the files that our own builder wrote into the folder for its output. It says something wrong, and nothing else happens (`folders` in `runs.rs`).
 
 ## Next
 

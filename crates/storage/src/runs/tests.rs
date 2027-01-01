@@ -754,6 +754,26 @@ fn a_tool_in_the_folder_of_the_game_is_not_looked_at_twice() {
     }
 }
 
+#[test]
+fn what_our_own_builder_wrote_is_no_change_from_outside() {
+    let mut lab = Lab::new();
+    lab.add_pandora();
+    let write = |lab: &Lab, name: &str| {
+        lab.write(
+            &format!("local.library/profiles/default/output/{name}"),
+            "new",
+        );
+    };
+    write(&lab, "outfits_output/meshes/old.nif");
+    lab.finish(lab.begin_pandora(), 0);
+    write(&lab, "outfits_output/meshes/robe.nif");
+    write(&lab, "outfits_output/Atrium build.txt");
+    write(&lab, "other_output/a.txt");
+    lab.begin_pandora();
+    let other = "Output/other_output/a.txt".into();
+    assert_eq!(from_outside(&lab), [(other, Happened::Added)]);
+}
+
 const PANDORA: &str = "Tools/Pandora Behaviour Engine+.exe";
 const MADE_THERE: &str = "local.library/profiles/default/output/pandora_output";
 impl Lab {

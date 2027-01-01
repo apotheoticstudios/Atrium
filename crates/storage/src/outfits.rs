@@ -73,6 +73,8 @@ const NAMED: [&str; 2] = [
 ];
 /// The version that Atrium made of the last build. A new build takes it away first.
 const KEPT: &str = "Atrium mod.txt";
+/// Where it builds, in the folder of the profile for the output of tools.
+pub(crate) const FOLDER: &str = "outfits_output";
 /// The version of the build before that one, see `last_outfits`.
 const BEFORE: &str = "Atrium before.txt";
 
@@ -654,7 +656,7 @@ impl Store {
     /// The program builds only what has changed since the last time, so this stays.
     fn outfits_folder(&self, target: &Target) -> Result<PathBuf> {
         let folder = profile_data::folder(&self.1, &target.id, Group::Output)?;
-        let folder = folder.join("outfits_output");
+        let folder = folder.join(FOLDER);
         profile_data::ensure(&folder)?;
         Ok(plain(&folder))
     }
