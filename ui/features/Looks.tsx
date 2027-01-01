@@ -14,6 +14,7 @@ import {
   isForSex,
   isType,
   kindIn,
+  once,
   shareOf,
   startOf,
   tree,
@@ -1917,15 +1918,30 @@ function oneOf(names: string) {
 const upper = (text: string) => text.replace(/^one of /, 'One of ')
 const ONE_OF: Record<Bag, string> = { presets: 'shape', skins: 'skin', paints: 'tattoo' }
 /** Names of many things say nothing. */
-const readable = (names: string, bag: Bag) =>
-  names
-    .replace(
-      /^one of (.*) and (\d+) more$/,
-      (_, names: string, more: string) =>
-        `one of ${count(names.split(', ').length + +more, ONE_OF[bag])}`,
-    )
-    .replace(/^one of (.*), (.*)$/, '$1 or $2')
+const reader = (bag: Bag) =>
+  once((names) =>
+    names
+      .replace(
+        /^one of (.*) and (\d+) more$/,
+        (_, names: string, more: string) =>
+          `one of ${count(names.split(', ').length + +more, ONE_OF[bag])}`,
+      )
+      .replace(/^one of (.*), (.*)$/, '$1 or $2'),
+  )
+const READ: Record<Bag, (names: string) => string> = {
+  presets: reader('presets'),
+  skins: reader('skins'),
+  paints: reader('paints'),
+}
+const readable = (names: string, bag: Bag) => READ[bag](names)
+const reason = once(plainer)
+const texts = new WeakMap<Gets, string>()
 function about(one: Gets) {
+  const text = texts.get(one) ?? described(one)
+  texts.set(one, text)
+  return text
+}
+function described(one: Gets) {
   // Several people in one line have several shapes, and a list of names says nothing.
   const shape = one.shape && readable(one.shape, 'presets')
   const skin = one.skin && readable(one.skin, 'skins')
@@ -1942,6 +1958,6 @@ function about(one: Gets) {
   const things = [shape, list(others)].filter(Boolean).join(' with ')
   const tattoo = long.length && `${isRare ? 'some' : 'each'} with a tattoo`
   if (things || tattoo) return plainer([things, tattoo].filter(Boolean).join(', '))
-  const why = new Set([one.shape_by, one.skin_by].filter((by) => by !== NOBODY).map(plainer))
+  const why = new Set([one.shape_by, one.skin_by].filter((by) => by !== NOBODY).map(reason))
   return ['As in the game', ...(why.size ? [[...why].join('. ')] : [])].join(': ')
 }

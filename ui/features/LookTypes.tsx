@@ -36,13 +36,25 @@ export function corrected(is: Looks, types: Types = {}): Looks {
   }
 }
 
+/** Remembers each answer. Thousands of looks and people share a few texts, and asking anew for each of
+ * them held the window up. */
+export function once<Out>(make: (text: string) => Out) {
+  const known = new Map<string, Out>()
+  return (text: string) => {
+    if (!known.has(text)) known.set(text, make(text))
+    return known.get(text)!
+  }
+}
+const partsOf = once((kind) => kind.split('/'))
+
 /** Whether it is of this type. `tattoos/dragons` are those on all places, and `small` is a tag. */
 export function isOf({ kind, tags = [] }: Tagged, of: string) {
-  let rest = kind.split('/')
-  return of.split('/').every((part) => {
+  const own = partsOf(kind)
+  let from = 0
+  return partsOf(of).every((part) => {
     if (tags.includes(part)) return true
-    const at = rest.indexOf(part)
-    rest = rest.slice(at + 1)
+    const at = own.indexOf(part, from)
+    from = at + 1
     return at >= 0
   })
 }
@@ -94,7 +106,7 @@ export function tree(is: Looks, bag: Bag, all: Tagged[]): Branch[] {
     .map(make)
     .filter(({ n }) => n)
 }
-const above = (kind: string) => kind.split('/').slice(0, -1).join('/')
+const above = once((kind) => kind.split('/').slice(0, -1).join('/'))
 
 /** How large a shape is, as a sign. An athletic one has broad shoulders. */
 export const Build = ({
