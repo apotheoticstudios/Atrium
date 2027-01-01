@@ -50,6 +50,10 @@ fn world() -> Made {
 fn run(test: &str, world: Made, command: &str, name: Option<&str>) -> Result<Value, String> {
     let folder = Folder::new(&format!("tags-{test}"));
     folder.plugins(&[("Skyrim.esm", world.bytes())]);
+    ask(&folder, command, name)
+}
+
+fn ask(folder: &Folder, command: &str, name: Option<&str>) -> Result<Value, String> {
     let mut program = Command::new(env!("CARGO_BIN_EXE_atrium-clothing"));
     program.arg(command).arg(folder.data()).arg(folder.list());
     let output = program.args(name).output().unwrap();
@@ -59,9 +63,12 @@ fn run(test: &str, world: Made, command: &str, name: Option<&str>) -> Result<Val
     }
 }
 
-/// The tags of everybody, like "Bob: cook common nord".
+/// The tags of everybody, like "Bob: cook nord".
 fn tags(test: &str, world: Made) -> Vec<String> {
-    let choices = run(test, world, "choices", None).unwrap();
+    tags_in(&run(test, world, "choices", None).unwrap())
+}
+
+fn tags_in(choices: &Value) -> Vec<String> {
     let all = choices["npcs"].as_array().unwrap().iter().map(|npc| {
         let tags = npc["tags"].as_array().unwrap().iter();
         let tags: Vec<_> = tags.map(|tag| tag.as_str().unwrap()).collect();
@@ -89,13 +96,13 @@ fn each_strong_sign_says_the_work() {
     assert_eq!(
         tags("signs", world),
         [
-            "ByClass: farmer common nord peaceful",
-            "ByFaction: cook common nord peaceful",
-            "ByLaterFaction: innkeeper common nord peaceful",
-            "ByOutfit: cook common nord peaceful",
-            "ByName: cook common nord peaceful",
-            "MyModCourier01: courier common nord peaceful",
-            "Nothing: common orc",
+            "ByClass: farmer nord peaceful",
+            "ByFaction: cook nord peaceful",
+            "ByLaterFaction: innkeeper nord peaceful",
+            "ByOutfit: cook nord peaceful",
+            "ByName: cook nord peaceful",
+            "MyModCourier01: courier nord peaceful",
+            "Nothing: orc",
         ]
     );
 }
@@ -138,9 +145,9 @@ fn a_strong_sign_wins_over_weak_ones() {
     assert_eq!(
         tags("strong", world),
         [
-            "Anton: cook common nord peaceful",
-            "Both: cook innkeeper common nord peaceful",
-            "Later: innkeeper common nord peaceful",
+            "Anton: cook nord peaceful",
+            "Both: cook innkeeper nord peaceful",
+            "Later: innkeeper nord peaceful",
             "Now: jarl leader ruler nord peaceful old",
         ]
     );
@@ -231,21 +238,21 @@ fn a_sign_that_others_have_too_says_nothing_alone() {
         found,
         [
             "Lord: mage rich nord magic",
-            "Healing: mage common nord magic",
-            "Old hero: common nord",
-            "Liar: common nord",
-            "Psijic: priest common nord magic",
-            "Preacher: priest common nord",
-            "Spy: thalmor common nord magic",
+            "Healing: mage nord magic",
+            "Old hero: nord",
+            "Liar: nord",
+            "Psijic: priest nord magic",
+            "Preacher: priest nord",
+            "Spy: thalmor nord magic",
             "Daughter: vampire rich nord light",
-            "Waitress: servant common nord peaceful",
-            "Farmhelp: farmer common nord peaceful",
-            "Plain: common nord magic",
+            "Waitress: servant nord peaceful",
+            "Farmhelp: farmer nord peaceful",
+            "Plain: nord magic",
             "Tull: soldier leader rich nord",
             "Rikk: soldier leader rich nord",
             "Galm: soldier rich nord",
-            "Private: soldier common nord",
-            "Trader: merchant common nord peaceful",
+            "Private: soldier nord",
+            "Trader: merchant nord peaceful",
         ]
     );
 }
@@ -267,11 +274,11 @@ fn only_whole_words_of_a_name_count() {
     assert_eq!(
         tags("words", world),
         [
-            "A: common nord",
+            "A: nord",
             "D: smith noble rich nord peaceful",
-            "B: mercenary common nord",
-            "C: common nord",
-            "E: common nord stealth",
+            "B: mercenary nord",
+            "C: nord",
+            "E: nord stealth",
         ]
     );
 }
@@ -293,7 +300,7 @@ fn says_why_and_nothing_about_children() {
     for name in ["Tim", "DBUrchin"] {
         assert!(run("why-not", world(), "why", Some(name)).is_err());
     }
-    assert_eq!(tags("adults", world()), ["Ann: cook common nord peaceful"]);
+    assert_eq!(tags("adults", world()), ["Ann: cook nord peaceful"]);
 }
 
 /// A relation between two people, with the number of its kind.
@@ -359,17 +366,110 @@ fn knows_who_is_not_like_other_people_and_who_leads() {
     assert_eq!(
         found,
         [
-            "Clerk: common nord",
-            "Demon: dremora common",
-            "Friend: follower common nord",
-            "Heard: god common nord",
-            "Heir: family rich nord",
-            "Howler: werewolf common nord",
-            "Kod: leader common nord",
-            "Pious: common nord",
+            "Clerk: worker nord peaceful",
+            "Demon: dremora",
+            "Friend: mercenary follower nord",
+            "Heard: god nord",
+            "Heir: noble family rich nord peaceful",
+            "Howler: werewolf nord",
+            "Kod: leader nord",
+            "Pious: nord",
             "Ruler: jarl leader ruler nord peaceful",
-            "Shade: ghost cook common nord peaceful",
-            "Trader: merchant common nord peaceful",
+            "Shade: ghost cook nord peaceful",
+            "Trader: merchant nord peaceful",
+        ]
+    );
+}
+
+#[test]
+fn guesses_only_if_nothing_else_says_it() {
+    const ARMOR: u32 = 0x880;
+    let rags = || link("DOFT", RAGS);
+    let routine = |id| link("PKID", id);
+    let world = clothes(world(), ARMOR, NORD, &[("Plates", 0x4, 1, 0)])
+        .record("OTFT", 0x870, "Armored", &[link("INAM", ARMOR)])
+        .record("CLAS", 0x871, "CombatWarrior1H", &[])
+        .record("PACK", 0x872, "TownBobWorkMillPackage8x12", &[])
+        .record("PACK", 0x873, "TownBobVisitInn", &[])
+        .record("PACK", 0x874, "TownBobWork8x12", &[])
+        .record("FACT", 0x875, "CrimeFactionWhiterun", &[])
+        .record("FACT", 0x876, "TownWindhelmFaction", &[])
+        .record("KYWD", 0x877, "LocTypeFarm", &[])
+        .record("LCTN", 0x878, "PaleHoldLocation", &[])
+        .record(
+            "LCTN",
+            0x879,
+            "SomeFarm",
+            &[
+                link("PNAM", 0x878),
+                link("KWDA", 0x877),
+                field("LCUN", &[0x905, 0, 0x879].map(u32::to_le_bytes).concat()),
+            ],
+        )
+        .npc(
+            0x900,
+            "Mill",
+            NORD,
+            &[rags(), routine(0x873), routine(0x872)],
+        )
+        .npc(0x901, "Work", NORD, &[rags(), routine(0x874)])
+        .npc(0x902, "Inn", NORD, &[rags(), routine(0x873)])
+        .npc(0x903, "Cook", NORD, &[member(COOK, 0), routine(0x872)])
+        .npc(
+            0x904,
+            "Fighter",
+            NORD,
+            &[link("DOFT", 0x870), link("CNAM", 0x871), member(0x876, 0)],
+        )
+        .npc(0x905, "Hand", NORD, &[rags()])
+        .npc(
+            0x906,
+            "Jon",
+            NORD,
+            &[text("FULL", "Jon Battle-Born"), rags(), member(0x875, 0)],
+        )
+        .npc(
+            0x907,
+            "Hired",
+            NORD,
+            &[text("FULL", "Battle-Born Helper"), rags()],
+        )
+        .npc(0x908, "DLC1RefugeeAnn", NORD, &[rags()])
+        .npc(0x909, "Plain", NORD, &[rags(), link("CNAM", FARMER)]);
+    let folder = Folder::new("tags-guess");
+    folder.plugins(&[("Skyrim.esm", world.bytes())]);
+    let why = |name: &str| {
+        let all = ask(&folder, "why", Some(name)).unwrap();
+        all[0]["tags"]["work"][0]["why"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(
+        why("Mill"),
+        "probably: has the routine \"TownBobWorkMillPackage8x12\""
+    );
+    assert_eq!(why("Plain"), "probably: has the class \"Farmer\"");
+    assert_eq!(
+        why("Cook"),
+        "is in the faction \"ServicesMarkarthCastleCook\""
+    );
+    let choices = ask(&folder, "choices", None).unwrap();
+    let mut found = tags_in(&choices);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "Cook: cook nord peaceful",
+            "DLC1RefugeeAnn: poor nord",
+            "Fighter: mercenary windhelm cold nord heavy",
+            "Hand: farmer dawnstar cold nord peaceful",
+            "Hired: nord",
+            "Inn: nord",
+            "Jon: noble rich whiterun nord peaceful",
+            "Mill: lumberjack nord peaceful",
+            "Plain: farmer nord peaceful",
+            "Work: worker nord peaceful",
         ]
     );
 }
@@ -486,10 +586,7 @@ fn a_rule_can_be_for_a_tag_and_the_user_knows_better() {
         serde_json::from_slice(&output.unwrap().stdout).unwrap()
     };
     let tags = texts(&ask("choices", None)["npcs"], |npc| npc["tags"].to_string());
-    let [anton, bob] = [
-        r#"["common","nord"]"#,
-        r#"["cook","rich","nord","peaceful"]"#,
-    ];
+    let [anton, bob] = [r#"["nord"]"#, r#"["cook","rich","nord","peaceful"]"#];
     assert_eq!(tags, [anton, bob]);
     let why = &ask("why", Some("Bob"))[0];
     assert_eq!(why["tags"]["work"][0]["why"], "is what you chose");

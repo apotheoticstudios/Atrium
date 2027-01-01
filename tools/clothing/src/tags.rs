@@ -1,5 +1,7 @@
 //! What somebody is and does, how well off they are, where they are from and how they fight, each
-//! with the reason. NPC looks uses this file too, so it only needs the reader and `person`.
+//! with the reason. NPC looks uses this file too, so it only needs the reader,
+//! `groups` and `person`.
+use super::groups::TOWNS;
 use super::person::{Person, later_factions};
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit, words};
 use serde::{Deserialize, Serialize};
@@ -9,7 +11,7 @@ use std::sync::LazyLock;
 /// One thing that is known about somebody.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Tag {
-    /// Like `cook`. See `WORK`, `BEINGS`, `ROLES`, `STANDING`, `ORIGIN` and `FIGHTS`.
+    /// Like `cook`. See `WORK`, `BEINGS`, `ROLES`, `STANDING`, `HOMES`, `ORIGIN` and `FIGHTS`.
     pub id: &'static str,
     /// Like `wears "ChefOutfit"`, to go on after the name of the person.
     pub why: String,
@@ -26,6 +28,9 @@ pub struct Tags {
     pub being: Option<Tag>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub role: Vec<Tag>,
+    /// The town or the hold, and if it is cold there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub place: Vec<Tag>,
     pub standing: Tag,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<Tag>,
@@ -70,6 +75,7 @@ pub struct Names {
     pub work: Vec<[&'static str; 2]>,
     being: Vec<[&'static str; 2]>,
     role: Vec<[&'static str; 2]>,
+    place: Vec<[&'static str; 2]>,
     pub standing: Vec<[&'static str; 2]>,
     origin: Vec<[&'static str; 2]>,
     fights: Vec<[&'static str; 2]>,
@@ -86,6 +92,7 @@ pub fn kind_of(id: &str) -> Option<&'static str> {
         () if BEINGS.iter().any(|being| being.id == id) => "being",
         () if is_in(&ROLES) => "role",
         () if is_in(&STANDING) => "standing",
+        () if id == COLD[0] || HOMES.iter().any(|home| home.0 == id) => "place",
         () if ORIGIN.iter().any(|one| one.0 == id) => "origin",
         () if FIGHTS.iter().any(|one| one.0 == id) => "fights",
         () if id == "old" => "age",
@@ -109,6 +116,11 @@ pub fn names() -> Names {
         work: WORK.iter().map(|work| [work.id, work.name]).collect(),
         being: BEINGS.iter().map(|one| [one.id, one.name]).collect(),
         role: ROLES.map(|(id, name)| [id, name]).to_vec(),
+        place: HOMES
+            .iter()
+            .map(|one| [one.0, one.1])
+            .chain([COLD])
+            .collect(),
         standing: STANDING.map(|(id, name)| [id, name]).to_vec(),
         origin: ORIGIN.iter().map(|one| [one.0, one.1]).collect(),
         fights: FIGHTS.iter().map(|one| [one.0, one.1]).collect(),
@@ -122,12 +134,15 @@ impl Tags {
         let others = [&self.origin, &self.fights, &self.old];
         let others = others.into_iter().flatten();
         let first = self.being.iter().chain(&self.work).chain(&self.role);
-        first.chain([&self.standing]).chain(others)
+        // Most people are common, so that says nothing.
+        let standing = Some(&self.standing).filter(|tag| tag.id != COMMON);
+        let all = first.chain(standing).chain(&self.place);
+        all.chain(others)
     }
 
     /// If they have this tag, or one of a group such as `fighters`.
     pub fn has(&self, id: &str) -> bool {
-        self.all().any(|tag| means(id, tag.id))
+        id == self.standing.id || self.all().any(|tag| means(id, tag.id))
     }
 
     /// If a choice with these tags is for them. Of several of one kind, one is enough, and there
@@ -182,13 +197,18 @@ const NONE: Work = Work {
 };
 
 /// Of several that are as sure, the first is the main one. So the more special ones come first.
-pub const WORK: [Work; 38] = [
+pub const WORK: [Work; 41] = [
     Work {
         id: "jarl",
         name: "Jarls",
         jobs: &["JobJarlFaction", "JobOrcChiefFaction"],
         words: &["jarl", "emperor", "empress", "high king", "high queen"],
-        uniforms: &["JarlClothes*", "UlfricOutfit"],
+        uniforms: &[
+            "JarlClothesOutfit*",
+            "JarlClothesElisif",
+            "JarlClothesTorygg",
+            "UlfricOutfit",
+        ],
         ..NONE
     },
     Work {
@@ -320,10 +340,11 @@ pub const WORK: [Work; 38] = [
             "acolyte",
             "vigilant",
             "greybeard",
+            "paladin",
         ],
         // The robes of a monk are no sign: travellers and heroes wear them too.
-        outfits: &["PsijicMonk*"],
-        classes: &["Priest"],
+        outfits: &["PsijicMonk*", "Vigilant*"],
+        classes: &["Priest", "Vigilant*", "DLC1RuunvaldFaction"],
         ..NONE
     },
     Work {
@@ -343,6 +364,7 @@ pub const WORK: [Work; 38] = [
             "JobTrainerIllusionFaction",
             "JobTrainerRestorationFaction",
             "JobOrcWiseWomanFaction",
+            "DLC2SkaalShamanFaction",
         ],
         words: &[
             "mage",
@@ -357,7 +379,13 @@ pub const WORK: [Work; 38] = [
             "electromancer",
             "battlemage",
         ],
-        outfits: &["College*", "CourtWizard*", "MageCommon*", "MageArchmage*"],
+        outfits: &[
+            "College*",
+            "CourtWizard*",
+            "DLC2Miraak*",
+            "MageCommon*",
+            "MageArchmage*",
+        ],
         classes: &[
             "CombatMage*",
             "CombatSorcerer",
@@ -381,6 +409,7 @@ pub const WORK: [Work; 38] = [
             "librarian",
             "scribe",
             "archaeologist",
+            "genealogist",
         ],
         ..NONE
     },
@@ -399,6 +428,7 @@ pub const WORK: [Work; 38] = [
             "cart driver",
             "carriage driver",
         ],
+        classes: &["*StablesFaction"],
         ..NONE
     },
     Work {
@@ -465,8 +495,23 @@ pub const WORK: [Work; 38] = [
         name: "Farmers",
         jobs: &["JobFarmerFaction", "WEFarmerFaction"],
         factions: &["FavorJobsGatherWheatFaction"],
-        words: &["farmer", "farmhand", "shepherd"],
+        words: &["farmer", "farmhand", "shepherd", "cow hand"],
         classes: &["Farmer", "*FarmFaction"],
+        ..NONE
+    },
+    Work {
+        id: "worker",
+        name: "Workers",
+        words: &["laborer", "labourer", "gravedigger", "worker"],
+        // The owners are in it too.
+        classes: &["*MeaderyFaction"],
+        ..NONE
+    },
+    Work {
+        id: "teacher",
+        name: "Teachers and caretakers",
+        factions: &["RiftenHonorhallOrphanageFaction"],
+        words: &["teacher", "headmistress", "tutor", "caretaker"],
         ..NONE
     },
     Work {
@@ -527,6 +572,13 @@ pub const WORK: [Work; 38] = [
         factions: &["IsGuardFaction", "GuardFaction*"],
         words: &["guard", "jailor", "gatekeeper"],
         outfits: &["Guard*"],
+        ..NONE
+    },
+    Work {
+        id: "executioner",
+        name: "Executioners",
+        words: &["headsman", "executioner"],
+        outfits: &["*Headsman*"],
         ..NONE
     },
     Work {
@@ -597,7 +649,7 @@ pub const WORK: [Work; 38] = [
         name: "Assassins",
         jobs: &["DarkBrotherhoodFaction", "DLC2MoragTongFaction"],
         words: &["assassin", "listener"],
-        outfits: &["DBArmor*"],
+        outfits: &["DBArmor*", "RedguardClothesOutfitDB*"],
         ..NONE
     },
     Work {
@@ -634,7 +686,7 @@ pub const WORK: [Work; 38] = [
             "devotee",
             "witch",
         ],
-        outfits: &["Necromancer*", "Warlock*", "MythicDawn*"],
+        outfits: &["Necromancer*", "Warlock*", "MythicDawn*", "Vaermina*"],
         ..NONE
     },
     Work {
@@ -650,6 +702,7 @@ pub const WORK: [Work; 38] = [
         id: "bandit",
         name: "Bandits",
         jobs: &["BanditFaction"],
+        factions: &["MS07Bandit*", "RiftenRatway*Enemy"],
         words: &[
             "bandit",
             "outlaw",
@@ -697,7 +750,7 @@ pub const WORK: [Work; 38] = [
             "prince",
             "princess",
         ],
-        outfits: &["FineClothes*", "MavenBlackBriar*"],
+        outfits: &["FineClothes*", "MavenBlackBriar*", "JarlClothes*"],
         ..NONE
     },
     Work {
@@ -712,7 +765,7 @@ pub const WORK: [Work; 38] = [
             "vampire s cattle",
         ],
         outfits: &["*Prisoner*"],
-        classes: &["Prisoner"],
+        classes: &["Prisoner", "TownCidhnaMinePrisoner*"],
         ..NONE
     },
     Work {
@@ -748,6 +801,7 @@ pub const SETS: [(&str, &str, &[&str]); 9] = [
             "forsworn",
             "bandit",
             "hunter",
+            "executioner",
         ],
     ),
     (
@@ -761,6 +815,7 @@ pub const SETS: [(&str, &str, &[&str]); 9] = [
             "fisher",
             "sailor",
             "hostler",
+            "worker",
         ],
     ),
     (
@@ -791,6 +846,7 @@ pub const SETS: [(&str, &str, &[&str]); 9] = [
             "healer",
             "bard",
             "jester",
+            "teacher",
         ],
     ),
     (
@@ -972,6 +1028,79 @@ const FAMILY: [&str; 6] = [
     "*Grand*",
 ];
 
+/// What the packages of somebody say, which are their day in the game. All words have to be in the
+/// name of one of them.
+const ROUTINE: [(&str, &[&str]); 19] = [
+    ("lumberjack", &["mill"]),
+    ("lumberjack", &["sawmill"]),
+    ("lumberjack", &["lumber"]),
+    ("miner", &["smelter"]),
+    ("miner", &["mine", "work"]),
+    ("miner", &["mine", "sandbox"]),
+    ("fisher", &["fishing"]),
+    ("fisher", &["fishery"]),
+    ("sailor", &["work", "docks"]),
+    ("sailor", &["works", "dock"]),
+    ("farmer", &["farm", "work"]),
+    ("smith", &["forge"]),
+    ("smith", &["blacksmith", "work"]),
+    ("cook", &["cook"]),
+    ("servant", &["kitchen"]),
+    ("servant", &["sweep"]),
+    ("servant", &["clean"]),
+    ("servant", &["firewood"]),
+    ("servant", &["work", "treasury"]),
+];
+/// The same for what most do who live or are in such a place.
+const AT_PLACE: [(&str, &str); 4] = [
+    ("miner", "LocTypeMine"),
+    ("farmer", "LocTypeFarm"),
+    ("lumberjack", "LocTypeLumberMill"),
+    ("servant", "LocTypeCastle"),
+];
+/// Families that are rich in the whole game. Who works for them has another name behind it.
+const GREAT_FAMILIES: [&str; 6] = [
+    "battle born",
+    "black briar",
+    "cruel sea",
+    "shatter shield",
+    "silver blood",
+    "snow shod",
+];
+
+/// Where somebody is at home, by the name of the town in `groups::TOWNS`, and its hold as a place.
+const HOMES: [(&str, &str, &str); 10] = [
+    ("whiterun", "Whiterun", "WhiterunHoldLocation"),
+    ("solitude", "Solitude", "HaafingarHoldLocation"),
+    ("windhelm", "Windhelm", "EastmarchHoldLocation"),
+    ("markarth", "Markarth", "ReachHoldLocation"),
+    ("riften", "Riften", "RiftHoldLocation"),
+    ("falkreath", "Falkreath", "FalkreathHoldLocation"),
+    ("morthal", "Morthal", "HjaalmarchHoldLocation"),
+    ("dawnstar", "Dawnstar", "PaleHoldLocation"),
+    ("winterhold", "Winterhold", "WinterholdHoldLocation"),
+    ("raven-rock", "Raven Rock", "DLC2RavenRockLocation"),
+];
+const COLD: [&str; 2] = ["cold", "In the snow"];
+/// The factions of the towns and holds in the snow, and the places.
+const IN_SNOW: [&str; 15] = [
+    "CollegeofWinterholdFaction",
+    "CrimeFactionEastmarch",
+    "CrimeFactionPale",
+    "CrimeFactionWinterhold",
+    "DLC2SkaalVillageCitizenFaction",
+    "GuardFactionDawnstar",
+    "GuardFactionWindhelm",
+    "TownDawnstarFaction",
+    "TownWindhelmFaction",
+    "TownWinterholdFaction",
+    "DLC2SkaalVillageLocation",
+    "DLC2ThirskMeadHallLocation",
+    "PaleHoldLocation",
+    "WindhelmLocation",
+    "WinterholdHoldLocation",
+];
+
 /// Names with a word of some work in them that say nothing about it.
 const NO_WORK: [&str; 6] = [
     "vampire s thrall",
@@ -982,10 +1111,12 @@ const NO_WORK: [&str; 6] = [
     "general merchandise",
 ];
 
+/// Of this nobody hears, but rules can name it.
+const COMMON: &str = "common";
 pub const STANDING: [(&str, &str); 4] = [
     ("ruler", "Rulers"),
     ("rich", "Rich people"),
-    ("common", "Common people"),
+    (COMMON, "Common people"),
     ("poor", "Poor people"),
 ];
 const RULERS: [&str; 1] = ["jarl"];
@@ -1234,7 +1365,11 @@ pub fn of(game: &Game, person: &Person, said: Option<&Said>) -> Tags {
             all
         }),
     ];
-    let signs = common_of(all);
+    let mut signs = common_of(all);
+    // The jarl has the same relation to them.
+    if !signs.contains_key(&0) {
+        signs.extend(at_court(game, person));
+    }
     let best = signs.values().map(|(sure, _)| *sure).max();
     let mut work: Vec<_> = signs.into_iter().collect();
     work.retain(|(_, (sure, _))| Some(*sure) == best);
@@ -1244,6 +1379,15 @@ pub fn of(game: &Game, person: &Person, said: Option<&Said>) -> Tags {
         why,
     });
     let mut work: Vec<_> = work.collect();
+    if best == Some(Hint) {
+        for tag in &mut work {
+            tag.why = probably(&tag.why);
+        }
+    }
+    let being = being(game, person);
+    if work.is_empty() && being.is_none() {
+        work.extend(guess(game, person));
+    }
     let chosen = said.and_then(|said| said.work.as_deref());
     if let Some(chosen) = chosen {
         let known = WORK.iter().filter(|work| work.id == chosen);
@@ -1253,14 +1397,206 @@ pub fn of(game: &Game, person: &Person, said: Option<&Said>) -> Tags {
     let role = role(game, person, &work);
     let standing = standing(game, person, (&work, &role), said);
     Tags {
-        being: being(game, person),
+        being,
         role,
+        place: place(game, person),
         origin: origin(game, person),
         fights: fights(game, person, &work),
         old: old(game, person),
         standing,
         work,
     }
+}
+
+/// The start of the reason if there is only a hint.
+fn probably(why: &str) -> String {
+    format!("probably: {why}")
+}
+
+/// What somebody may do of whom nothing says it: by the family, the day, the place and the clothes.
+fn guess(game: &Game, person: &Person) -> Option<Tag> {
+    let npc = person.npc;
+    let name = |id: &Id| game.other(*id).map(|one| &*one.editor_id);
+    let wears_armor = || {
+        // Of fur, as all of the Skaal have it.
+        let is_skaal = |outfit: &&Outfit| is(&outfit.editor_id, "DLC2Skaal*");
+        let outfit = outfit(game, person).filter(|one| !is_skaal(one))?;
+        let mut pieces = on_body(game, outfit).peekable();
+        pieces.peek()?;
+        pieces
+            .all(|piece| piece.weight < 2)
+            .then_some(&outfit.editor_id)
+    };
+    let by_court = || {
+        // The war can make a housecarl or a jarl of them.
+        let mut later = npc.later_factions.iter().filter_map(name);
+        let (id, why) = later.find_map(|name| match name {
+            "JobHousecarlFaction" => Some(("housecarl", name)),
+            "JobJarlFaction" => Some(("noble", name)),
+            _ => None,
+        })?;
+        Some((id, format!("can be in the faction \"{why}\" later")))
+    };
+    let by_relation = || {
+        game.relations(npc.id).find_map(|(other, kind)| {
+            let rules = is_ruler(game, other);
+            // The war can make a jarl of them, so they have somebody who fights for them too.
+            let mut later = other.later_factions.iter().filter_map(name);
+            let is_great = rules || later.any(|name| name == "JobJarlFaction");
+            let (id, what) = match kind {
+                "BossEmployee" if is_great && wears_armor().is_some() => {
+                    ("housecarl", "the fighter")
+                }
+                _ if rules && is_any(kind, &FAMILY) => ("noble", "of the family"),
+                _ => return None,
+            };
+            Some((id, format!("is {what} of \"{}\"", other.name)))
+        })
+    };
+    let by_family = || Some(("noble", great_family(person)?));
+    let by_routine = || {
+        let all = npc.packages.iter().filter_map(name);
+        let all: Vec<_> = all.map(|name| (words(name), name)).collect();
+        ROUTINE.iter().find_map(|(id, needs)| {
+            let fits = |words: &[String]| needs.iter().all(|one| words.iter().any(|w| w == one));
+            let (_, name) = all.iter().find(|(words, _)| fits(words))?;
+            Some((*id, format!("has the routine \"{name}\"")))
+        })
+    };
+    let by_skill = || {
+        let all = person.factions.first()?.factions.iter().filter_map(name);
+        let fights = [
+            "JobTrainer*Handed*",
+            "JobTrainer*Armor*",
+            "CaravanGuard",
+            "ArenaFaction",
+        ];
+        let name = { all }.find(|name| is_any(name, &fights))?;
+        Some(("mercenary", format!("is in the faction \"{name}\"")))
+    };
+    let by_place = || {
+        let all = game.places(npc.id);
+        AT_PLACE.iter().find_map(|(id, keyword)| {
+            let place = all.first()?;
+            let mut keywords = place.keywords.iter().filter_map(name);
+            let why = || format!("is at \"{}\"", place.editor_id);
+            keywords.any(|one| one == *keyword).then(|| (*id, why()))
+        })
+    };
+    let by_armor = || {
+        let class = name(&person.stats.first()?.class?)?;
+        let fights = is_any(
+            class,
+            &["Combat*", "EncClass*", "Guard*", "Trainer*", "DLC*"],
+        );
+        let why = format!("wears \"{}\"", wears_armor()?);
+        let id = if class == "CombatThief" {
+            "thief"
+        } else {
+            "mercenary"
+        };
+        fights.then_some((id, why))
+    };
+    let by_follower = || {
+        let why = "can follow you and fight for you".to_owned();
+        (person.can_follow() == Some(true)).then_some(("mercenary", why))
+    };
+    let by_boss = || {
+        let mut all = game.relations(npc.id);
+        let (other, _) = all.find(|(_, kind)| *kind == "BossEmployee")?;
+        Some(("worker", format!("works with \"{}\"", other.name)))
+    };
+    let by_work = || {
+        let mut all = npc.packages.iter().filter_map(name);
+        let works = |name: &&str| words(name).iter().any(|word| word == "work");
+        let name = all.find(works)?;
+        Some(("worker", format!("has the routine \"{name}\"")))
+    };
+    let by_shop = || {
+        let mut all = person.factions.first()?.factions.iter().filter_map(name);
+        let name = all.find(|name| is(name, "Services*"))?;
+        Some(("merchant", format!("is in the faction \"{name}\"")))
+    };
+    let is_vampire = person.is_called("vampire") == Some(true);
+    let by_keyword = || is_vampire.then(|| ("vampire", "has the keyword of vampires".to_owned()));
+    let (id, why) = by_keyword()
+        .or_else(by_relation)
+        .or_else(by_family)
+        .or_else(by_routine)
+        .or_else(by_court)
+        .or_else(by_shop)
+        .or_else(by_skill)
+        .or_else(by_place)
+        .or_else(by_work)
+        .or_else(by_armor)
+        .or_else(by_follower)
+        .or_else(by_boss)?;
+    let why = probably(&why);
+    Some(Tag { id, why })
+}
+
+fn great_family(person: &Person) -> Option<String> {
+    let name = words(person.name()).join(" ");
+    let is_one = GREAT_FAMILIES.iter().any(|family| name.ends_with(family));
+    is_one.then(|| format!("is called \"{}\"", person.name()))
+}
+
+/// If they live in the snow.
+pub fn is_cold(game: &Game, person: &Person) -> bool {
+    place(game, person).iter().any(|tag| tag.id == COLD[0])
+}
+
+fn place(game: &Game, person: &Person) -> Vec<Tag> {
+    let factions = common(&person.factions, |npc| {
+        let all = npc.factions.iter().filter_map(|id| game.other(*id));
+        let all = all.flat_map(|faction| {
+            let why = format!("is in the faction \"{}\"", faction.editor_id);
+            let homes = HOMES.iter().enumerate().filter(|(_, home)| {
+                let mut towns = TOWNS.iter().filter(|(town, _)| *town == home.1);
+                towns.any(|(_, all)| is_any(&faction.editor_id, all))
+            });
+            let snow = is_any(&faction.editor_id, &IN_SNOW).then_some(HOMES.len());
+            let all = homes.map(|(at, _)| at).chain(snow);
+            all.map(move |at| (at, Certain, why.clone()))
+                .collect::<Vec<_>>()
+        });
+        all.collect()
+    });
+    let mut places = Signs::new();
+    for place in game.places(person.npc.id) {
+        let name = &*place.editor_id;
+        let why = format!("is at \"{name}\"");
+        let home = HOMES.iter().position(|home| home.2 == name);
+        let snow = IN_SNOW.contains(&name).then_some(HOMES.len());
+        for at in home.into_iter().chain(snow) {
+            places.insert(at, (Likely, why.clone()));
+        }
+    }
+    // The faction of a town says more than a place where somebody is for a while.
+    let has_home = factions.keys().any(|at| *at < HOMES.len());
+    if has_home {
+        places.clear();
+    }
+    let mut all: Vec<_> = common_of([factions, places]).into_iter().collect();
+    all.sort_by_key(|(at, _)| *at);
+    let id = |at: usize| HOMES.get(at).map_or(COLD[0], |home| home.0);
+    let all = all.into_iter();
+    all.map(|(at, (_, why))| Tag { id: id(at), why }).collect()
+}
+
+/// The steward or the housecarl of a ruler, by what both are to each other.
+fn at_court(game: &Game, person: &Person) -> Option<(usize, (Sign, String))> {
+    let mut all = game.relations(person.npc.id);
+    let (id, ruler) = all.find_map(|(other, kind)| {
+        let id = match kind {
+            "JarlHousecarl" => "housecarl",
+            "JarlSteward" => "steward",
+            _ => return None,
+        };
+        is_ruler(game, other).then_some((id, other))
+    })?;
+    let at = WORK.iter().position(|work| work.id == id)?;
+    Some((at, (Certain, format!("is the {id} of \"{}\"", ruler.name))))
 }
 
 const BY_YOU: &str = "is what you chose";
@@ -1337,6 +1673,13 @@ fn being(game: &Game, person: &Person) -> Option<Tag> {
     Some(Tag { id, why })
 }
 
+/// If this one is a jarl or the like.
+fn is_ruler(game: &Game, npc: &Npc) -> bool {
+    let outfit = npc.outfit.and_then(|id| game.outfit(id));
+    let wears = outfit.is_some_and(|one| is_any(&one.editor_id, WORK[0].uniforms));
+    wears || has_job(game, npc, WORK[0].jobs)
+}
+
 /// If this one has this job now.
 fn has_job(game: &Game, npc: &Npc, jobs: &[&str]) -> bool {
     let later = later_factions(game, npc);
@@ -1374,7 +1717,8 @@ fn role(game: &Game, person: &Person, work: &[Tag]) -> Vec<Tag> {
     };
     let family = || {
         let is_ruler = work.iter().any(|tag| RULERS.contains(&tag.id));
-        let ruler = family_with(game, person, WORK[0].jobs).filter(|_| !is_ruler)?;
+        let ruler = family_with(game, person, &|npc| self::is_ruler(game, npc));
+        let ruler = ruler.filter(|_| !is_ruler)?;
         Some(format!("is of the family of \"{}\"", ruler.name))
     };
     let all = [
@@ -1387,10 +1731,15 @@ fn role(game: &Game, person: &Person, work: &[Tag]) -> Vec<Tag> {
         .collect()
 }
 
-/// Somebody with one of these jobs in the family of this person.
-fn family_with<'a>(game: &'a Game, person: &Person, jobs: &[&str]) -> Option<&'a Npc> {
+/// A ruler of whom this is true in the family of this person.
+fn family_with<'a>(
+    game: &'a Game,
+    person: &Person,
+    test: &dyn Fn(&Npc) -> bool,
+) -> Option<&'a Npc> {
     let mut all = game.relations(person.npc.id);
-    let found = all.find(|(npc, kind)| is_any(kind, &FAMILY) && has_job(game, npc, jobs));
+    let fits = |npc| is_ruler(game, npc) && test(npc);
+    let found = all.find(|(npc, kind)| is_any(kind, &FAMILY) && fits(npc));
     Some(found?.0)
 }
 
@@ -1472,7 +1821,9 @@ fn standing(
     let by_family = || {
         let family = role.iter().find(|tag| tag.id == "family")?;
         // The families of orc chiefs work like all others.
-        family_with(game, person, &["JobJarlFaction"])?;
+        family_with(game, person, &|npc| {
+            !has_job(game, npc, &["JobOrcChiefFaction"])
+        })?;
         let why = family.why.clone();
         Some(Tag { id: "rich", why })
     };
@@ -1491,10 +1842,33 @@ fn standing(
         let why = format!("wears \"{name}\"");
         Some(Tag { id, why })
     };
+    let by_name = || {
+        let why = great_family(person)?;
+        Some(Tag { id: "rich", why })
+    };
+    let by_misery = || {
+        let mut factions = person.factions.first()?.factions.iter();
+        let faction = factions.find_map(|id| {
+            let name = &*game.other(*id)?.editor_id;
+            is(name, "RiftenRatway*").then(|| format!("is in the faction \"{name}\""))
+        });
+        let place = || {
+            let mut all = game.places(person.npc.id).into_iter();
+            let place = all.find(|one| is_any(&one.editor_id, &["*Ratway*", "*Warrens*"]))?;
+            Some(format!("is at \"{}\"", place.editor_id))
+        };
+        let id = &person.npc.editor_id;
+        let is_refugee = || words(id).iter().any(|word| word == "refugee");
+        let why = faction
+            .or_else(place)
+            .or_else(|| is_refugee().then(|| format!("has the EditorID \"{id}\"")))?;
+        Some(Tag { id: "poor", why })
+    };
     let found = by_work.or_else(by_rank).or_else(by_family);
-    let found = found.or_else(by_clothes);
+    let found = found.or_else(by_name).or_else(by_clothes);
+    let found = found.or_else(by_misery);
     found.unwrap_or_else(|| Tag {
-        id: "common",
+        id: COMMON,
         why: "has no sign of anything else".to_owned(),
     })
 }

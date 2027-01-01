@@ -613,7 +613,7 @@ mod tests {
         assert_eq!(all["needed"], true);
         let first = json!({
             "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
-            "name": "First of the Guards", "group": "Guards", "tags": ["guard", "common", "nord"], "woman": true,
+            "name": "First of the Guards", "group": "Guards", "tags": ["guard", "nord"], "woman": true,
             "shape": "Slim", "example": "Slim", "shape_by": "by a rule",
             "skin": "Fair, Rough", "skin_by": "by a rule", "paints": [], "is_rolled": true
         });

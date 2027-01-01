@@ -80,7 +80,11 @@ const MADE: &[Made] = &[
     work("priest", &["priest"]),
     work("mage", &["mage", "warlock"]),
     work("necromancer", &["warlock"]),
-    only("worker", &["lumberjack", "hostler"], &["hard-workers"]),
+    only(
+        "worker",
+        &["worker", "lumberjack", "hostler"],
+        &["hard-workers"],
+    ),
     only("farmer", &["farmer"], &["hard-workers", "poor", NO_WORK]),
     only("sailor", &["sailor", "fisher"], &[]),
     only("party", &["bard"], &[]),

@@ -1162,13 +1162,13 @@ mod tests {
         let id = world.target().id;
         let first = ["0xFirst~Guards.esp", "0xSecond~Guards.esp"].map(String::from);
         let tags = |world: &mut World| ask(world, &guards).unwrap()["npcs"][0]["tags"].clone();
-        assert_eq!(tags(&mut world), json!(["guard", "common", "nord"]));
+        assert_eq!(tags(&mut world), json!(["guard", "nord"]));
         let say = |world: &mut World, said: Value| {
             let said = serde_json::from_value(said).unwrap();
             world.store.tag_people(&id, &first, said).unwrap();
         };
         say(&mut world, json!({ "work": "smith" }));
-        assert_eq!(tags(&mut world), json!(["smith", "common", "nord"]));
+        assert_eq!(tags(&mut world), json!(["smith", "nord"]));
         let card = |world: &mut World| {
             let target = world.target();
             let card = world.store.person(stand_in(), None, &target, &first[0]);
@@ -1187,7 +1187,7 @@ mod tests {
         assert_eq!(list["people"]["tags"], both);
         // Without a word it is as before.
         say(&mut world, json!({}));
-        assert_eq!(tags(&mut world), json!(["guard", "common", "nord"]));
+        assert_eq!(tags(&mut world), json!(["guard", "nord"]));
         assert_eq!(card(&mut world), "guard");
     }
 

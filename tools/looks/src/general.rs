@@ -808,6 +808,7 @@ mod tests {
             work: work.iter().map(|id| tag(*id)).collect(),
             being: None,
             role: Vec::new(),
+            place: Vec::new(),
             standing: tag(standing),
             origin: None,
             fights: fights.map(tag),
