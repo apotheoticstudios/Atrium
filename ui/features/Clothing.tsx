@@ -343,10 +343,12 @@ export function Clothing({
     return all
   }
   const gives = (mod: ClothingMod) => closets.get(mod.name)!.counts.size > 0
-  const fresh = mods.filter((mod) => (!mod.worn || all.also?.includes(mod.name)) && gives(mod))
+  const isNew = (mod: ClothingMod) => !mod.worn || !!all.also?.includes(mod.name)
+  const fresh = mods.filter((mod) => isNew(mod) && gives(mod))
+  const unworn = fresh.filter((mod) => !mod.worn).length
   const used = mods.filter(({ name }) => clothes[name] !== null)
   /** If some people wear something of each mod already, all others can have it too. */
-  const inUse = fresh.length ? [] : used.filter(gives)
+  const inUse = unworn ? [] : used.filter(gives)
   const { towns = [], idle: lost = [] } = is
   const named = [...is.groups, ...towns.map(({ npcs, rule }) => ({ name: rule.name, npcs }))]
   const size = (group: string) => named.find(({ name }) => name === group)?.npcs ?? 0
@@ -409,10 +411,10 @@ export function Clothing({
               ? 'Everybody gets their own clothes back once you save.'
               : !mods.length
                 ? 'No mod in this profile has clothes. Install one first.'
-                : fresh.length
-                  ? `${count(fresh.length, 'mod')} ${fresh.length === 1 ? 'has' : 'have'} clothes that nobody wears yet.`
+                : unworn
+                  ? `${count(unworn, 'mod')} ${unworn === 1 ? 'has' : 'have'} clothes that nobody wears yet.`
                   : inUse.length
-                    ? 'Some people wear clothes of your mods already. Now all others can too.'
+                    ? 'Some people wear clothes of your mods already. All others can too.'
                     : 'No mod has clothes that nobody wears yet. Install one first.'
   /** How many people get something, and for how many of them that is new. */
   function stands() {
@@ -492,7 +494,7 @@ export function Clothing({
     setRules(
       [...back(), ...all],
       everybody,
-      inUse.length ? inUse.map(({ name }) => name) : undefined,
+      inUse.length ? inUse.map(({ name }) => name).sort() : undefined,
     )
   }
   const turnAll = (on: boolean) => {
@@ -1082,7 +1084,7 @@ export function Clothing({
       first.unshift({
         value: GENERAL,
         name: isTown(group) ? 'As everywhere' : 'As in General',
-        about: isTown(group) ? 'What General and their work say' : 'What the page General says',
+        about: isTown(group) ? 'As in General, and by their work' : 'As in General',
         picture: <Sign icon="suggested" />,
       })
     const fits = (mod: ClothingMod) => {
@@ -1794,15 +1796,16 @@ export function Clothing({
             {mod.worn > 0 && gives(mod) && clothes[mod.name] !== null && (
               <Part
                 title="For all others too"
-                about={`${people(mod.worn)} may wear its clothes because of the mod itself. With this, all others can get them too, like those of your other mods.`}
+                about={`The mod itself gives its clothes to ${people(mod.worn)}. Turn this on, and all others can get them too.`}
                 aside={
                   <Switch
                     label="For all others too"
-                    on={!!all.also?.includes(mod.name)}
+                    on={isNew(mod)}
                     disabled={saving}
                     set={(on) => {
                       const others = (all.also ?? []).filter((name) => name !== mod.name)
-                      const also = on ? [...others, mod.name] : others
+                      // In one order, or the same choice would count as a change.
+                      const also = on ? [...others, mod.name].sort() : others
                       choose({ ...all, also: also.length ? also : undefined })
                     }}
                   />
@@ -1886,7 +1889,7 @@ export function Clothing({
             )}
             {unreadable.length > 0 && !query.trim() && (
               <Part
-                title="Mods that this cannot use"
+                title="Mods that NPC clothing cannot use"
                 about="Their files have special letters in their names, such as ä or ж, so nobody can get their clothes."
               >
                 <p className="t-body">{list(unreadable.map(title))}</p>
@@ -1973,7 +1976,7 @@ export function Clothing({
     ]
     return (
       <>
-        {dressed > 0 && !looking && (worn > 0 || !mod.worn) && (
+        {dressed > 0 && !looking && (worn > 0 || isNew(mod)) && (
           <span>
             <Icon name="people" />
             {worn

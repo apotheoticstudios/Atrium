@@ -817,7 +817,7 @@ test('a mod whose list has none of its clothes says what is missing', async () =
   await made(() => ({ ...SHOP, mods: [...SHOP.mods, strange], idle }))
   await open('Your mods')
   const [other, part] = [...document.querySelectorAll('.at-pane .part')].map((e) => e.textContent)
-  expect(other).toMatch(/^Mods that this cannot use.*Kläder$/)
+  expect(other).toMatch(/^Mods that NPC clothing cannot use.*Kläder$/)
   expect(part).toContain('Mods that dress nobody')
   expect(part).toContain(
     'Coats for FarmersIts clothes are in Warm Coats.esp, which is in none of your mods',
@@ -1078,13 +1078,13 @@ test('clothes can be turned around in 3D, and without it the picture stays', asy
 test('clothes that some people wear already can be for all others too', async () => {
   const [shop] = SHOP.mods
   const sent = await made(() => ({ ...SHOP, mods: [{ ...shop!, worn: 2 }] }))
-  expect(text('.at-bench')).toContain('Now all others can too.')
+  expect(text('.at-bench')).toContain('All others can too.')
   await press('Dress everyone')
   await looked()
   expect(sent.at(-1)!.also).toEqual(['Shop.esp'])
   await open('Your mods')
   await press('Shop')
-  expect(text('.at-pane')).toContain('2 people may wear its clothes because of the mod itself.')
+  expect(text('.at-pane')).toContain('The mod itself gives its clothes to 2 people.')
   await press('For all others too')
   await looked()
   expect(sent.at(-1)!.also).toBeUndefined()
