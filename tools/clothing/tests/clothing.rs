@@ -6318,6 +6318,20 @@ fn modern_clothes_are_only_for_those_that_they_are_chosen_for() {
     // The farmer and the porter, whose old clothes are simple.
     assert!(lacks["simple"].as_u64().unwrap() >= 2, "{lacks}");
     assert!(lacks["heavy"].as_u64().unwrap() >= 1, "{lacks}");
+    let plan = run(&folder, "plan", Some(general(json!({"others": true})))).unwrap();
+    let why = "Farmer: no mod has new ones of this type";
+    assert!(told(&plan).1.contains(&why.into()), "{:?}", told(&plan).1);
+    // That is said once, also if a group has a rule.
+    let mut both = general(json!({"others": true}));
+    both["rules"] = json!([{
+        "name": "Farmers and workers", "who": {"groups": ["Farmers and workers"]},
+        "mods": ["*"], "kinds": ["simple"],
+    }]);
+    let plan = run(&folder, "plan", Some(both.clone())).unwrap();
+    assert_eq!(problems(&plan), [""; 0]);
+    both["general"] = Value::Null;
+    let plan = run(&folder, "plan", Some(both)).unwrap();
+    assert!(problems(&plan)[0].starts_with("The mods have no simple clothes."));
     let (dressed, _) = given(general(json!({"men": {"simple/modern": 50}})));
     assert!(dressed > 2);
     let farmers = rule("Farmers", json!({"groups": ["Farmers and workers"]}), &[]);

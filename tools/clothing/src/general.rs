@@ -297,9 +297,14 @@ impl Everybody<'_> {
                         let nothing = &mut shares.of(female).nothing;
                         *nothing.entry(race.into()).or_default() += 1;
                     }
-                } else if short.insert(one.whose) {
-                    let lacks = &mut shares.of(female).lacks;
-                    *lacks.entry(Kind::of(one.now)).or_default() += 1;
+                } else {
+                    // `LACKING` in the window.
+                    let why = "no mod has new ones of this type";
+                    kept.insert(one.seen.person.npc.id, why);
+                    if short.insert(one.whose) {
+                        let lacks = &mut shares.of(female).lacks;
+                        *lacks.entry(Kind::of(one.now)).or_default() += 1;
+                    }
                 }
             }
         }

@@ -98,6 +98,8 @@ const NEXT: Record<Kind, Kind[]> = { strong: ['heavy', 'light'], heavy: ['light'
 const NONE: ClothingRules = { rules: [], clothes: {} }
 const ALL: General = { women: {}, men: {}, others: true }
 const NEW = '*'
+/** Why somebody keeps their clothes, as the program says it. */
+const LACKING = 'no mod has new ones of this type'
 /** Ready numbers for the sliders, the same for women and men. */
 const STARTS: (Tile & { numbers: Record<Kind, number> })[] = [
   {
@@ -1077,11 +1079,13 @@ export function Clothing({
     // Some of them have a new hat.
     const not = plan?.not.filter(({ id }) => ids.has(id)) ?? []
     // The program says a reason as of one person, so the number stands apart from it.
-    const whys = [...new Set(not.map(({ why }) => why))].map(
-      (why) => `${begin(why)}: ${people(not.filter((one) => one.why === why).length)}.`,
-    )
-    /** The program does not name those whose type of clothes these mods do not have. */
-    const missed = members.filter((one) => !('why' in one || 'gets' in one)).length
+    const whys = [...new Set(not.map(({ why }) => why))]
+      .filter((why) => why !== LACKING)
+      .map((why) => `${begin(why)}: ${people(not.filter((one) => one.why === why).length)}.`)
+    /** With a rule, the program does not name those whose type of clothes these mods do not have. */
+    const missed = members.filter((one) =>
+      'why' in one ? one.why === LACKING : !('gets' in one),
+    ).length
     const isMatch = rule ? !rule.kinds.length : all.general?.others
     const other = from.some(gives)
       ? ` Choose ${isMatch ? 'a' : 'another'} type here, and they get it too.`

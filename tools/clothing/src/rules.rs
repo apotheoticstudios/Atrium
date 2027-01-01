@@ -936,7 +936,9 @@ pub fn plan(
     }
     npcs.sort_by_key(|npc| (npc.placeholder, npc.npc.id));
     plan.problems.extend(missing(game, &found, &npcs));
-    plan.problems.extend(without_effect(&found, &npcs, kinds));
+    let general = plan.general.as_ref();
+    plan.problems
+        .extend(without_effect(&found, &npcs, kinds, general));
 
     let never = rules.people.never.iter();
     let never = never.filter_map(|name| game.find(name));
@@ -989,7 +991,12 @@ pub fn plan(
 }
 
 /// Says which rules nobody fits, and which never have a turn because of the ones before them.
-fn without_effect(rules: &[Found], npcs: &[Somebody], kinds: &Kinds) -> Vec<String> {
+fn without_effect(
+    rules: &[Found],
+    npcs: &[Somebody],
+    kinds: &Kinds,
+    general: Option<&Shares>,
+) -> Vec<String> {
     let mut problems = Vec::new();
     // By the kinds that no mod has for them, with those who have some.
     let mut keep: BTreeMap<&[Kind], (BTreeSet<Id>, BTreeSet<&str>)> = BTreeMap::new();
@@ -1042,8 +1049,16 @@ fn without_effect(rules: &[Found], npcs: &[Somebody], kinds: &Kinds) -> Vec<Stri
             }
         }
     }
+    // General counts these people already.
+    let is_told = |kind: &Kind| {
+        general.is_some_and(|both| {
+            [&both.women, &both.men]
+                .iter()
+                .any(|one| one.lacks.contains_key(kind))
+        })
+    };
     for (kinds, (people, others)) in keep {
-        if people.is_empty() {
+        if people.is_empty() || kinds.iter().any(is_told) {
             continue;
         }
         let kinds: Vec<_> = kinds.iter().map(|kind| kind.text()).collect();

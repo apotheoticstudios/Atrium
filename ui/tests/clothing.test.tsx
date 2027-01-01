@@ -1153,7 +1153,10 @@ test('a crowd with a choice of its own gets each outfit once, and whoever it is 
       { ...one, id: '4', other_records: ['3'], name: 'Ulfa', group: undefined, gets: coat },
     ]
     const groups = [{ name: 'Guards', npcs: 9 }]
-    const plan = { problems: [], npcs, not: [], as_picked: { Guards: 2 } }
+    const why = 'no mod has new ones of this type'
+    const rest = { name: 'Thug', group: 'Guards', other_records: [], rule: 'General' }
+    const not = [{ ...rest, id: '8', why }]
+    const plan = { problems: [], npcs, not, as_picked: { Guards: 2 } }
     // The game makes two more of the first of these. Nobody meets it.
     const more = ['5', '6', '7', '8'].map((id) => ({
       ...{ id, other_records: [], name: 'Thug', group: 'Guards', placeholder: id === '5' },
@@ -1164,7 +1167,9 @@ test('a crowd with a choice of its own gets each outfit once, and whoever it is 
   await looked()
   await open('Guards')
   // Two more change with those who are there, so only three do not.
+  // The program gives the reason for one of them, which is the same.
   expect(text('.at-pane')).toContain('that they wear now: 3 people.')
+  expect(text('.at-pane')).not.toContain('No mod has new ones')
   expect(text('.at-pane')).toContain('People6 of 9 people')
   await press('Bandit')
   await press('Choose clothes: Bandit')
