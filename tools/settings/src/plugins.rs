@@ -120,6 +120,7 @@ pub fn read(
             }
         }
         note_held(&mut settings);
+        name_by_section(&mut settings);
         if !settings.is_empty() {
             let pages = vec![Page {
                 title: String::new(),
@@ -302,6 +303,28 @@ fn merged(texts: &[String], toml: bool) -> Vec<Setting> {
         }
     }
     settings
+}
+
+/// `[Mults\Alchemy]` with nothing but `1 = 1.00`, which counts from level 1, is Alchemy below Mults.
+/// More levels keep their own headline.
+fn name_by_section(settings: &mut [Setting]) {
+    let is_alone = |one: &Setting| {
+        let is_first = ["0", "1"].contains(&&*one.title) && !one.group.is_empty();
+        is_first
+            && settings
+                .iter()
+                .filter(|other| other.group == one.group)
+                .count()
+                == 1
+    };
+    let alone: Vec<_> = settings.iter().map(is_alone).collect();
+    for (one, _) in settings.iter_mut().zip(alone).filter(|(_, alone)| *alone) {
+        let (above, name) = one
+            .group
+            .rsplit_once(['\\', '.'])
+            .unwrap_or(("Other", &one.group));
+        (one.title, one.group) = (name.to_owned(), above.to_owned());
+    }
 }
 
 /// Some have Shift, Ctrl and Alt beside the key: `OpenKeyShift = 1`, or `ComboKey = 1` with an

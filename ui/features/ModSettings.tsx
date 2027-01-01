@@ -381,6 +381,8 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
       .replace(/([A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])(?!Sync)/g, '$1 ')
       .replace(/ [A-Z](?=[a-z])/g, (start) => start.toLowerCase())
       .replace(/([a-z]{3})(?=\d)/g, '$1 ')
+      .replace(/\bmult(?=s?\b)/gi, 'multiplier')
+      .replace(/\banim(?=s?\b)/gi, 'animation')
       .trim(),
   )
   return words.charAt(0).toUpperCase() + words.slice(1)

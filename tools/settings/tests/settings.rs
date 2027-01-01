@@ -847,6 +847,35 @@ fn a_color_in_a_plugin_file_stays_as_it_is_written() {
 }
 
 #[test]
+fn a_setting_that_is_only_a_number_has_the_name_of_its_section() {
+    let data = Data::new("sections");
+    data.write(
+        "SKSE/Plugins/Lamp.ini",
+        "[Mults\\Oil]\n1 = 1.00\n[Mults\\Wick]\n1 = 2.00\n[Mults\\Glass]\n1 = 1.00\n10 = 3.00\n\
+         [PerksAtLevelUp]\n1 = 4\n[Slots]\n1 = 5\n2 = 6\n",
+    );
+    let list = data.list();
+    let mut mods = list["mods"].as_array().unwrap().iter();
+    let lamp = mods.find(|m| m["name"] == "Lamp.ini").unwrap();
+    let settings = lamp["pages"][0]["settings"].as_array().unwrap();
+    let shown = settings.iter().map(|s| json!([s["group"], s["title"]]));
+    let expected = json!([
+        ["Mults", "Oil"],
+        ["Mults", "Wick"],
+        ["Mults\\Glass", "1"],
+        ["Mults\\Glass", "10"],
+        ["Other", "PerksAtLevelUp"],
+        ["Slots", "1"],
+        ["Slots", "2"],
+    ]);
+    assert_eq!(json!(shown.collect::<Vec<_>>()), expected);
+    let wick = settings[1]["id"].as_str().unwrap();
+    data.run("set", &["Lamp.ini", wick, "2.5"]).unwrap();
+    let text = data.text("SKSE/Plugins/Lamp.ini");
+    assert!(text.contains("[Mults\\Wick]\n1 = 2.5\n"), "{text}");
+}
+
+#[test]
 fn a_wrong_change_leaves_a_plugin_file_as_it_is() {
     let data = with_plugins("wrong plugins");
     for (file, id, input, message) in [

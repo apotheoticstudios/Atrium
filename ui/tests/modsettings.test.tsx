@@ -1733,7 +1733,7 @@ test('names from files become words, and all others stay as they are', () => {
     ...{ GamepadModifier1: 'Gamepad modifier 1', Slot12: 'Slot 12', iCost1H: 'Cost 1H' },
     ...{ LODObjectGamma: 'LOD object gamma', NPCsMakeMeals: 'NPCs make meals' },
     ...{ UILimitVSyncOff: 'UI limit VSync off', SUMMON_ANY_2: 'Summon any 2' },
-    ...{ npc: 'NPC', xp: 'XP', oil: 'Oil' },
+    ...{ npc: 'NPC', fSkillXPMult: 'Skill XP multiplier', xp: 'XP', oil: 'Oil' },
     ...{ HdrUIBrightness: 'HDR UI brightness', bUseIDs: 'Use IDs' },
   }
   for (const [name, shown] of Object.entries(words))
@@ -1753,7 +1753,7 @@ test('names from files become words, and all others stay as they are', () => {
   expect(nameOf({ title: '', id: 'bOn' })).toBe('On')
   expect(nameOf({ title: 'Show lamps:', id: 'x' })).toBe('Show lamps')
   for (const [group, words] of Object.entries({
-    'SkillMults\\BaseLevel\\HeavyArmor': 'Skill mults · Base level · Heavy armor',
+    'SkillMults\\BaseLevel\\HeavyArmor': 'Skill multipliers · Base level · Heavy armor',
     'MainMenu.UI': 'Main menu · UI',
     'For v1.5 and later': 'For v1.5 and later',
     'Lamp. Oil': 'Lamp. Oil',
