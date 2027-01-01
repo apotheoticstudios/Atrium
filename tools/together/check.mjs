@@ -65,6 +65,8 @@ export async function check({ press, sleep, wait, front }) {
       // What is off may be weak.
       if (strong < 4.5 && !e.closest(':disabled, [aria-disabled=true]'))
         found.push(`Contrast ${strong.toFixed(1)}: ${what}`)
+      // The browser leaves rows out of sight as they were, so their sizes can be old.
+      if (!e.checkVisibility({ contentVisibilityAuto: true })) continue
       const { width } = e.getBoundingClientRect()
       if (width < 20 && text.length > 4 && !e.closest('.sr')) found.push('Squeezed: ' + what)
       const isCut = overflow !== 'visible' && e.scrollWidth > e.clientWidth + 1
