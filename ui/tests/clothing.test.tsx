@@ -2153,8 +2153,14 @@ test('the sliders say how many wear each type, and never more than all', async (
   const sent = await made(({ general }) => {
     const men = { ...share({}), nothing: { Argonian: 1200, Khajiit: 3 }, lacks: { robes: 9 } }
     const women = {
-      ...share({ light: 31 }),
+      ...share({ light: 31, skimpy: 42 }),
       nothing: { Argonian: 4 },
+      short: {
+        skimpy: {
+          who: { bards: 1, farmers: 30, miners: 20, 'people without a job': 2 },
+          now: { robes: 4, simple: 49 },
+        },
+      },
       lacks: { robes: 5, heavy: 1 },
     }
     const plan = general && { women, men }
@@ -2195,6 +2201,12 @@ test('the sliders say how many wear each type, and never more than all', async (
   expect((await general())!.others).toBe(true)
   // Skimpy is one like all others.
   await slide('Women: Skimpy clothes', 50)
+  await looked()
+  // With fewer than the user wants, it says so, for whom, and what would help.
+  expect(row('Women: Skimpy clothes')).toBe('50%Only 21% possible')
+  expect(text('.at-pane')).toContain(
+    '21 of 100 women: your mods have no skimpy clothes for farmers, miners and 2 more. Most need skimpy simple clothes.',
+  )
   await slide('Men: Skimpy clothes', 5)
   // The subtypes are below their type, and stay there as long as they are used.
   await press('Light armor')

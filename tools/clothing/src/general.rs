@@ -61,6 +61,18 @@ pub struct Share {
     /// How many keep a type of clothes because the mods have none of it for them.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub lacks: BTreeMap<Kind, usize>,
+    /// The types that fewer people get than the user wants.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub short: BTreeMap<Kind, Short>,
+}
+
+/// Those for whom the mods have none of a type.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Short {
+    /// What they do, like `farmers`, and how many of them there are.
+    pub who: BTreeMap<String, usize>,
+    /// What they wear, which says what is missing.
+    pub now: BTreeMap<Kind, usize>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -258,6 +270,22 @@ impl Everybody<'_> {
                 let (those, others): (Vec<_>, Vec<_>) =
                     open.into_iter().partition(|one| taken.contains(&one.whose));
                 open = others;
+                if taken.len() < wanted {
+                    let mut short = Short::default();
+                    let mut counted = HashSet::new();
+                    for one in &open {
+                        let has_one = self.what(**kind, one, &mut able).is_some();
+                        if !has_one && counted.insert(one.whose) {
+                            let work = one.tags.work.first().and_then(|tag| suits::several(tag.id));
+                            let who = work.unwrap_or_else(|| "people without a job".into());
+                            *short.who.entry(who).or_default() += 1;
+                            *short.now.entry(Kind::of(one.now)).or_default() += 1;
+                        }
+                    }
+                    if !short.who.is_empty() {
+                        shares.of(female).short.insert(**kind, short);
+                    }
+                }
                 let (mut new, mut same_as_now) = (HashSet::new(), HashSet::new());
                 for one in those {
                     let Some(same) = self.what(**kind, one, &mut able) else {

@@ -65,6 +65,9 @@ export type Share = {
   nothing?: Record<string, number>
   /** How many keep a type of clothes because the mods have none of it for them. */
   lacks?: Record<Kind, number>
+  /** The types that fewer people get than the user wants: for whom the mods have none, like
+   * "farmers", and what those wear. */
+  short?: Record<Kind, { who: Record<string, number>; now: Record<Kind, number> }>
 }
 export type ClothingMod = {
   /** Its plugin. */

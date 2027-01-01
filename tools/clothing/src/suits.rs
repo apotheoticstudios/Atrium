@@ -186,22 +186,24 @@ pub fn is_only_for_some(place: usize) -> bool {
     MADE[place].others.is_some()
 }
 
+/// People with this work or this standing, in the middle of a sentence, like "cooks".
+pub fn several(tag: &str) -> Option<String> {
+    let names = tags::names();
+    let mut all = names.work.iter().chain(&names.standing);
+    let name = all.find(|[id, _]| *id == tag)?[1];
+    // These are names and no usual words.
+    let is_name = ["jarl", "forsworn", "companion", "thalmor"].contains(&tag);
+    Some(match is_name {
+        true => name.to_owned(),
+        false => name.to_lowercase(),
+    })
+}
+
 /// For a window, such as "Only for cooks". Nothing if everybody gets it.
 pub fn for_whom(style: &str) -> Option<String> {
     let made = &MADE[place_of(style)?];
     let others = made.others?;
-    let names = tags::names();
-    let name = |tag: &&str| {
-        let mut all = names.work.iter().chain(&names.standing);
-        let name = all.find(|[id, _]| id == tag)?[1];
-        // These are names and no usual words.
-        let is_name = ["jarl", "forsworn", "companion"].contains(tag);
-        Some(match is_name {
-            true => name.to_owned(),
-            false => name.to_lowercase(),
-        })
-    };
-    let first: Vec<_> = made.first.iter().filter_map(name).collect();
+    let first: Vec<_> = made.first.iter().filter_map(|tag| several(tag)).collect();
     let start = if others.is_empty() { "Only" } else { "Mostly" };
     Some(match first.as_slice() {
         [] => "Only if you choose them".to_owned(),

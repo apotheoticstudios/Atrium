@@ -1457,11 +1457,20 @@ export function Clothing({
         (sum, [kind, n]) => sum + (isBody({ kind }) ? n : 0),
         0,
       )
+    /** How many of 100 get a type, if the mods have too little for what the user wants. */
+    const reached = (sex: Side, kind: Kind) => {
+      const share = looking ? undefined : plan?.general?.[sex]
+      if (!share?.short?.[kind]) return
+      const n = Math.round((100 * (share.types[kind] ?? 0)) / share.people)
+      return n < (own(sex, kind) ?? 0) ? n : undefined
+    }
     const sliders = {
       value: (sex: Side, kind: Kind) => own(sex, kind) ?? byItself(sex, kind),
       own,
       told: (sex: Side, kind: Kind) => {
         if (own(sex, kind) === undefined) return 'Automatic'
+        const most = reached(sex, kind)
+        if (most !== undefined) return `Only ${most}% possible`
         const n = looking ? undefined : plan?.general?.[sex].types[kind]
         return n === undefined ? '' : people(n)
       },
@@ -1519,6 +1528,21 @@ export function Clothing({
       for (const [kind, n] of Object.entries(plan?.general?.[sex].lacks ?? {}))
         lacks.set(kind, (lacks.get(kind) ?? 0) + n)
     const short = [...lacks].sort(([, a], [, b]) => b - a)
+    /** "67 of 100 women: your mods have no skimpy clothes for farmers, miners and 9 more." */
+    const tooFew = (['women', 'men'] as const).flatMap((sex) =>
+      Object.entries(plan?.general?.[sex].short ?? {}).flatMap(([kind, { who, now }]) => {
+        const n = reached(sex, kind)
+        if (n === undefined) return []
+        const most = (all: Record<string, number>) =>
+          Object.entries(all)
+            .sort(([, a], [, b]) => b - a)
+            .map(([name]) => name)
+        const named = (kind: Kind) => kindName(types, kind).toLowerCase()
+        // With a type of its own, it is clear what is missing.
+        const help = split(types, kind).main ? '' : ` Most need ${kind} ${named(most(now)[0]!)}.`
+        return `${n} of 100 ${sex}: your mods have no ${named(kind)} for ${list(most(who))}.${help}`
+      }),
+    )
     const none = [
       short.length &&
         `no ${list(short.map(([kind, n]) => `${kindName(types, kind).toLowerCase()} for ${people(n)}`))}`,
@@ -1577,6 +1601,30 @@ export function Clothing({
           all={tree.filter(isBody)}
           most={(sex, kind) => 100 - sum(sex) + (own(sex, kind) ?? 0)}
         />
+        {(none.some(Boolean) || tooFew.length > 0) && (
+          <Part
+            title="What your mods do not have"
+            about={
+              none.some(Boolean) &&
+              `They have ${none.filter(Boolean).join(', and ')}. These people keep their own.`
+            }
+            aside={
+              <button className="at-btn t-small" onClick={browse}>
+                Browse mods
+              </button>
+            }
+          >
+            {tooFew.length > 0 && (
+              <ul className="at-facts">
+                {tooFew.map((text) => (
+                  <li key={text} className="t-body">
+                    {text}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Part>
+        )}
         <Sliders
           {...sliders}
           title="On top of their clothes"
@@ -1584,17 +1632,6 @@ export function Clothing({
           about="How many of 100 people wear one. It only goes where they wear nothing yet."
           all={tree.filter(({ kind }) => split(types, kind).main?.top)}
         />
-        {none.some(Boolean) && (
-          <Part
-            title="What your mods do not have"
-            about={`They have ${none.filter(Boolean).join(', and ')}. These people keep their own.`}
-            aside={
-              <button className="at-btn t-small" onClick={browse}>
-                Browse mods
-              </button>
-            }
-          />
-        )}
         {!shared.length && !general && personal.length > 0 && (
           <Part
             title={`${list(personal.map(({ name }) => name))} ${ownOnes(personal, everybody) === 1 ? 'keeps' : 'keep'} what you chose`}

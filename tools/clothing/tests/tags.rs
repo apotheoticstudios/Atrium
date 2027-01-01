@@ -531,6 +531,27 @@ fn whoever_asks_for_exactly_these_clothes_gets_them() {
     assert_eq!(chefs(given("mod-more", &chef, for_all("New.esp", &[]))), 1);
 }
 
+/// A slider can ask for more than there is, and then it says for whom nothing is made.
+#[test]
+fn a_slider_that_cannot_be_reached_says_for_whom() {
+    let robes: [Wear; 2] = [("MageRobes", 0x4, 2, 0), ("Mage Robes Blue", 0x4, 2, 0)];
+    let ask = |test, share: u32| {
+        let general = json!({"men": {"robes": share}, "women": {}, "others": false});
+        let (got, plan) = given(test, &robes, json!({"general": general, "rules": []}));
+        (got.len(), plan["general"]["men"].clone())
+    };
+    let (got, men) = ask("too-much", 100);
+    assert_eq!((got, &men["types"]["robes"]), (1, &json!(1)));
+    let who = json!({
+        "bandits": 3, "cooks": 1, "housecarls": 1, "people without a job": 1, "smiths": 1,
+    });
+    let now = json!({"heavy": 4, "simple": 3});
+    assert_eq!(men["short"], json!({"robes": {"who": who, "now": now}}));
+    // One of eight is there.
+    let (got, men) = ask("enough", 12);
+    assert_eq!((got, &men["short"]), (1, &Value::Null));
+}
+
 #[test]
 fn no_smith_wears_the_boots_of_a_mage() {
     let boots: [Wear; 2] = [("MageBoots", 0x80, 0, 500), ("BrownTunic", 0x4, 2, 0)];
