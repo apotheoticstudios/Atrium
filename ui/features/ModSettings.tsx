@@ -358,35 +358,37 @@ type Props = {
   children?: ReactNode
 }
 /** Nobody reads these as words. */
-const SHORT = /\b(hud|ui|npc|fov|fps|xp|mcm|hdr|lod|dof|osd|ai|id)(s?)\b/gi
+const SHORT = /\b(hud|ui|npc|fov|fps|xp|hp|mcm|hdr|lod|dof|osd|ai|id)(s?)\b/gi
+const inCapitals = (text: string) =>
+  text.replace(SHORT, (_, short: string, s: string) => short.toUpperCase() + s)
 /** Files have names such as `bShowNumbers` or `max_size`, with a letter for the kind before them. */
 export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   // In a save, the ID is its place in the menu.
   const name = plain(title).replace(/\s*:$/, '') || (id.includes('\t') ? 'Without a name' : id)
-  // The last one is a word as in `lines`, since shorter ones can stand for something, as `xp`.
   const isFromFile =
-    /^[a-z]+([A-Z_]|\d+[A-Z_])\w*$|^[A-Z][a-z\d]+[A-Z_]\w*$|^[a-z]{4,}$|^[A-Z][a-z]{2,}\d+$/.test(
+    /^[a-z]+([A-Z_]|\d+[A-Z_])\w*$|^[A-Z][a-z\d]+[A-Z_]\w*$|^[a-z]{2,}$|^[A-Z][a-z]{2,}\d+$/.test(
       name,
     )
   // As in `SUMMON_ANY`, and as in `LODObjectGamma` or `NPCsMakeMeals`.
   const isLoud = /^[A-Z]+(_[A-Z\d]+)+$/.test(name)
   const startsShort = /^[A-Z]{2,}(s[A-Z]|[a-z]{2})\w*$/.test(name)
   if (!isFromFile && !isLoud && !startsShort) return name
-  const words = (isLoud ? name.toLowerCase() : name)
-    .replace(/^([bfirsu]|str)(?=[A-Z])/, '')
-    .replace(/_+/g, ' ')
-    .replace(/([a-z]|\d(?=[A-Z][a-z]))(?=[A-Z])/g, '$1 ')
-    .replace(/([A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])(?!Sync)/g, '$1 ')
-    .replace(/ [A-Z](?=[a-z])/g, (start) => start.toLowerCase())
-    .replace(/([a-z]{3})(?=\d)/g, '$1 ')
-    .replace(SHORT, (_, short: string, s: string) => short.toUpperCase() + s)
-    .trim()
+  const words = inCapitals(
+    (isLoud ? name.toLowerCase() : name)
+      .replace(/^([bfirsu]|str)(?=[A-Z])/, '')
+      .replace(/_+/g, ' ')
+      .replace(/([a-z]|\d(?=[A-Z][a-z]))(?=[A-Z])/g, '$1 ')
+      .replace(/([A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])(?!Sync)/g, '$1 ')
+      .replace(/ [A-Z](?=[a-z])/g, (start) => start.toLowerCase())
+      .replace(/([a-z]{3})(?=\d)/g, '$1 ')
+      .trim(),
+  )
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 /** The headline above a setting. Those of files are names too, such as `[SkillCaps]`. */
 const groupOf = ({ group, place }: ModSetting) =>
-  place === 'plugin' ? nameOf({ title: group, id: '' }) : plain(group)
+  place === 'plugin' ? inCapitals(nameOf({ title: group, id: '' })) : plain(group)
 
 /** Saving goes on after its window was closed. By the ID of the profile. */
 const RUNNING = new Map<string, Promise<void>>()
@@ -1104,6 +1106,13 @@ export function ModSettings({
       : (found.find(({ menu }) => menu.name === chosen) ?? found[0])
   const pages = open?.pages.filter(({ settings }) => settings.length) ?? []
   const page = pages[at] ?? pages[0]
+  /** Shift and the like that a key has in settings of their own. The key says and sets them too. */
+  const parts = new Set(
+    open?.menu.pages.flatMap(({ settings }) =>
+      settings.flatMap((one) => (one.with ?? []).map(([id]) => small(id))),
+    ),
+  )
+  const isAlone = ({ id }: ModSetting) => !parts.has(small(id))
   const sought = inside.trim().toLowerCase()
   /** What the searches find, or nothing without one. */
   const hits =
@@ -1851,7 +1860,7 @@ export function ModSettings({
                   </Settings>
                 ))
               ) : (
-                <Columns settings={page!.settings} marked={counted}>
+                <Columns settings={page!.settings.filter(isAlone)} marked={counted}>
                   {(setting, game) => rowOf(open.menu, setting, { game })}
                 </Columns>
               )}

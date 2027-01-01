@@ -403,8 +403,7 @@ fn collect<'a>(
     let inside: BTreeMap<String, &RawValue> =
         serde_json::from_str(text).map_err(|e| e.to_string())?;
     for (key, raw) in &inside {
-        // It says how the plugin reads the file.
-        if above.is_empty() && key == "Version" {
+        if comments::is_mark(key) {
             continue;
         }
         let raw = raw.get();
@@ -417,7 +416,9 @@ fn collect<'a>(
         let Some((kind, value)) = kind(name, &place, value, is_new) else {
             continue;
         };
-        let groups: Vec<_> = above.iter().skip(1).map(|name| words(name)).collect();
+        // Beside others, `data` says nothing.
+        let named = above.iter().skip(1).filter(|name| **name != "data");
+        let groups: Vec<_> = named.map(|name| words(name)).collect();
         all.push(Line {
             raw,
             page: above.first().copied().unwrap_or_default().into(),

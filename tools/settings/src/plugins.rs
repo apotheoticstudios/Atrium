@@ -564,6 +564,9 @@ fn line<'a>(entry: &ini::Entry<'a>, toml: bool) -> Option<Line<'a>> {
         value,
         ..
     } = entry;
+    if comments::is_mark(key) {
+        return None;
+    }
     let end = if toml {
         // `[[name]]` is one of many, and other signs in a key mean that this is a part of a list.
         let plain = |c: char| c.is_ascii_alphanumeric() || "_-.".contains(c);

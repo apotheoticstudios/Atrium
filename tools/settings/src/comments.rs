@@ -337,6 +337,24 @@ fn own_name(id: &str) -> &str {
     name.rsplit('/').next().unwrap_or_default()
 }
 
+/// Whether this only says how a plugin reads its file, such as `Version` or `iConfigVersion`. With
+/// another number there, it can throw the whole file away.
+pub fn is_mark(id: &str) -> bool {
+    let name = words(own_name(id));
+    let name = match &name[..] {
+        [kind, rest @ ..] if kind.len() == 1 => rest,
+        all => all,
+    };
+    let of = [
+        "config", "file", "format", "ini", "json", "schema", "settings",
+    ];
+    match name {
+        [version] => version == "version",
+        [what, version] => version == "version" && of.contains(&&**what),
+        _ => false,
+    }
+}
+
 fn is_counted(name: &[String]) -> bool {
     name.iter().any(|word| COUNTED.contains(&&**word))
 }
@@ -906,6 +924,27 @@ mod tests {
         assert_eq!(of("(1-5)", 1.0.into()), (0, Some(0.01)));
         assert_eq!(of("(1-5)", 0.into()), (0, None));
         assert_eq!(of("(1-5)", 6.into()), (0, None));
+    }
+
+    #[test]
+    fn the_version_of_a_file_is_no_setting() {
+        for id in [
+            "Version:General",
+            "iConfigVersion:Main",
+            "a/b/version",
+            "file_version",
+        ] {
+            assert!(is_mark(id), "{id}");
+        }
+        for id in [
+            "ShowVersion",
+            "fCurrentVersion:Custom",
+            "Version/Lamp",
+            "Versions",
+            "Lamp",
+        ] {
+            assert!(!is_mark(id), "{id}");
+        }
     }
 
     #[test]

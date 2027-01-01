@@ -692,6 +692,13 @@ test('keys that are held with another one belong to it', async () => {
   // Only the game can change this one, but it still does something.
   rain.push(own({ ...key, id: 'dry', title: 'Dry', value: 38, place: 'game' }))
   const { sent } = await open({ mods })
+  // The key says it, so its mod shows it only once. Who looks for it still finds it.
+  await act(async () => lineOf('Magic Lamp')!.click())
+  expect(text('.at-mcm')).toContain('Open')
+  expect(text('.at-mcm')).not.toContain('With Shift')
+  await type(labelled('Search all settings'), 'with shift')
+  expect(text('.at-mcm')).toContain('With Shift')
+  await type(labelled('Search all settings'), '')
   await act(async () => lineOf('All keys')!.click())
   const says = (name: string) => row(name).querySelector('kbd')?.textContent
   // Which of the two Shift keys it is does not matter.
@@ -1720,6 +1727,7 @@ test('names from files become words, and all others stay as they are', () => {
     ...{ GamepadModifier1: 'Gamepad modifier 1', Slot12: 'Slot 12', iCost1H: 'Cost 1H' },
     ...{ LODObjectGamma: 'LOD object gamma', NPCsMakeMeals: 'NPCs make meals' },
     ...{ UILimitVSyncOff: 'UI limit VSync off', SUMMON_ANY_2: 'Summon any 2' },
+    ...{ npc: 'NPC', xp: 'XP', oil: 'Oil' },
     ...{ HdrUIBrightness: 'HDR UI brightness', bUseIDs: 'Use IDs' },
   }
   for (const [name, shown] of Object.entries(words))
@@ -1727,7 +1735,6 @@ test('names from files become words, and all others stay as they are', () => {
   for (const name of [
     'Lamp burns',
     'Size',
-    'xp',
     'HP',
     'NPCs',
     'AI',
