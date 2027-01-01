@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(plan.without, [robe]);
         assert_eq!(plan.children, ["meshes\\via\\childdress"]);
 
-        let values = values(build).unwrap();
+        let values = values(build, &build.preset).unwrap();
         for set in &build.sets {
             let made = with(&project, set, |own| {
                 make(&project, build, own, &values, &data.output()).map(|own| own.map(|_| ()))

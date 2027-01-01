@@ -242,12 +242,14 @@ impl State {
 }
 
 fn shape_of(build: &Build) -> u64 {
-    mix(build.preset.print, &[&build.preset.name])
+    let worn = build.worn.as_ref();
+    let own = mix(build.preset.print, &[&build.preset.name]);
+    worn.map_or(own, |worn| mix(own ^ worn.print, &[&worn.name]))
 }
 
 /// Another preset with the same name or sliders is another shape as well.
 fn print(build: &Build, set: &Set) -> u64 {
-    let preset = &build.preset;
+    let preset = build.preset_of(set);
     let mut text = format!("{} {} {}", set.name, preset.name, preset.print);
     // Only these are built in another way.
     for start in &build.starts {

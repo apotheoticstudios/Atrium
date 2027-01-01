@@ -1094,7 +1094,7 @@ pub mod tests {
             panic!("{:?}", build.sets);
         };
         assert_eq!(dress.name, "old\\dress");
-        let values = values(build).unwrap();
+        let values = values(build, &build.preset).unwrap();
         for set in [body, dress] {
             assert!(
                 make(&project, build, set, &values, &data.output())
@@ -1128,7 +1128,7 @@ pub mod tests {
         // Nothing moves for somebody with the shape that it was made in.
         let (plan, _) = data.plan_as("Made", &project, &[]);
         let build = &plan.builds[0];
-        let values = crate::size::values(build).unwrap();
+        let values = crate::size::values(build, &build.preset).unwrap();
         assert!(
             make(&project, build, &build.sets[1], &values, &data.output())
                 .unwrap()
@@ -1208,7 +1208,7 @@ pub mod tests {
         let project = data.read();
         let (plan, _) = data.plan(&project, &[]);
         let build = &plan.builds[0];
-        let values = values(build).unwrap();
+        let values = values(build, &build.preset).unwrap();
         let made = make(&project, build, &build.sets[1], &values, &data.output());
         assert!(made.unwrap().is_some());
         let read = |folder: &Path| {
@@ -1247,7 +1247,7 @@ pub mod tests {
         let (plan, stiff) = data.plan(&project, &[]);
         assert_eq!(stiff, ["meshes\\unp\\dress"]);
         let build = &plan.builds[0];
-        let values = values(build).unwrap();
+        let values = values(build, &build.preset).unwrap();
         for set in &build.sets {
             let made = make(&project, build, set, &values, &data.output());
             assert!(made.unwrap().is_some());
@@ -1356,7 +1356,7 @@ pub mod tests {
         assert_eq!(owner(&build.sets[1]), Some("Skyrim"));
         assert_eq!(owner(&build.sets[4]), None);
 
-        let values = values(build).unwrap();
+        let values = values(build, &build.preset).unwrap();
         for set in &build.sets {
             let made = crate::via::with(&project, set, |set| {
                 make(&project, build, set, &values, &data.output()).map(|own| own.map(|_| ()))

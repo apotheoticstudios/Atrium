@@ -465,7 +465,8 @@ fn no_change(plan: &mut Plan) {
         own.map(|own| own.name.clone()).collect::<HashSet<_>>()
     };
     for build in plan.builds.iter().filter(|build| !build.preset.plain) {
-        let Ok(values) = size::values(build) else {
+        let worn = build.worn.as_ref().unwrap_or(&build.preset);
+        let Ok(values) = size::values(build, worn) else {
             continue;
         };
         let bodies = build.sets.iter().filter(|set| plan::is_body(set));
@@ -725,14 +726,18 @@ fn build<'a>(
     };
     let mut left = Vec::new();
     for (build, sets, failed) in work {
-        let values = size::values(build)?;
+        let worn = build.worn.as_ref();
+        let values = size::values(build, &build.preset)?;
+        let worn = worn.map(|worn| size::values(build, worn)).transpose()?;
         let made = AtomicUsize::new(0);
         let make = |set: &&'a Set| {
             if STOPPED.load(Ordering::Relaxed) {
                 return None;
             }
+            let worn = worn.as_ref().filter(|_| build.is_worn(set));
+            let values = worn.unwrap_or(&values);
             let own = via::with(project, set, |set| {
-                let own = make::make(project, build, set, &values, state.folder())?;
+                let own = make::make(project, build, set, values, state.folder())?;
                 Ok(own.map(|own| mend(project, build, set, state, Some(own))))
             });
             if matches!(own, Ok(Some(_))) {
@@ -764,8 +769,10 @@ fn build<'a>(
         if let Some(why) = full {
             return Err(why);
         }
-        if !others.is_empty() {
-            left.push((build, others, failed));
+        // BodySlide takes one preset for all that it builds at once.
+        let (worn, bare): (Vec<_>, Vec<_>) = others.into_iter().partition(|s| build.is_worn(s));
+        for sets in [bare, worn].into_iter().filter(|sets| !sets.is_empty()) {
+            left.push((build, sets, failed.clone()));
         }
     }
     if STOPPED.load(Ordering::Relaxed) {
@@ -795,7 +802,16 @@ fn build<'a>(
         });
     };
     project.own_files()?;
-    project.write_groups(left.iter().map(|(b, sets, _)| (b.group(), &sets[..])))?;
+    let group = |build: &Build, sets: &[&Set]| {
+        let worn = if build.is_worn(sets[0]) {
+            " clothes"
+        } else {
+            ""
+        };
+        format!("Atrium build {}{worn}", build.body.name)
+    };
+    let groups = left.iter().map(|(b, sets, _)| (group(b, sets), &sets[..]));
+    project.write_groups(groups)?;
 
     let link = Link::to(&project.folder);
     let folder = link.as_ref().map_or(&project.folder, |link| &link.0);
@@ -826,14 +842,14 @@ fn build<'a>(
             let mut command = Command::new(seen(program));
             command
                 .current_dir(folder)
-                .args(arguments(&build.group(), &preset, state.folder()))
+                .args(arguments(&group(build, &sets), &preset, state.folder()))
                 .args(build.extended.then_some("--conformaddons"))
                 .stdin(Stdio::null())
                 .stdout(Stdio::null());
             project.with_game(|| finish(&mut command, &mut look))
         };
         let finished = project
-            .with_preset(&build.preset, &build.starts, start_it)
+            .with_preset(build.preset_of(sets[0]), &build.starts, start_it)
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", program.display())))?;
         // One that was cut off is worse than none: the game can stop at it.
         let is_whole = |mesh: &String| nif::whole(&state.path(mesh)).unwrap_or(finished);
@@ -1020,6 +1036,10 @@ fn as_json(
             ("automatic", automatic(&b.automatic)),
             ("presets", names(&b.presets)),
             ("from", from(&b.presets)),
+            (
+                "pairs",
+                json::map(b.pairs.iter().map(|(name, worn)| (name, text(worn)))),
+            ),
             (
                 "sizes",
                 json::map(sizes.iter().map(|size| (&size.name, size.more.to_string()))),

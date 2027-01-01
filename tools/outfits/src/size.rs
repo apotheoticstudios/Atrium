@@ -3,7 +3,7 @@
 use crate::form::{Cuts, Form};
 use crate::mesh::{self, Moves, Point, Surface};
 use crate::plan::{Build, is_body};
-use crate::project::{self, Project, Set, text};
+use crate::project::{self, Preset, Project, Set, text};
 use crate::xml::tags;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -108,10 +108,10 @@ pub fn sizes(project: &Project, build: &Build) -> io::Result<Vec<Size>> {
     Ok(sizes)
 }
 
-/// The sliders that the build moves.
-pub fn values(build: &Build) -> io::Result<HashMap<String, Values>> {
-    let mut all = presets(&build.preset.file)?;
-    let mut own = all.remove(&build.preset.name).unwrap_or_default();
+/// The sliders that the build moves with one of its presets.
+pub fn values(build: &Build, preset: &Preset) -> io::Result<HashMap<String, Values>> {
+    let mut all = presets(&preset.file)?;
+    let mut own = all.remove(&preset.name).unwrap_or_default();
     for slider in &build.starts {
         let values = own.entry(slider.name.clone()).or_default();
         for (value, start) in values.iter_mut().zip(slider.start) {

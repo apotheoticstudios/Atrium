@@ -1301,7 +1301,8 @@ test('what was not built stands with its reason, and what to do', async () => {
 
 test('a long list of shapes has a search', async () => {
   const presets = Array.from({ length: 30 }, (_, i) => `Shape ${i}`)
-  const builds = [{ ...PLAN.builds[0]!, preset: 'Shape 1', presets }]
+  const pairs = { 'Shape 2': 'Shape 2 (Outfit)' }
+  const builds = [{ ...PLAN.builds[0]!, preset: 'Shape 1', presets, pairs }]
   await show({ ...PLAN, builds })
   expect(labelled('Shape for 3BA').querySelectorAll('button')).toHaveLength(24)
   await press('Show more (7)')
@@ -1309,6 +1310,9 @@ test('a long list of shapes has a search', async () => {
   expect(button('Show more (7)')).toBeUndefined()
   await type(labelled('Find a shape'), 'shape 2')
   expect(labelled('Shape for 3BA').querySelectorAll('button')).toHaveLength(11)
+  await type(labelled('Find a shape'), '(outfit)')
+  expect(labelled('Shape for 3BA').querySelectorAll('button')).toHaveLength(1)
+  expect(text('[aria-label="Shape for 3BA"]')).toContain('Clothes get Shape 2 (Outfit)')
   await type(labelled('Find a shape'), 'nothing')
   expect(text('.at-pane')).toContain('Nothing has this name.')
 })

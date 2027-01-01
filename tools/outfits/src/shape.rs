@@ -19,7 +19,10 @@ pub fn shaped(project: &Project, build: &Build, set: &Set) -> io::Result<Option<
         let Some(mut file) = project.source(set)? else {
             return Ok(None);
         };
-        let (change, values) = (Change::of(project, set)?, values(build)?);
+        let (change, values) = (
+            Change::of(project, set)?,
+            values(build, build.preset_of(set))?,
+        );
         let change = |shape: &str, points: &mut [Point]| change.apply(shape, 1, &values, points);
         Ok(reshape(&mut file, change).map(|()| file))
     })

@@ -131,9 +131,13 @@ pub struct Left {
 pub struct Build {
     pub body: &'static Body,
     pub preset: Preset,
+    /// The one for clothes, if that is another one.
+    pub worn: Option<Preset>,
     pub automatic: Automatic,
     /// All presets that fit this body, with their mods.
     pub presets: Vec<Named>,
+    /// Those of them that come with another one for clothes, and its name.
+    pub pairs: Vec<(String, String)>,
     pub sets: Vec<Set>,
     /// Sliders that start elsewhere in some of the sets, with the values of the body.
     pub starts: Vec<Slider>,
@@ -142,8 +146,14 @@ pub struct Build {
 }
 
 impl Build {
-    pub fn group(&self) -> String {
-        format!("Atrium build {}", self.body.name)
+    /// Whether a set has the preset for clothes, and not the one of the body.
+    pub fn is_worn(&self, set: &Set) -> bool {
+        self.worn.is_some() && !is_bare(set)
+    }
+
+    pub fn preset_of(&self, set: &Set) -> &Preset {
+        let worn = self.worn.as_ref().filter(|_| self.is_worn(set));
+        worn.unwrap_or(&self.preset)
     }
 }
 
@@ -324,7 +334,7 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
         }
         let shaped_in_game = shaped_in_game || answers.body_gen.contains(&body.sex);
         let shape = preset(project, answers, body, shaped_in_game);
-        let (preset, automatic, presets) = shape.unwrap_or_else(|| {
+        let shape = shape.unwrap_or_else(|| {
             if !shaped_in_game {
                 let why = "no preset fits this body, so it keeps its default shape";
                 plan.guessed.push(Doubt {
@@ -343,8 +353,13 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
                 name: plain.name.clone(),
                 why: Some(why.into()),
             };
-            let all = vec![(plain.name.clone(), None)];
-            (plain, automatic, all)
+            Shape {
+                presets: vec![(plain.name.clone(), None)],
+                preset: plain,
+                worn: None,
+                automatic,
+                pairs: Vec::new(),
+            }
         });
         plan.builds.push(Build {
             starts: starts(body, &sets),
@@ -352,9 +367,11 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
                 .iter()
                 .any(|s| is_body(s) && project.extended.contains(&s.name)),
             body,
-            preset,
-            automatic,
-            presets,
+            preset: shape.preset,
+            worn: shape.worn,
+            automatic: shape.automatic,
+            presets: shape.presets,
+            pairs: shape.pairs,
             sets,
         });
     }
@@ -510,6 +527,11 @@ pub fn is_body(set: &Set) -> bool {
     let key = set.key();
     let file = key.rsplit('\\').next().unwrap_or_default();
     file.starts_with("femalebody") || file.starts_with("malebody")
+}
+
+/// The body, or its hands and feet, which have to meet it.
+fn is_bare(set: &Set) -> bool {
+    is_body(set) || set.key().contains("\\character assets\\")
 }
 
 /// Made to fit clothing on. It has the name of the real body, but no skin, so in the game it cannot
@@ -751,14 +773,42 @@ fn is_creature(set: &Set) -> bool {
 const IN_THE_GAME: &str = "Shapes are applied in the game";
 const LAST: &str = "Last used in BodySlide";
 
-/// The preset for a body, the one that it has without an answer, and all that fit with their mods.
-/// `None` if none fits.
+/// CBBE and others bring some shapes twice, such as "CBBE Curvy" and "CBBE Curvy (Outfit)". This is
+/// what both are called, and whether it is the one for clothes.
+fn pair(name: &str) -> (String, bool) {
+    const ENDS: [&str; 7] = [
+        "outfit", "outfits", "clothes", "clothed", "nude", "naked", "body",
+    ];
+    let name = name.trim().to_lowercase();
+    let (all, last) = name
+        .trim_end_matches([')', ']'])
+        .rsplit_once([' ', '(', '[', '-', '_'])
+        .unwrap_or_default();
+    let all = all.trim_end_matches([' ', '(', '[', '-', '_']);
+    match ENDS.iter().position(|end| *end == last) {
+        Some(at) if !all.is_empty() => (all.to_owned(), at < 4),
+        _ => (name, false),
+    }
+}
+
+/// What `preset` finds for a body.
+struct Shape {
+    preset: Preset,
+    worn: Option<Preset>,
+    /// The one that it has without an answer.
+    automatic: Automatic,
+    /// All that fit, with their mods.
+    presets: Vec<Named>,
+    pairs: Vec<(String, String)>,
+}
+
+/// The preset for a body. `None` if none fits.
 fn preset(
     project: &Project,
     answers: &Answers,
     body: &'static Body,
     shaped_in_game: bool,
-) -> Option<(Preset, Automatic, Vec<Named>)> {
+) -> Option<Shape> {
     let zeroed = |preset: &Preset| preset.plain || preset.name.to_lowercase().contains("zero");
     let rank = |preset: &&Preset| {
         let own = format!("{} {}", preset.set, preset.name);
@@ -793,16 +843,37 @@ fn preset(
     fit.retain(|p| names.insert(&p.name));
 
     let own = |preset: &Preset| project.owner(&preset.file);
+    let worn: Vec<_> = fit.iter().copied().filter(|p| pair(&p.name).1).collect();
+    let worn_of = |preset: &Preset| {
+        let (name, is_worn) = pair(&preset.name);
+        let same_mod = |p: &Preset| own(p).map(|m| m.place) == own(preset).map(|m| m.place);
+        let mut all = worn.iter().copied();
+        all.find(|p| !is_worn && pair(&p.name).0 == name && same_mod(p))
+    };
+    let pairs = fit.iter().filter_map(|p| Some((*p, worn_of(p)?)));
+    let pairs: Vec<(&Preset, &Preset)> = pairs.collect();
+    // Nobody has to know that there are two, but whoever chose this one keeps it.
+    let asked = Answers::presets(&answers.presets, body);
+    let chosen = asked
+        .iter()
+        .find_map(|name| fit.iter().find(|p| p.name == *name));
+    let chosen = chosen.copied();
+    fit.retain(|p| chosen == Some(*p) || !pairs.iter().any(|(_, worn)| worn == p));
     let bodies = project.sets.iter().filter(|s| is_body(s));
     let bodies: HashSet<_> = bodies
         .filter_map(|s| project.owner(&s.path))
         .map(|m| m.place)
         .collect();
     let with_body = |preset: &Preset| own(preset).is_some_and(|m| bodies.contains(&m.place));
-    let last =
-        |preset: &Preset| !shaped_in_game && project.last_preset.as_ref() == Some(&preset.name);
+    let last = |preset: &Preset| {
+        let is_last = |p: &Preset| project.last_preset.as_ref() == Some(&p.name);
+        !shaped_in_game && (is_last(preset) || worn_of(preset).is_some_and(is_last))
+    };
     let before = Answers::presets(&answers.before, body);
-    let first = *fit.iter().min_by_key(|p| {
+    let all = fit
+        .iter()
+        .filter(|p| !pairs.iter().any(|(_, worn)| worn == *p));
+    let first = *all.min_by_key(|p| {
         // BodySlide saves the first in its list if nobody chooses one, and that is often one without
         // a shape.
         let zeroed = zeroed(p);
@@ -824,9 +895,7 @@ fn preset(
         None if fit.len() == 1 => "The only preset for this body".into(),
         None => "The first preset for this body".into(),
     };
-    let named = |name: &str| fit.iter().find(|p| p.name == name);
-    let mut answers = Answers::presets(&answers.presets, body).into_iter();
-    let preset = *answers.find_map(named).unwrap_or(&first);
+    let preset = chosen.unwrap_or(first);
     let automatic = Automatic {
         name: first.name.clone(),
         why: Some(why),
@@ -834,12 +903,36 @@ fn preset(
     let all = fit
         .iter()
         .map(|p| (p.name.clone(), own(p).map(|own| own.name.clone())));
-    Some((preset.clone(), automatic, all.collect()))
+    let names = pairs
+        .iter()
+        .map(|(p, worn)| (p.name.clone(), worn.name.clone()));
+    Some(Shape {
+        preset: preset.clone(),
+        worn: worn_of(preset).cloned(),
+        automatic,
+        presets: all.collect(),
+        pairs: names.collect(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shape_for_clothes_has_the_name_of_the_other_one() {
+        let of = |name, all: &str, worn| assert_eq!(pair(name), (all.to_owned(), worn), "{name}");
+        of("CBBE Curvy", "cbbe curvy", false);
+        of("CBBE Curvy (Outfit)", "cbbe curvy", true);
+        of("Curvy+ - Clothed", "curvy+", true);
+        of("Curvy+ [Nude]", "curvy+", false);
+        of("Fern_Body", "fern", false);
+        // These are names of their own.
+        of("Outfit", "outfit", false);
+        of("(Outfit)", "(outfit)", false);
+        of("My Outfits 2", "my outfits 2", false);
+        of("", "", false);
+    }
 
     #[test]
     fn reads_for_whom_clothing_is() {

@@ -44,7 +44,7 @@ pub fn mend<'a>(
         return Ok(None);
     }
     let change = change.map_or_else(|| Change::of(project, set), Ok)?;
-    let (values, none) = (values(build)?, HashMap::new());
+    let (values, none) = (values(build, build.preset_of(set))?, HashMap::new());
     let mut worst: Option<(f32, f32, &str)> = None;
     let bodies = if set.weights { &[0, 1][..] } else { &[1] };
     for (heavy, mesh) in bodies.iter().zip(set.meshes()) {

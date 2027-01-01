@@ -976,11 +976,12 @@ export function Outfits({
                     about:
                       [
                         now.sizes[name] !== undefined && sized(now.sizes[name], 'the default body'),
+                        now.pairs?.[name] && `Clothes get ${now.pairs[name]}`,
                         now.from[name] && `From ${now.from[name]}`,
                       ]
                         .filter(Boolean)
                         .join('. ') || undefined,
-                    words: now.from[name],
+                    words: [now.pairs?.[name], now.from[name]].filter(Boolean).join(' '),
                   })),
                 ]}
                 chosen={(name) => name === (own(now) ?? AUTOMATIC)}

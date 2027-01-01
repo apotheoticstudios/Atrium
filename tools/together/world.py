@@ -191,7 +191,9 @@ def slider_sets(folder, names, zaps=(), more=''):
         data = ''.join(f'<Data name="{name}{n}" target="Plate {n}">{source}.osd\\{name}{n}</Data>' for n in range(MOST)) if name in ('Waist', *zaps) else ''
         data += f'<Data name="{name}Skin" target="Skin">{source}.osd\\{name}Skin</Data>'
         return f'<Slider name="{name}" invert="false" small="0" big="0"{more}>{data}</Slider>'
-    sets = [f'<SliderSet name="{name}"><DataFolder>made up</DataFolder><SourceFile>{source}.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>{more}'
+    # BodySlide only moves the shapes that are named here.
+    own = ''.join(f'<Shape target="{x}">{x}</Shape>' for x in ('Skin', *(f'Plate {n}' for n in range(MOST))))
+    sets = [f'<SliderSet name="{name}"><DataFolder>made up</DataFolder><SourceFile>{source}.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>{own}{more}'
             + ''.join(slider(x, source) for x in ('Waist', 'Arms')) + ''.join(slider(x, source, ' zap="true"') for x in zaps) + '</SliderSet>'
             for name, file, source in names]
     return ('<SliderSetInfo version="1">' + ''.join(sets) + '</SliderSetInfo>').encode()
@@ -259,7 +261,9 @@ mods = [
     ('MCM Helper', {'SKSE/Plugins/MCMHelper.dll': b'made up'}),
     ('BodySlide', {TOOL + 'BodySlide.exe': bodies.program()}),
     ('CBBE 3BA', bodies.files_of('3BA', 'CBBE 3BA Body', 'female', ['Waist', 'Arms', 'Hips', 'VanillaSSELo', 'VanillaSSEHi', '7B Lower', '7B Upper'], {
-        'Slim': {'Waist': 0, 'Hips': 10, 'Arms': 0}, 'Strong': {'Waist': 70, 'Hips': 60, 'Arms': 100}, 'Tall and Slender': {'Waist': 5, 'Hips': 0, 'Arms': 20}})),
+        'Slim': {'Waist': 0, 'Hips': 10, 'Arms': 0}, 'Strong': {'Waist': 70, 'Hips': 60, 'Arms': 100},
+        # CBBE has such pairs too. This one is for clothes.
+        'Strong (Outfit)': {'Waist': 40, 'Hips': 60, 'Arms': 100}, 'Tall and Slender': {'Waist': 5, 'Hips': 0, 'Arms': 20}})),
     ('HIMBO', bodies.files_of('HIMBO', 'HIMBO Body', 'male', ['Waist', 'Arms', *bodies.MEN], {'Farmhand': {'Waist': 90, 'Arms': 50}, 'Warrior': {'Waist': 20, 'Arms': 100}})),
     # The file for one of them is missing, so it cannot be built.
     ('Knights', {TOOL + 'SliderSets/Knights.osp': slider_sets('armor\\knights', [(f'{name} {body}', mesh(name), mesh(name)) for name in KNIGHTS for body in ('3BA', 'CBBE')]),

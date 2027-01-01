@@ -145,7 +145,7 @@ def files_of(mod, name, sex, sliders, presets):
     own, path = f'{TOOL}ShapeData/{mod}/', f'meshes/{SHAPE}/{sex}body'.replace('\\', '/')
     lines = ''.join(f'<Slider name="{x}" invert="false" small="0" big="0"><Data name="Body{x}" target="Body">Body.osd\\Body{x}</Data></Slider>' for x in sliders)
     project = (f'<SliderSetInfo version="1"><SliderSet name="{name}"><DataFolder>{mod}</DataFolder><SourceFile>Body.nif</SourceFile><OutputPath>meshes\\{SHAPE}</OutputPath>'
-               f'<OutputFile GenWeights="true">{sex}body</OutputFile>{lines}</SliderSet></SliderSetInfo>')
+               f'<OutputFile GenWeights="true">{sex}body</OutputFile><Shape target="Body">Body</Shape>{lines}</SliderSet></SliderSetInfo>')
     each = ''.join(f'<Preset name="{preset}" set="{name}">' + ''.join(f'<SetSlider name="{x}" size="both" value="{value}"/>' for x, value in values.items()) + '</Preset>'
                    for preset, values in presets.items())
     points = [(place, (n % ROUND / ROUND, 1 - place[2] / 120)) for n, place in enumerate(points)]
@@ -201,7 +201,7 @@ def for_bhunp(mod, names):
         files[f'{TOOL}ShapeData/{mod}/{file}.nif'] = worn(file, 'female', thin)
         data = ''.join(f'<Data name="{of}{shared}" target="{of}">{of}.osd\\{of}{shared}</Data>' for of in ('Skin', file))
         sets.append(f'<SliderSet name="{name} BHUNP"><DataFolder>{mod}</DataFolder><SourceFile>{file}.nif</SourceFile><OutputPath>meshes\\harbor</OutputPath>'
-                    f'<OutputFile GenWeights="true">{file}</OutputFile><Slider name="{shared}" invert="false" small="0" big="0">{data}</Slider></SliderSet>')
+                    f'<OutputFile GenWeights="true">{file}</OutputFile><Shape target="Skin">Skin</Shape><Shape target="{file}">{file}</Shape><Slider name="{shared}" invert="false" small="0" big="0">{data}</Slider></SliderSet>')
         for of in ('Skin', file):
             # The cloth has no arms, and its points are in the same order.
             files[f'{TOOL}ShapeData/{mod}/{of}.osd'] = osd({shared: moves}, of)

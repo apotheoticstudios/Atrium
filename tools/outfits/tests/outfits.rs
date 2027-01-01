@@ -597,6 +597,71 @@ fn finds_the_preset() {
 }
 
 #[test]
+fn clothes_get_the_shape_that_was_made_for_them() {
+    let data = Data::new("pairs");
+    let hands = r"meshes\actors\character\character assets";
+    data.sets(
+        "more",
+        &[
+            set("Dress", r"meshes\dress", "dress"),
+            set("Hands", hands, "femalehands"),
+        ],
+    );
+    let worn = preset("Curvy (Outfit)", "3BA").replace("\"4\"", "\"9\"");
+    data.presets(&[worn, preset("Curvy", "3BA"), preset("Slim", "3BA")]);
+    let json = data.json();
+    let both = r#""presets":["Curvy","Slim"],"from":{},"pairs":{"Curvy":"Curvy (Outfit)"}"#;
+    assert!(json.contains(both), "{json}");
+
+    let meshes = [
+        "meshes/dress/dress_0.nif",
+        "meshes/dress/dress_1.nif",
+        "meshes/actors/character/character assets/femalehands_0.nif",
+        "meshes/actors/character/character assets/femalehands_1.nif",
+        "meshes/actors/character/character assets/femalebody_0.nif",
+        "meshes/actors/character/character assets/femalebody_1.nif",
+    ];
+    let (_, text, calls) = data.build(&meshes, &[]);
+    assert_eq!(calls.matches("-gbuild").count(), 2, "{text}");
+    let bare = ["CBBE 3BBB Body Amazing", "Hands"];
+    let mut own = data.chosen("3BA");
+    own.sort();
+    assert_eq!(own, bare);
+    assert_eq!(data.chosen("3BA clothes"), ["Dress"]);
+    let shape = || fs::read_to_string(data.output().with_file_name("shape")).unwrap();
+    assert!(shape().contains("value=\"9\""), "{}", shape());
+    assert!(data.json().starts_with("{\"needed\":false,"));
+
+    // Whoever wants one shape for everything can have it.
+    for (name, value) in [("Curvy (Outfit)", "9"), ("Slim", "4")] {
+        let (_, text, calls) = data.build(&meshes, &["--preset", name]);
+        assert_eq!(calls.matches("-gbuild").count(), 1, "{text}");
+        assert!(shape().contains(&format!("value=\"{value}\"")), "{name}");
+        assert!(text.contains(&format!("preset \"{name}\"")), "{text}");
+    }
+    // It was the last one in BodySlide, since clothes are built last.
+    let last = "<BodySlideConfig><SelectedPreset>Curvy (Outfit)</SelectedPreset></BodySlideConfig>";
+    data.presets(&[
+        preset("Curvy (Outfit)", "3BA"),
+        preset("Curvy", "3BA"),
+        preset("A", "3BA"),
+    ]);
+    data.body_slide("BodySlide.xml", last);
+    let (_, text) = data.run("plan", &[]);
+    assert!(text.contains("preset \"Curvy\""), "{text}");
+    // They only belong together if they are from one mod.
+    data.presets(&[preset("Curvy", "3BA")]);
+    let other = format!(
+        "<SliderPresets>{}</SliderPresets>",
+        preset("Curvy Outfit", "3BA")
+    );
+    data.body_slide("SliderPresets/other.xml", &other);
+    let mods = data.mods(&["../SliderPresets/other.xml\tOther"]);
+    let (_, json) = data.run("plan", &["--json", "--mods", &mods]);
+    assert!(json.contains("\"pairs\":{}"), "{json}");
+}
+
+#[test]
 fn a_choice_in_bodyslide_counts_between_equals() {
     let data = Data::new("equals");
     data.sets(
@@ -1415,7 +1480,7 @@ fn a_page_can_read_everything() {
         "\"automatic\":[null,null],",
         "\"builds\":[{\"body\":\"3BA\",\"preset\":\"Mine\",",
         "\"automatic\":{\"name\":\"Mine\",\"why\":\"The only preset for this body\"},",
-        "\"presets\":[\"Mine\"],\"from\":{},\"sizes\":{},\"forms\":{},\"sets\":2,\"changed\":null}],",
+        "\"presets\":[\"Mine\"],\"from\":{},\"pairs\":{},\"sizes\":{},\"forms\":{},\"sets\":2,\"changed\":null}],",
         "\"choices\":[],\"types\":{\"physics\":0,\"skimpy\":0,\"heels\":0},\"fsmp\":false,\"failed\":[],\"causes\":[],",
         "\"guessed\":[{\"set\":\"Plain\",\"why\":\"your shape does not change it, since it was not made for your body\",",
         "\"mesh\":\"meshes\\\\a\\\\robe\",\"part\":\"body\"}],",
