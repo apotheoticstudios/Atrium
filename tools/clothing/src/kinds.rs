@@ -46,6 +46,10 @@ const STRONG: [&str; 6] = [
     "stalhrim",
 ];
 
+/// Content of the Creation Club that is a relic: Wraithguard, the Gray Cowl, Lord's Mail and the
+/// armor of the Divine Crusader. What else comes from there are sets that anybody can have.
+const RELICS: [&str; 4] = ["bgssse008", "bgssse020", "bgssse021", "mtysse001"];
+
 const UNSURE: &str = "nothing in its name says what it is";
 const TREASURE: &str = "it is one of a kind, such as an artifact or something for a quest";
 const MIXED: &str = "it has pieces of several types";
@@ -472,7 +476,9 @@ impl Kinds {
                     ..all
                 })),
             },
-            _ if self.says(armor, Label::Treasure) && !is_chosen => Err(TREASURE),
+            _ if (self.says(armor, Label::Treasure) || is_relic(game, armor)) && !is_chosen => {
+                Err(TREASURE)
+            }
             _ => own.map(with_style),
         };
         let words = names.into_iter().next().unwrap_or_default();
@@ -655,6 +661,12 @@ fn alike(a: &Tag, b: &Tag) -> usize {
     let own: HashSet<_> = a.words.iter().collect();
     let other: HashSet<_> = b.words.iter().collect();
     own.intersection(&other).count()
+}
+
+fn is_relic(game: &Game, armor: &Armor) -> bool {
+    let name = game.home(armor.id).map(|home| home.name.to_lowercase());
+    let code = name.as_deref().and_then(|name| name.strip_prefix("cc"));
+    code.is_some_and(|code| RELICS.iter().any(|relic| code.starts_with(relic)))
 }
 
 /// If this is something to wear, and not a body or a tool of some mod.

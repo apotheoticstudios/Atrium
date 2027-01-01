@@ -1076,6 +1076,18 @@ test('clothes can be turned around in 3D, and without it the picture stays', asy
   HTMLCanvasElement.prototype.getContext = getContext
 })
 
+test('the Creation Club has the names of the game and not of its files', async () => {
+  const [shop] = SHOP.mods
+  const files = ['ccbgssse053-ba_leather.esl', 'ccxyzsse009-NewHats.esl', 'ccHats.esp']
+  await made(() => ({ ...SHOP, mods: files.map((name) => ({ ...shop!, name })) }))
+  await open('Your mods')
+  expect(wardrobe().map(([name]) => name)).toEqual([
+    'Alternative Armors - Leather',
+    'ccHats',
+    'Creation Club: New Hats',
+  ])
+})
+
 test('clothes that some people wear already can be for all others too', async () => {
   const [shop] = SHOP.mods
   // What a child wears is never for others.

@@ -363,7 +363,11 @@ KEYS = [('Forward', '0x11', '0xff'), ('Back', '0x1f', '0xff'), ('Strafe Left', '
         ('Tween Menu', '0x0f', '0xff'), ('Jump', '0x39', '0xff'), ('Sprint', '0x38', '0xff'), ('Shout', '0x2c', '0xff'), ('Sneak', '0x1d', '0xff'),
         ('Journal', '0x24', '0xff'), ('Wait', '0x14', '0xff'), ('Quicksave', '0x3f', '0xff'), ('Quickload', '0x43', '0xff')]
 (data / 'Interface/Controls/PC/controlmap.txt').write_text(''.join('\t'.join(key) + '\n' for key in KEYS))
-for name, content in meshes([name for name, *_ in GAME]).items():
+# The Creation Club: the game always loads it, and no library knows it.
+CLUB = [('Studded Leather', BODY, LIGHT, 2100, 60, 0, 0)]
+(data.parent / 'Skyrim.ccc').write_text('ccbgssse053-ba_leather.esl\r\n')
+(data / 'ccbgssse053-ba_leather.esl').write_bytes(plugin(0x200, ['Skyrim.esm'], wear(0x1000000, CLUB)))
+for name, content in meshes([name for name, *_ in [*GAME, *CLUB]]).items():
     for end in ('f', ''):
         (data / 'meshes' / f'{mesh(name)}{end}.nif').write_bytes(content)
 

@@ -4637,6 +4637,25 @@ fn nobody_gets_what_is_one_of_a_kind() {
     assert!(looks(&plan).iter().any(|look| look.0 == "Hermit"), "{plan}");
 }
 
+/// Only its file says so of the Creation Club, whose sets for everybody are as good as those of mods.
+#[test]
+fn nobody_gets_the_relics_of_the_creation_club() {
+    let own = 0x0100_0000;
+    let one = |name| clothes(of_mod(), own, &[(name, 0x4, HEAVY, 3000, 300, 0)]).bytes();
+    let files = [
+        ("ccBGSSSE021-LordsMail.esl", one("Mail")),
+        ("ccbgssse052-ba_iron.esl", one("IronPlate")),
+    ];
+    let folder = city_with("creations", &files);
+    let rules = json!([{"name": "All", "who": {}, "mods": ["*"], "kinds": ["heavy"]}]);
+    let plan = run(&folder, "plan", Some(rules)).unwrap();
+    let worn: BTreeSet<_> = looks(&plan).into_iter().flat_map(|look| look.2).collect();
+    assert!(
+        worn.contains("IronPlate") && !worn.contains("Mail"),
+        "{worn:?}"
+    );
+}
+
 #[test]
 fn a_mod_with_many_outfits_of_a_kind_does_not_win_more_often() {
     let folder = shop_of_mods("mods-by-kind");

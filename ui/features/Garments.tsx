@@ -13,8 +13,56 @@ import { Choices, Tiles, TURN, type Tile } from './Bench'
 import { hint } from './Hint'
 import { iconOf, isBelow, isForBody, KindBar, kindName, split } from './Kinds'
 
-export const title = ({ name, title }: Pick<ClothingMod, 'name' | 'title'>) =>
-  title ?? name.replace(/\.es[mpl]$/i, '')
+/** What the files of the Creation Club with clothes are called in the game. */
+const CREATIONS: Record<string, string> = {
+  asvsse001: 'Ghosts of the Tribunal',
+  bgssse008: 'Sunder & Wraithguard',
+  bgssse014: 'Arcane Accessories',
+  bgssse020: 'The Gray Cowl Returns!',
+  bgssse021: "Lord's Mail",
+  bgssse025: 'Saints & Seducers',
+  bgssse031: "Dead Man's Dread",
+  bgssse037: 'Rare Curios',
+  bgssse040: 'Goblins',
+  bgssse041: 'Netch Leather Armor',
+  bgssse050: 'Alternative Armors - Daedric Plate',
+  bgssse051: 'Alternative Armors - Daedric Mail',
+  bgssse052: 'Alternative Armors - Iron',
+  bgssse053: 'Alternative Armors - Leather',
+  bgssse054: 'Alternative Armors - Orcish Plate',
+  bgssse055: 'Alternative Armors - Orcish Scaled',
+  bgssse056: 'Alternative Armors - Silver',
+  bgssse057: 'Alternative Armors - Stalhrim Fur',
+  bgssse058: 'Alternative Armors - Steel Soldier',
+  bgssse059: 'Alternative Armors - Dragon Plate',
+  bgssse060: 'Alternative Armors - Dragonscale',
+  bgssse061: 'Alternative Armors - Dwarven Plate',
+  bgssse062: 'Alternative Armors - Dwarven Mail',
+  bgssse063: 'Alternative Armors - Ebony Plate',
+  bgssse064: 'Alternative Armors - Elven Hunter',
+  bgssse067: 'The Cause',
+  bgssse068: 'Bloodchill Manor',
+  bgssse069: 'The Contest',
+  cbhsse001: 'Fearsome Fists',
+  edhsse001: 'Nordic Jewelry',
+  edhsse002: 'Spell Knight Armor',
+  edhsse003: 'Redguard Elite Armaments',
+  ffbsse001: 'Civil War Champions',
+  fsvsse001: "Adventurer's Backpack",
+  mtysse001: 'Divine Crusader',
+  mtysse002: 'Vigil Enforcer Armor Set',
+  pewsse002: 'Arms of Chaos',
+  twbsse001: 'Forgotten Seasons',
+  vsvsse001: 'Saturalia Holiday Pack',
+  vsvsse003: 'Necromantic Grimoire',
+}
+/** What a mod is called, also if it is no mod of the library. */
+export function title({ name, title }: Pick<ClothingMod, 'name' | 'title'>) {
+  if (title) return title
+  const file = name.replace(/\.es[mpl]$/i, '')
+  const [, code, rest] = /^cc([a-z]+\d{3})[-_](.+)$/i.exec(file) ?? []
+  return code && rest ? (CREATIONS[code.toLowerCase()] ?? `Creation Club: ${nameOf(rest)}`) : file
+}
 /** Outfits only have a name such as `SteelGuardOutfit`, for the one who made the mod. */
 export function nameOf(name: string) {
   if (/\s/.test(name) || !/[\p{Ll}\p{Lo}\d]\p{Lu}|_/u.test(name)) return name
