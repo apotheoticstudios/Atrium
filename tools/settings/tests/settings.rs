@@ -847,6 +847,50 @@ fn a_color_in_a_plugin_file_stays_as_it_is_written() {
 }
 
 #[test]
+fn a_color_that_is_one_number_has_its_bytes_in_the_order_that_the_file_says() {
+    let data = Data::new("packed-colors");
+    let file = "SKSE/Plugins/Lamp.ini";
+    let text = "[Colors]\nOil=0x46374BFFu\nGap=0xFFFFu\n[Main]\nFlags=0x46374BFFu\nIconTintARGB=0xff3cd1bc\n\
+                IconColor=0xff3cd1bc\n; As 0xAARRGGBB\niColor=4292137150\n\
+                ; The colour of the bar, default is 0x51CCCC\nBar Colour = 5360844\n\
+                ; How many colours, such as 0x51CCCC\nColours=0\nLastColor=5360844\n";
+    data.write(file, text);
+    let list = data.list();
+    let mods = list["mods"].as_array().unwrap();
+    let lamp = mods.iter().find(|one| one["name"] == "Lamp.ini").unwrap();
+    let all = lamp["pages"][0]["settings"].as_array().unwrap().iter();
+    let all: Vec<_> = all.map(|one| json!([one["kind"], one["value"]])).collect();
+    let expected = json!([
+        // The red of ImGui is last.
+        ["color", "#ff4b3746"],
+        ["text", "0xFFFFu"],
+        ["text", "0x46374BFFu"],
+        ["color", "#3cd1bcff"],
+        // Nobody says what comes first.
+        ["text", "0xff3cd1bc"],
+        ["color", "#d4d0beff"],
+        ["color", "#51cccc"],
+        ["number", 0],
+        ["number", 5_360_844],
+    ]);
+    assert_eq!(json!(all), expected);
+    for (id, color) in [
+        ("Oil:Colors", "#0a0b0c46"),
+        ("IconTintARGB:Main", "#0a0b0cff"),
+        ("iColor:Main", "#0a0b0cff"),
+        ("Bar Colour:Main", "#0a0b0c"),
+    ] {
+        data.run("set", &["Lamp.ini", id, color]).unwrap();
+    }
+    let new = text
+        .replacen("0x46374BFFu", "0x460C0B0Au", 1)
+        .replacen("0xff3cd1bc", "0xff0a0b0c", 1)
+        .replacen("4292137150", "4278848268", 1)
+        .replacen("5360844", "658188", 1);
+    assert_eq!(data.text(file), new);
+}
+
+#[test]
 fn words_for_on_and_off_are_switches_and_stay_as_they_are_written() {
     let data = Data::new("onoff");
     let ini = "[Main]\n; ON = new ones. OFF = old ones, far away.\n; RANDOM = one of them\nFlame=ON\n\n\

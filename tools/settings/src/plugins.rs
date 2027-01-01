@@ -801,6 +801,9 @@ fn kind((section, key): (&str, &str), raw: &str, toml: bool, help: &str) -> Opti
     if let Some(on) = comments::on_or_off(key, raw, help).filter(|_| !toml) {
         return Some((Kind::Toggle, on.into()));
     }
+    if let Some(order) = order((section, key), raw, help) {
+        return Some((Kind::Color, packed(raw, order).into()));
+    }
     // `iColor=100000` is a number, and `0x100000` is not.
     let is_number = starts(&['i', 'u', 'f']) && !raw.starts_with("0x");
     if let Some(color) = color((section, key), raw, toml, help).filter(|_| !is_number) {
@@ -856,6 +859,60 @@ fn color((section, key): (&str, &str), raw: &str, toml: bool, help: &str) -> Opt
     is_color.then(|| digits.to_owned())
 }
 
+/// How the bytes stand in a colour that is one number, from the first to the last. In those of ImGui,
+/// as `0xFF0080FFu`, red is the last one. Others say it in their name or explanation.
+fn order((section, key): (&str, &str), raw: &str, help: &str) -> Option<&'static str> {
+    let [section, key, help] = [section, key, help].map(str::to_lowercase);
+    let is_in = |text: &str| {
+        ["color", "colour", "rgb"]
+            .iter()
+            .any(|word| text.contains(word))
+    };
+    if !is_in(&key) && !is_in(&section) {
+        return None;
+    }
+    let is_hex = |text: &str, count| {
+        text.len() == count && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+    };
+    let digits = raw.strip_prefix("0x");
+    if digits
+        .and_then(|all| all.strip_suffix('u'))
+        .is_some_and(|all| is_hex(all, 8))
+    {
+        return Some("abgr");
+    }
+    let is_long = digits.is_some_and(|all| is_hex(all, 8));
+    let number: u32 = raw.parse().ok().filter(|number| *number > 1).unwrap_or(0);
+    let all = [
+        ("argb", "aarrggbb"),
+        ("abgr", "aabbggrr"),
+        ("rgba", "rrggbbaa"),
+    ];
+    let said = all
+        .iter()
+        .find(|(short, long)| key.contains(short) || help.contains(long));
+    if let Some((order, _)) = said.filter(|_| is_long || number > 0) {
+        return Some(order);
+    }
+    // As `5360844` with `the default is 0x51CCCC`.
+    let mut words = help.split(|c: char| !c.is_ascii_alphanumeric());
+    let has_code = words.any(|word| word.strip_prefix("0x").is_some_and(|all| is_hex(all, 6)));
+    (has_code && (1..=0xff_ffff).contains(&number)).then_some("rgb")
+}
+
+fn packed(raw: &str, order: &str) -> String {
+    let digits = raw.trim_start_matches("0x").trim_end_matches('u');
+    let base = if raw.starts_with("0x") { 16 } else { 10 };
+    let number = u32::from_str_radix(digits, base).unwrap_or(0);
+    let bytes = number.to_be_bytes();
+    let bytes = &bytes[4 - order.len()..];
+    let mut color = String::from("#");
+    for one in "rgba".chars().filter_map(|one| order.find(one)) {
+        color += &format!("{:02x}", bytes[one]);
+    }
+    color
+}
+
 /// Red, green, blue and sometimes how much one can see through it, as in `255 128 0 255`.
 fn channels(text: &str) -> Option<Vec<u8>> {
     let parts = text.split([' ', ',', '\t']).filter(|part| !part.is_empty());
@@ -868,6 +925,7 @@ fn channels(text: &str) -> Option<Vec<u8>> {
 /// A checked value in the way in which the old one is written.
 fn written(line: &Line, input: &str, toml: bool, is_key: bool) -> String {
     let old = line.raw.trim_matches(['"', '\'']);
+    let order = order((line.section, line.key), line.raw, &line.setting.help).unwrap_or_default();
     match line.setting.kind {
         Kind::Toggle if ["0", "1"].contains(&line.raw) => input.into(),
         Kind::Toggle => {
@@ -896,6 +954,19 @@ fn written(line: &Line, input: &str, toml: bool, is_key: bool) -> String {
             let count = channels(old).map_or(4, |all| all.len());
             let parts: Vec<_> = color[4 - count..].iter().map(u8::to_string).collect();
             line.raw.replace(old, &parts.join(gap))
+        }
+        Kind::Color if !order.is_empty() => {
+            let color = input.parse::<u32>().unwrap_or(0).to_be_bytes();
+            let color = &color[4 - order.len()..];
+            let bytes = order.chars().filter_map(|one| "rgba".find(one));
+            let new = bytes.fold(0, |all, at| all << 8 | u32::from(color[at]));
+            match old.strip_prefix("0x") {
+                Some(digits) if digits.contains(|c: char| c.is_ascii_lowercase() && c != 'u') => {
+                    format!("0x{new:08x}{}", &digits[8..])
+                }
+                Some(digits) => format!("0x{new:08X}{}", &digits[8..]),
+                None => new.to_string(),
+            }
         }
         Kind::Color => {
             let digits = old.trim_start_matches('#').trim_start_matches("0x");

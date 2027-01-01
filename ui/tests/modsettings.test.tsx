@@ -962,6 +962,7 @@ test('a text with known words is a choice, and a clear colour keeps how clear it
   const words = ['Hold', 'Press', 'OFF']
   lamp.push(own({ id: 'mode', kind: 'text', title: 'Mode', value: 'HOLD', words }))
   lamp.push(own({ id: 'tint', kind: 'color', title: 'Tint', value: '#918a81ad' }))
+  lamp.push(own({ id: 'none', kind: 'color', title: 'None', value: '#00000000' }))
   const { sent } = await open({ mods })
   const select = () => row('Mode').querySelector('select')!
   expect([...select().options].map((one) => one.text)).toEqual([...words, 'Another text'])
@@ -975,10 +976,12 @@ test('a text with known words is a choice, and a clear colour keeps how clear it
   const picker = row('Tint').querySelector<HTMLInputElement>('[type=color]')!
   expect(picker.value).toBe('#918a81')
   await settle(picker, '#102030')
+  await settle(row('None').querySelector<HTMLInputElement>('[type=color]')!, '#102030')
   await saveAll()
   expect(sent.map(({ id, value }) => [id, value])).toEqual([
     ['mode', 'Press'],
     ['tint', '#102030ad'],
+    ['none', '#102030ff'],
   ])
   await choose('')
   expect(row('Mode').querySelector('input')).toBeTruthy()

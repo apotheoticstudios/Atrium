@@ -2880,20 +2880,23 @@ function Field({ id, setting, value, idle, told, set }: Control & { told: boolea
       if (other || !names.some(([number]) => number === value)) return field()
       return choice(<option value="other">Another number</option>)
     }
-    case 'color':
+    case 'color': {
+      // Two more digits say how much one can see through it. If all are 0, there was no colour, and
+      // a new one would not be seen either.
+      const through = now === '#00000000' ? 'ff' : now.slice(7)
       return (
         <div className="two color">
           <input
             {...says}
             type="color"
             value={(draft || '#000000').slice(0, 7)}
-            // Two more digits say how much one can see through it.
-            onChange={(e) => setDraft(e.currentTarget.value + now.slice(7))}
-            ref={settled((color) => finish(color + now.slice(7)))}
+            onChange={(e) => setDraft(e.currentTarget.value + through)}
+            ref={settled((color) => finish(color + through))}
           />
           {field({ id: undefined, 'aria-label': name + ', as a code' })}
         </div>
       )
+    }
     case 'key':
       return <Key {...{ id, setting, value, disabled, set }} name={name} />
     case 'text':
