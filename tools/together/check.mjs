@@ -52,7 +52,9 @@ export async function check({ press, sleep, wait, front }) {
       if (!text || !isSeen(e) || e.closest('svg, script, style')) continue
       place.selectNodeContents(texts.currentNode)
       const [first] = place.getClientRects()
-      const isBeside = last && first && Math.abs(first.left - last.right) < 2
+      // A long name can have a place to break within a word.
+      const isOneWord = texts.currentNode.previousSibling?.nodeName === 'WBR'
+      const isBeside = !isOneWord && last && first && Math.abs(first.left - last.right) < 2
       if (isBeside && Math.abs(first.bottom - last.bottom) < 6 && /^\w/.test(data))
         found.push(`Touches the text before it: “${last.text.slice(-20)}${text.slice(0, 20)}”`)
       last = /[\w.,]$/.test(data) && [...place.getClientRects()].at(-1)
