@@ -124,7 +124,7 @@ like `Settings`, `Config` or `Controls`. If there is a `Name_custom.ini` beside 
 TOML files with texts of several lines. A file in UTF-16 or from an old editor stays as it is written: such an old one can only get plain letters, and those that it has already.
 
 A comment in these files can say more about a number, and then the number has it too: `names` for `0 - off, 1 - player only`, `limits` for `Range 0.5 - 3.0`, the kind `key` for a
-"DirectInput scan code", also one like `0x2A`, for one that Windows counts in its own way, such as `0x24 is Home`, and `toggle` for `0 = off, 1 = on` or a name such as `EnableRain`. `#ff8000` is a `color`, and `FF8000` or `0xFF8000` too if the name says so.
+"DirectInput scan code", also one like `0x2A`, for one that Windows counts in its own way, such as `0x24 is Home`, and `toggle` for `0 = off, 1 = on` or a name such as `EnableRain`. `#ff8000` is a `color`, and `FF8000`, `0xFF8000` or `255 128 0` too if the name says so. For `0xFF8000`, an explanation with RGB is enough. What only says how a plugin reads its file, such as `Version`, is left out.
 A key can also have names, as in `RCtrl+N`, those of the library CLibUtil, and a button of a controller is a number with `names`. The comment stands above a value, or below it if the whole file has it that way. A comment can be old, so other numbers are never refused.
 For a text, `words` are what it can be, as in `Options: Hold, Press, OFF` or one below the other, if the one that is there now is one of them. Another text is still possible.
 

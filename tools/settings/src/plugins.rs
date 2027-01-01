@@ -583,10 +583,10 @@ fn line<'a>(entry: &ini::Entry<'a>, toml: bool) -> Option<Line<'a>> {
     };
     let raw = value[..end].trim_end();
     let rest = &value[raw.len()..];
-    let (kind, value) = kind(key, raw, toml)?;
     let mut help = entry.comment.clone();
     help.push(rest.trim().trim_start_matches([';', '#']).trim());
     help.retain(|line| line.contains(char::is_alphanumeric));
+    let (kind, value) = kind(key, raw, toml, &help.join("\n"))?;
     Some(Line {
         section,
         key,
@@ -636,7 +636,7 @@ fn toml_end(value: &str) -> Option<usize> {
     (rest.is_empty() || rest.starts_with('#')).then_some(end)
 }
 
-fn kind(key: &str, raw: &str, toml: bool) -> Option<(Kind, Value)> {
+fn kind(key: &str, raw: &str, toml: bool, help: &str) -> Option<(Kind, Value)> {
     // As in `bOn` and `iSize`.
     let starts = |with: &[char]| {
         key.strip_prefix(with)
@@ -648,7 +648,7 @@ fn kind(key: &str, raw: &str, toml: bool) -> Option<(Kind, Value)> {
     }
     // `iColor=100000` is a number, and `0x100000` is not.
     let is_number = starts(&['i', 'u', 'f']) && !raw.starts_with("0x");
-    if let Some(color) = color(key, raw, toml).filter(|_| !is_number) {
+    if let Some(color) = color(key, raw, toml, help).filter(|_| !is_number) {
         return Some((Kind::Color, format!("#{}", color.to_lowercase()).into()));
     }
     // An ID, which would be rounded as a number.
@@ -675,11 +675,18 @@ fn kind(key: &str, raw: &str, toml: bool) -> Option<(Kind, Value)> {
     Some((Kind::Text, text.into()))
 }
 
-/// The digits of `#ff8000`, or of `FF8000` if the name says that it is a colour.
-fn color<'a>(key: &str, raw: &'a str, toml: bool) -> Option<&'a str> {
+/// The digits of `#ff8000`, or of `FF8000`, `0xFF8000` and `255 128 0` if something says that it is
+/// a colour.
+fn color(key: &str, raw: &str, toml: bool, help: &str) -> Option<String> {
     let text = raw.trim_matches(['"', '\'']);
-    let key = key.to_lowercase();
-    let is_named = key.contains("color") || key.contains("colour");
+    let is_in = |text: &str| text.contains("color") || text.contains("colour");
+    let help = help.to_lowercase();
+    // Else, `0x012EB7` can be the ID of something that has a colour.
+    let is_named = is_in(&key.to_lowercase())
+        || text.starts_with("0x") && is_in(&help) && help.contains("rgb");
+    if let Some(parts) = channels(text).filter(|_| is_named) {
+        return Some(parts.iter().map(|part| format!("{part:02x}")).collect());
+    }
     let digits = match text.strip_prefix('#') {
         Some(digits) => digits,
         None if is_named && !toml && text.starts_with("0x") => &text[2..],
@@ -689,7 +696,16 @@ fn color<'a>(key: &str, raw: &'a str, toml: bool) -> Option<&'a str> {
     // With two more, the last ones say how much one can see through it.
     let is_long = text.starts_with('#') && digits.len() == 8;
     let is_color = (digits.len() == 6 || is_long) && digits.chars().all(|c| c.is_ascii_hexdigit());
-    is_color.then_some(digits)
+    is_color.then(|| digits.to_owned())
+}
+
+/// Red, green, blue and sometimes how much one can see through it, as in `255 128 0 255`.
+fn channels(text: &str) -> Option<Vec<u8>> {
+    let parts = text.split([' ', ',', '\t']).filter(|part| !part.is_empty());
+    let all: Option<Vec<u8>> = parts.map(|part| part.parse().ok()).collect();
+    // With 1 as the most, it is white in `1 1 1`, and not nearly black.
+    let is_share = |all: &[u8]| all.iter().max() == Some(&1);
+    all.filter(|all| (3..=4).contains(&all.len()) && !is_share(all))
 }
 
 /// A checked value in the way in which the old one is written.
@@ -709,6 +725,15 @@ fn written(line: &Line, input: &str, toml: bool, is_key: bool) -> String {
         // Some plugins refuse a whole number where they want another one.
         Kind::Number { .. } if line.raw.contains('.') && !input.contains('.') => {
             format!("{input}.0")
+        }
+        Kind::Color if channels(old).is_some() => {
+            let is_digit = |c: char| c.is_ascii_digit();
+            let gap = old.trim_start_matches(is_digit);
+            let gap = &gap[..gap.find(is_digit).unwrap_or(0)];
+            let color = input.parse::<u32>().unwrap_or(0).to_be_bytes();
+            let count = channels(old).map_or(4, |all| all.len());
+            let parts: Vec<_> = color[4 - count..].iter().map(u8::to_string).collect();
+            line.raw.replace(old, &parts.join(gap))
         }
         Kind::Color => {
             let digits = old.trim_start_matches('#').trim_start_matches("0x");

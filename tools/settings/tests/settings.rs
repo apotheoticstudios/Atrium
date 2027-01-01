@@ -782,7 +782,9 @@ fn a_long_id_in_a_plugin_file_is_not_rounded() {
 fn a_color_in_a_plugin_file_stays_as_it_is_written() {
     let data = Data::new("colors");
     let ini = "TextColor=B3232B\nBackColour = \"ff8000\"\nBadColor=Yellow\nWarm=#00ff7f ; warm\nredColor=999999\n\
-               iColor=999999\nWarmth=B3232B\nColor=255 0 0\nDarkColor=#12345678\n";
+               iColor=999999\nWarmth=B3232B\nColor=255 0 0\nDarkColor=#12345678\n\
+               GlassColour = 0, 128, 7, 255 ; RGBA\nDaysOfColor=1 2\nLightColor=1 1 1 1\n; Colour of the oil, as RGB\niOil=0x1a2B3c\n\
+               ; The one with this colour\niLamp=0x1a2B3c\n";
     let toml = "text_color = \"00ffff\"\nsize_of_color = 100000\n";
     data.write("SKSE/Plugins/Lamp.ini", ini);
     data.write("SKSE/Plugins/Wick.toml", toml);
@@ -803,8 +805,13 @@ fn a_color_in_a_plugin_file_stays_as_it_is_written() {
         ["color", "#999999"],
         ["number", 999_999],
         ["text", "B3232B"],
-        ["text", "255 0 0"],
+        ["color", "#ff0000"],
         ["color", "#12345678"],
+        ["color", "#008007ff"],
+        ["text", "1 2"],
+        ["text", "1 1 1 1"],
+        ["color", "#1a2b3c"],
+        ["text", "0x1a2B3c"],
         ["color", "#00ffff"],
         ["number", 100_000],
     ]);
@@ -814,6 +821,8 @@ fn a_color_in_a_plugin_file_stays_as_it_is_written() {
         ("Lamp.ini", "BackColour"),
         ("Lamp.ini", "Warm"),
         ("Lamp.ini", "redColor"),
+        ("Lamp.ini", "Color"),
+        ("Lamp.ini", "iOil"),
         ("Wick.toml", "text_color"),
     ] {
         data.run("set", &[file, id, "#0a0b0c"]).unwrap();
@@ -822,9 +831,16 @@ fn a_color_in_a_plugin_file_stays_as_it_is_written() {
     let new = ini
         .replacen("B3232B", "0A0B0C", 1)
         .replace("ff8000", "0a0b0c");
+    data.run("set", &["Lamp.ini", "GlassColour", "#0a0b0c"])
+        .unwrap_err();
+    data.run("set", &["Lamp.ini", "GlassColour", "#0a0b0c0d"])
+        .unwrap();
     let new = new
         .replace("00ff7f", "0a0b0c")
-        .replacen("999999", "0A0B0C", 1);
+        .replacen("999999", "0A0B0C", 1)
+        .replace("255 0 0", "10 11 12")
+        .replace("0, 128, 7, 255", "10, 11, 12, 13")
+        .replacen("0x1a2B3c", "0x0a0b0c", 1);
     assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), new);
     let new = toml.replace("00ffff", "0a0b0c");
     assert_eq!(data.text("SKSE/Plugins/Wick.toml"), new);
