@@ -578,7 +578,9 @@ export function Looks({
     !rule?.stay &&
     (at === YOU || (!isPage(at) && !is.skins.length && !is.paints.length))
   const failed = !!played?.problems.length
-  const last = played && !zero && (
+  /** A game that ended before the looks were read says nothing. */
+  const hasNews = failed || !!played?.people || !!played?.notes.length
+  const last = played && !zero && hasNews && (
     <LastGame played={played} got="a look">
       {!!played.met?.length && (
         <button className="at-btn t-small" onClick={() => go(PEOPLE)}>

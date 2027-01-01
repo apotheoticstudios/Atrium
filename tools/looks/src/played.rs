@@ -53,6 +53,8 @@ pub fn played(log: &str) -> Played {
     let mut people = BTreeMap::new();
     let (mut problems, mut notes, mut new) = (Vec::new(), Vec::new(), Vec::new());
     let mut has_list = false;
+    // The last line is only half there if the game crashed while it wrote, or still writes.
+    let log = log.rfind('\n').map_or("", |end| &log[..=end]);
     // In front are the time, the thread and the kind, each in brackets.
     let lines = log.lines().map(|line| {
         let after = |line: &'_ str| line.split_once("] ").map(|(_, rest)| rest.to_owned());
@@ -99,7 +101,7 @@ pub fn played(log: &str) -> Played {
     let mut last: Vec<_> = people.values().collect();
     last.sort_by(|a, b| b.cmp(a));
     let mut names = BTreeSet::new();
-    last.retain(|(_, name, _)| !name.is_empty() && names.insert(name));
+    last.retain(|(_, name, _)| !name.trim().is_empty() && names.insert(name));
     let met = last.into_iter().map(|(_, name, look)| Met {
         name: name.clone(),
         look: look.clone(),
@@ -202,6 +204,9 @@ mod tests {
         assert_eq!(nobody["notes"][0], "Nobody with a look came near");
         // The game may still be writing it.
         assert_eq!(of(&[])["notes"], serde_json::json!([]));
+        let half = "[21:40:07.123] [ 412 ] [I] Hulda 00013BA3: shape \"Sl";
+        assert_eq!(played(half).people, 0);
+        assert_eq!(played(&format!("{half}im\"\n")).met[0].look, "Slim");
     }
 
     #[test]

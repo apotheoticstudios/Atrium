@@ -695,6 +695,15 @@ test('it says what the looks did in the last game', async () => {
   played = null
 })
 
+test('a game that ended before the looks were read says nothing', async () => {
+  played = { at: 1, people: 0, such_as: [], problems: [], notes: [] }
+  await made(() => IS)
+  await press('Give everyone a look')
+  await looked()
+  expect(text('.at-pane')).not.toContain('In your last game')
+  played = null
+})
+
 test('whoever was near in the last game is on the page People, with the look of then', async () => {
   const [near, gone] = ['Olaf', 'Gone'].map((name) => ({ name, look: 'Lean with Rough' }))
   const met = [gone!, near!, { name: 'Hilde', look: 'Slim' }]
