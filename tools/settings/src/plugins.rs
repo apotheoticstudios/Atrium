@@ -732,6 +732,9 @@ fn kind((section, key): (&str, &str), raw: &str, toml: bool, help: &str) -> Opti
     if on || raw.eq_ignore_ascii_case("false") || raw == "0" && is_bool {
         return Some((Kind::Toggle, on.into()));
     }
+    if let Some(on) = comments::on_or_off(key, raw, help).filter(|_| !toml) {
+        return Some((Kind::Toggle, on.into()));
+    }
     // `iColor=100000` is a number, and `0x100000` is not.
     let is_number = starts(&['i', 'u', 'f']) && !raw.starts_with("0x");
     if let Some(color) = color((section, key), raw, toml, help).filter(|_| !is_number) {
@@ -767,10 +770,12 @@ fn color((section, key): (&str, &str), raw: &str, toml: bool, help: &str) -> Opt
     let text = raw.trim_matches(['"', '\'']);
     let is_in = |text: &str| text.contains("color") || text.contains("colour");
     let (section, help) = (section.to_lowercase(), help.to_lowercase());
+    let key = key.to_lowercase();
     // Else, `0x012EB7` can be the ID of something that has a colour.
     let is_said = is_in(&section) || is_in(&help) && help.contains("rgb");
-    let is_named = is_in(&key.to_lowercase()) || text.starts_with("0x") && is_said;
-    if let Some(parts) = channels(text).filter(|_| is_named) {
+    let is_named = is_in(&key) || key.contains("rgb") || text.starts_with("0x") && is_said;
+    // As below `[Colors]`, where four numbers are nothing else.
+    if let Some(parts) = channels(text).filter(|_| is_named || is_in(&section)) {
         return Some(parts.iter().map(|part| format!("{part:02x}")).collect());
     }
     let digits = match text.strip_prefix('#') {
@@ -800,7 +805,12 @@ fn written(line: &Line, input: &str, toml: bool, is_key: bool) -> String {
     match line.setting.kind {
         Kind::Toggle if ["0", "1"].contains(&line.raw) => input.into(),
         Kind::Toggle => {
-            let word = if input == "1" { "true" } else { "false" };
+            let (on, off) = match &*line.raw.to_lowercase() {
+                "on" | "off" => ("on", "off"),
+                "yes" | "no" => ("yes", "no"),
+                _ => ("true", "false"),
+            };
+            let word = if input == "1" { on } else { off };
             let mut letters = line.raw.chars().map(|c| c.is_ascii_uppercase());
             match (letters.next(), letters.next()) {
                 (Some(true), Some(true)) => word.to_uppercase(),

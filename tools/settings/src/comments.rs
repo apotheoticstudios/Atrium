@@ -174,6 +174,9 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
     }
     if let Kind::Number { names, limits, .. } = kind {
         *names = self::names(&said);
+        if names.is_empty() && !is_counted(&words(own_name(id))) {
+            *names = two(&said);
+        }
         // Else these are about something else.
         if !names
             .iter()
@@ -239,6 +242,15 @@ fn choices(help: &str, now: &str) -> Vec<String> {
     let points: Vec<_> = points.collect();
     if is_it(&points) {
         return points;
+    }
+    // As in `ON = only new ones. OFF = only old ones.`, which can go on in the next line.
+    let named = help.lines().flat_map(|line| line.split(['.', ';']));
+    let named = named.filter_map(|one| word(one.split_once(" = ")?.0));
+    let named: Vec<_> = named.collect();
+    // Else it is the same in two languages, with more in each line.
+    let is_once = |one: &String| named.iter().filter(|other| *other == one).count() == 1;
+    if is_it(&named) && named.iter().all(is_once) {
+        return named;
     }
     let mut below = Vec::new();
     // A list can go on in the next line.
@@ -313,6 +325,9 @@ fn is_switch(id: &str, help: &str) -> bool {
     let own = own.strip_prefix(&["force".to_owned()][..]).unwrap_or(&own);
     let said = words(help);
     let is_plain = matches!(own, [one] if ["enable", "enabled"].contains(&&**one));
+    if says_what_none_does(own, help) {
+        return true;
+    }
     if !names.is_empty() || is_plain || said.iter().any(|word| word == "2") {
         return names.is_empty() && is_plain;
     }
@@ -350,6 +365,44 @@ fn is_switch(id: &str, help: &str) -> bool {
             && own.len() > 1
             && !is_counted(own)
             && !has_digit(&said)
+}
+
+/// Whether `on`, `off`, `yes` or `no` is a switch. `Mode=off` can be something else too.
+pub fn on_or_off(key: &str, now: &str, help: &str) -> Option<bool> {
+    let now = now.to_lowercase();
+    let on = match &*now {
+        "on" | "yes" => true,
+        "off" | "no" => false,
+        _ => return None,
+    };
+    let all = choices(help, &now);
+    let name = words(key);
+    let is_level = name.concat().ends_with("loglevel");
+    (all.len() < 3 && !is_level && !is_counted(&name)).then_some(on)
+}
+
+/// As in `0 = hide the lamp` for `ShowLamp`, with no other number.
+fn says_what_none_does(name: &[String], help: &str) -> bool {
+    let (Some(verb), [at]) = (name.first(), &starts(help, false)[..]) else {
+        return false;
+    };
+    let others = words(help)
+        .iter()
+        .filter(|word| has_digit(std::slice::from_ref(word)))
+        .count();
+    at.2 == 0 && others == 1 && VERBS.contains(&&**verb) && !is_counted(name)
+}
+
+/// As in `0 burns all night, 1 waits for the evening`, which could be about anything if it was not
+/// about two things that somebody does.
+fn two(help: &str) -> Vec<(i64, String)> {
+    let all = names_of(help, true);
+    let does = |(_, name): &(i64, String)| {
+        name.split_once(' ')
+            .is_some_and(|(verb, _)| verb.len() > 3 && verb.ends_with('s'))
+    };
+    let is_two = all.len() == 2 && all[0].0 == 0 && all.iter().all(does);
+    if is_two { all } else { Vec::new() }
 }
 
 /// As in `1 = show a message when it burns`, with no other number.
@@ -445,18 +498,18 @@ const AMOUNTS: [&str; 14] = [
 const SOME: [&str; 6] = ["example", "examples", "eg", "g", "such", "like"];
 /// How the explanation of a switch starts.
 const WHETHER: [&str; 5] = ["whether", "enable", "enables", "disable", "disables"];
-const VERBS: [&str; 14] = [
-    "show", "hide", "use", "allow", "skip", "is", "has", "should", "can", "only", "ignore", "keep",
-    "prevent", "do",
+const VERBS: [&str; 15] = [
+    "show", "hide", "use", "allow", "disallow", "skip", "is", "has", "should", "can", "only",
+    "ignore", "keep", "prevent", "do",
 ];
 /// Names of numbers that can be more than 1.
 #[rustfmt::skip]
-const COUNTED: [&str; 45] = [
+const COUNTED: [&str; 46] = [
     "count", "number", "num", "amount", "delay", "time", "duration", "interval", "timeout", "level",
     "max", "min", "maximum", "minimum", "limit", "mode", "type", "style", "color", "colour", "index",
     "id", "size", "scale", "rate", "speed", "chance", "distance", "range", "radius", "key",
     "threshold", "percent", "multiplier", "mult", "opacity", "alpha", "version", "seconds", "ms",
-    "milliseconds", "minutes", "hours", "days", "frames",
+    "milliseconds", "minutes", "hours", "days", "frames", "strength",
 ];
 
 /// The words of a text or of a name such as `ShowLamps`, in lower case. `0/1` is two of them.
@@ -1109,6 +1162,11 @@ mod tests {
             ("iShowLamps:Main", "", false),
             ("LampsToggle:Main", "", true),
             ("Toggle:Main", "", false),
+            ("DisallowLamps:Main", "No lamps while sneaking", true),
+            ("ShowLamp:Main", "0 = hide the lamp", true),
+            ("Lamp:Main", "0 = hide the lamp", false),
+            ("ShowLampSize:Main", "0 = as it is", false),
+            ("ShowLamp:Main", "0 = hide the lamp, up to 5", false),
         ] {
             assert_eq!(is_switch(id, help), expected, "{id} {help}");
         }

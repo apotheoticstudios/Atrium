@@ -847,6 +847,67 @@ fn a_color_in_a_plugin_file_stays_as_it_is_written() {
 }
 
 #[test]
+fn words_for_on_and_off_are_switches_and_stay_as_they_are_written() {
+    let data = Data::new("onoff");
+    let ini = "[Main]\n; ON = new ones. OFF = old ones, far away.\n; RANDOM = one of them\nFlame=ON\n\n\
+               Lamp=ON\nSmoke = off ; at night\nOil=Yes\nMode=off\nLogLevel=off\n\
+               ; off, low or high\nWick=off\n\
+               ; 0 burns all night, 1 waits for the evening\nWhen=0\n\
+               ; 0 burns all night, 1 waits for the evening\nStrength=0\n\
+               [Colors]\nsTown=245,230,140,255\nsGap=1,2\n\
+               [Look]\nOverlayRGB=0096FF\nsPlace=245,230,140,255\n";
+    data.write("SKSE/Plugins/Lamp.ini", ini);
+    let list = data.list();
+    let mods = list["mods"].as_array().unwrap();
+    let all = mods.iter().filter(|m| m["name"] == "Lamp.ini");
+    let all = all.flat_map(|m| m["pages"][0]["settings"].as_array().unwrap());
+    let all: Vec<_> = all
+        .map(|s| json!([s["title"], s["kind"], s["value"]]))
+        .collect();
+    let expected = json!([
+        ["Flame", "text", "ON"],
+        ["Lamp", "toggle", true],
+        ["Smoke", "toggle", false],
+        ["Oil", "toggle", true],
+        ["Mode", "text", "off"],
+        ["LogLevel", "text", "off"],
+        ["Wick", "text", "off"],
+        ["When", "number", 0],
+        ["Strength", "number", 0],
+        ["sTown", "color", "#f5e68cff"],
+        ["sGap", "text", "1,2"],
+        ["OverlayRGB", "color", "#0096ff"],
+        ["sPlace", "text", "245,230,140,255"],
+    ]);
+    assert_eq!(json!(all), expected);
+    let get = |title: &str, what: &str| {
+        let all = mods.iter().find(|m| m["name"] == "Lamp.ini").unwrap();
+        let all = all["pages"][0]["settings"].as_array().unwrap();
+        all.iter().find(|s| s["title"] == title).unwrap()[what].clone()
+    };
+    assert_eq!(
+        get("When", "names"),
+        json!([[0, "Burns all night"], [1, "Waits for the evening"]])
+    );
+    assert!(get("Strength", "names").is_null());
+    assert_eq!(get("Flame", "words"), json!(["ON", "OFF", "RANDOM"]));
+    for (id, value) in [
+        ("Lamp:Main", "false"),
+        ("Smoke:Main", "true"),
+        ("Oil:Main", "false"),
+        ("sTown:Colors", "#01020304"),
+    ] {
+        data.run("set", &["Lamp.ini", id, value]).unwrap();
+    }
+    let new = ini
+        .replace("\nLamp=ON", "\nLamp=OFF")
+        .replace("Smoke = off", "Smoke = on")
+        .replace("Oil=Yes", "Oil=No")
+        .replacen("245,230,140,255", "1,2,3,4", 1);
+    assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), new);
+}
+
+#[test]
 fn a_setting_that_is_only_a_number_has_the_name_of_its_section() {
     let data = Data::new("sections");
     data.write(

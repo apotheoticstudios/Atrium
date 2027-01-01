@@ -6618,6 +6618,11 @@ body {
   padding: 2px;
   cursor: pointer;
 }
+/* A dark one is there too. */
+.at-mcm li input[type='color']::-webkit-color-swatch {
+  border: 1px solid var(--ink-muted);
+  border-radius: 2px;
+}
 .at-mcm li span.muted {
   white-space: pre-line;
 }
