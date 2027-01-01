@@ -358,46 +358,55 @@ impl Field {
         self
     }
 
-    /// The nearest place that is at this distance from it and where `beyond` is zero.
-    fn end_near(&self, start: Point, out: f32, beyond: &impl Fn(Point) -> f32) -> Point {
-        let mut place = start;
-        for _ in 0..4 {
-            let Some((far, way)) = self.at(place) else {
-                return start;
-            };
-            AXES.iter().for_each(|i| place[*i] -= way[*i] * (far - out));
-            let over = beyond(place);
-            let way = AXES.map(|i| {
-                let mut there = place;
-                there[i] += 0.01;
-                (beyond(there) - over) / 0.01
-            });
-            let steep = dot(way, way).max(1e-6);
-            AXES.iter()
-                .for_each(|i| place[*i] -= way[*i] * over / steep);
-        }
-        let moved = minus(place, start);
-        if dot(moved, moved).sqrt() < 0.7 * self.cell {
-            place
-        } else {
-            start
-        }
+    /// The surface at this distance from it, only where `beyond` is below zero, and then the lids that close it there.
+    /// Both end exactly on that line, so the edge is as smooth as the line is.
+    pub fn sheet(&self, out: f32, beyond: impl Fn(Point) -> f32) -> Option<[Sheet; 2]> {
+        // A lid is that much wider, or a fine line could be between the two.
+        const OVER: f32 = 0.04;
+        let far = |place| self.at(place).map_or(f32::MAX, |(far, _)| far - out);
+        let outer = self.shell(|at| self.far[at] - out)?;
+        let lids = self.shell(|at| beyond(self.place(self.spot(at))))?;
+        Some([
+            self.within(outer, |place| -beyond(place))?,
+            self.within(lids, |place| OVER - far(place))?,
+        ])
     }
 
-    /// The surface at this distance from it, only where `beyond` is below zero. It is closed there.
-    pub fn sheet(&self, out: f32, beyond: impl Fn(Point) -> f32) -> Option<Sheet> {
-        let mut far = self.far.clone();
-        for (at, far) in far.iter_mut().enumerate() {
-            let spot = self.spot(at);
-            let is_edge = AXES
-                .iter()
-                .any(|i| spot[*i] == 0 || spot[*i] + 1 == self.size[*i]);
-            *far = (*far - out).max(beyond(self.place(spot)));
-            if is_edge {
-                // So that it is closed there too.
-                *far = far.max(self.cell / 2.);
-            }
-        }
+    /// Only the part of it where `inside` is more than zero, with the ways out that the surface itself has there. So
+    /// no dark line is at the edge.
+    fn within(&self, mut sheet: Sheet, inside: impl Fn(Point) -> f32) -> Option<Sheet> {
+        let Sheet {
+            points,
+            normals,
+            triangles,
+        } = &mut sheet;
+        let mut deep: Vec<f32> = points.iter().map(|point| inside(*point)).collect();
+        split(triangles, &deep, |[one, two], share| {
+            let at = u16::try_from(points.len()).ok()?;
+            points.push(AXES.map(|i| points[one][i] + (points[two][i] - points[one][i]) * share));
+            Some(at)
+        })?;
+        deep.resize(points.len(), 0.);
+        triangles.retain(|corners| corners.iter().any(|at| deep[usize::from(*at)] > 0.));
+        let ways = points.iter().map(|point| self.at(*point));
+        normals.extend(ways.map(|found| found.map_or([0.; 3], |(_, way)| way)));
+        Some(sheet)
+    }
+
+    /// Where this is zero, closed at the edge of the box. It has no ways out yet.
+    fn shell(&self, far: impl Fn(usize) -> f32) -> Option<Sheet> {
+        let far: Vec<f32> = (0..self.far.len())
+            .map(|at| {
+                let spot = self.spot(at);
+                let mut all = AXES.iter();
+                let is_edge = all.any(|i| spot[*i] == 0 || spot[*i] + 1 == self.size[*i]);
+                if is_edge {
+                    far(at).max(self.cell / 2.)
+                } else {
+                    far(at)
+                }
+            })
+            .collect();
         let steps = self.steps();
         let mut sheet = Sheet::default();
         let mut known = vec![0u16; far.len()];
@@ -433,27 +442,7 @@ impl Field {
             }
             known[here] = u16::try_from(sheet.points.len()).ok()?;
             let place = AXES.map(|i| self.low[i] + (spot[i] as f32 + sum[i] / count) * self.cell);
-            // Where it ends, the cells would make steps.
-            let of_cell = |far: &dyn Fn(usize) -> f32| {
-                let all = (0..8).map(|corner| {
-                    let more = AXES.iter().map(|i| (corner >> i & 1) * steps[*i]);
-                    far(here + more.sum::<usize>()) < 0.
-                });
-                let inside = all.filter(|is_in| *is_in).count();
-                inside != 0 && inside != 8
-            };
-            let is_end = of_cell(&|at| self.far[at] - out)
-                && of_cell(&|at| beyond(self.place(self.spot(at))));
-            sheet.points.push(if is_end {
-                self.end_near(place, out, &beyond)
-            } else {
-                place
-            });
-            // That of the surface itself, also where it is cut off, so that no dark line is there.
-            let place = sheet.points[sheet.points.len() - 1];
-            sheet
-                .normals
-                .push(self.at(place).map_or([0.; 3], |(_, way)| way));
+            sheet.points.push(place);
             // The four cells around each edge that the surface goes through.
             for i in AXES {
                 let is_in = far[here] < 0.;
@@ -473,6 +462,40 @@ impl Field {
         }
         Some(sheet)
     }
+}
+
+/// Splits the triangles where `deep` changes its sign, so that each of them is on one side. `between` makes the point
+/// for two others, and gets how far it is from the first to the second. Both triangles at an edge get the same one.
+pub fn split(
+    triangles: &mut Vec<[u16; 3]>,
+    deep: &[f32],
+    mut between: impl FnMut([usize; 2], f32) -> Option<u16>,
+) -> Option<()> {
+    let mut known = HashMap::new();
+    for i in 0..triangles.len() {
+        let corners = triangles[i];
+        let is_in = corners.map(|at| deep[usize::from(at)] > 0.);
+        // The one that is alone on its side.
+        let Some(alone) = (0..3).find(|n| (0..3).all(|m| m == *n || is_in[m] != is_in[*n])) else {
+            continue;
+        };
+        let [a, b, c] = [0, 1, 2].map(|n| corners[(alone + n) % 3]);
+        let mut new = |to: u16| {
+            let edge = [a.min(to), a.max(to)];
+            if let Some(at) = known.get(&edge) {
+                return Some(*at);
+            }
+            let ends = edge.map(usize::from);
+            let [one, two] = ends.map(|at| deep[at]);
+            let at = between(ends, one / (one - two))?;
+            known.insert(edge, at);
+            Some(at)
+        };
+        let [to_b, to_c] = [new(b)?, new(c)?];
+        triangles[i] = [a, to_b, to_c];
+        triangles.extend([[to_b, b, c], [to_b, c, to_c]]);
+    }
+    Some(())
 }
 
 /// The same way with the length 1. Nothing if it has no way.
@@ -545,7 +568,9 @@ pub mod solids {
         for at in 0..field.far.len() {
             field.far[at] = far(field.place(field.spot(at)));
         }
-        field.sheet(0., |_| f32::MIN).unwrap()
+        let [sheet, lids] = field.sheet(0., |_| -1.).unwrap();
+        assert!(lids.triangles.is_empty());
+        sheet
     }
 
     /// From one place to another, with this much around them.
@@ -571,7 +596,8 @@ mod tests {
     fn cloth(far: impl Fn(Point) -> f32) -> Sheet {
         let mesh = mesh(far, BOX, 0.7);
         let field = Field::of(&mesh.points, &mesh.triangles, BOX, 0.8).unwrap();
-        field.into_cloth(3.5, 3.5).sheet(0., |_| f32::MIN).unwrap()
+        let [sheet, _] = field.into_cloth(3.5, 3.5).sheet(0., |_| -1.).unwrap();
+        sheet
     }
 
     /// How far the surface is from a ball around nothing, and by how many degrees it looks another way.
@@ -624,33 +650,28 @@ mod tests {
     fn what_is_cut_off_is_closed_and_ends_there() {
         let mesh = mesh(|place| ball(place, [0.; 3], 10.), BOX, 0.7);
         let field = Field::of(&mesh.points, &mesh.triangles, BOX, 0.8).unwrap();
-        let sheet = field.sheet(0.5, |[_, _, z]| z.abs() - 4.).unwrap();
-        let most = sheet.points.iter().map(|point| point[2].abs());
-        assert!((3.5..=4.5).contains(&most.fold(0., f32::max)));
-        // Its edge is a clean line, not steps as large as the cells.
+        let both = field.sheet(0.5, |[_, _, z]| z.abs() - 4.).unwrap();
         let wide = (10.5_f32 * 10.5 - 16.).sqrt();
-        let mut ends = [0_f32; 60];
-        for point in sheet
-            .points
-            .iter()
-            .filter(|point| (point[2] - 4.).abs() < 0.01)
-        {
-            let at = (point[1].atan2(point[0]).to_degrees() + 180.) as usize / 6 % 60;
-            ends[at] = ends[at].max(point[0].hypot(point[1]));
-        }
-        let off = ends
-            .map(|end| (end - wide).abs())
-            .into_iter()
-            .fold(0., f32::max);
-        assert!(off < 0.1, "{off}");
-        // Each edge belongs to two triangles.
-        let mut edges: HashMap<[u16; 2], usize> = HashMap::new();
-        for corners in &sheet.triangles {
-            for [a, b] in [[0, 1], [1, 2], [2, 0]].map(|side| side.map(|end| corners[end])) {
-                *edges.entry([a.min(b), a.max(b)]).or_default() += 1;
+        for sheet in both {
+            let mut edges: HashMap<[u16; 2], usize> = HashMap::new();
+            for corners in &sheet.triangles {
+                let all = corners.map(|at| sheet.points[usize::from(at)]);
+                assert!(all.iter().all(|point| point[2].abs() < 4.01));
+                for [a, b] in [[0, 1], [1, 2], [2, 0]].map(|side| side.map(|end| corners[end])) {
+                    *edges.entry([a.min(b), a.max(b)]).or_default() += 1;
+                }
+            }
+            // Where one of them ends, the other one does too: on a clean line, without steps as large as the cells.
+            let free = edges.iter().filter(|(_, count)| **count == 1);
+            let free: Vec<Point> = free
+                .flat_map(|(ends, _)| ends.map(|at| sheet.points[usize::from(at)]))
+                .collect();
+            assert!(free.len() > 200);
+            for [x, y, z] in free {
+                let off = [(z.abs() - 4.).abs(), (x.hypot(y) - wide).abs()];
+                assert!(off[0] < 0.01 && off[1] < 0.12, "{off:?}");
             }
         }
-        assert!(edges.values().all(|count| count % 2 == 0));
     }
 
     #[test]

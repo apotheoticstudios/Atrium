@@ -3,7 +3,7 @@
 //! A `Figure` is the only thing of a body that goes to a window. Its fields are private, so nobody can make one that
 //! is not covered: at the chest of women and at the hips of everybody, the mesh itself is taken out, and a cloth that
 //! is made new from the outline takes its place. If a body is not as this expects it, there is no figure at all.
-use crate::cloth::{Field, Point, Sheet, dot, ends, loops, minus, straight};
+use crate::cloth::{Field, Point, Sheet, dot, ends, loops, minus, split, straight};
 use crate::form::Parts;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -38,7 +38,17 @@ struct Place {
 impl Place {
     /// Below zero inside of it, and then how far it is to its edge.
     fn beyond(&self, [x, _, z]: Point) -> f32 {
-        let out = ((x.abs() - 40. * self.h) * self.rise).clamp(0., 80. * self.h);
+        // Straight up from 40 on until it is 80 higher, but without a corner at both ends. It is never above that.
+        let round = 40. * self.h;
+        let up = |from: f32| {
+            let out = (x.abs() - from).max(0.);
+            (out.min(round).powi(2) / round / 2. + (out - round).max(0.)) * self.rise
+        };
+        let out = if self.rise > 0. {
+            up(40. * self.h) - up((40. + 80. / self.rise) * self.h)
+        } else {
+            0.
+        };
         (z - self.high).max((self.low + out - z) / (1. + self.rise * self.rise).sqrt())
     }
 
@@ -61,6 +71,8 @@ impl Place {
 
 /// How far the mesh goes on below the edge of the cloth, so that there is no gap.
 const BELOW: f32 = 10.;
+/// How far beside the edge the mesh begins to come nearer to the cloth.
+const BESIDE: f32 = 24.;
 /// How far the cloth is from the body.
 const OUT: f32 = 0.45;
 
@@ -93,7 +105,10 @@ impl Figure {
 
         let mut now = now.to_vec();
         let mut is_gone = vec![false; now.len()];
+        // The light of the body itself, before anything of it goes below the cloth.
+        let mut ways = normals(&now, &triangles);
         let mut sheets = Vec::new();
+        let mut own = Vec::new();
 
         let hips = hips(points, &trunk, h)?;
         // Some bodies come with underwear and have nothing below it. Their outline is not known there.
@@ -112,10 +127,17 @@ impl Figure {
         let core: Vec<usize> = all().filter(core).collect();
         let hips = Place { ..hips }.around(core.iter().map(|at| now[*at]), 100.)?;
         let field = wrapped(&now, &trunk, &hips, [26., 42.], 1.)?;
-        cut(&mut triangles, &mut now, &mut is_arm, &mut is_gone, &hips)?;
-        lay_below(&mut now, &is_arm, &field, &hips);
+        cut(
+            &mut triangles,
+            &mut now,
+            &mut ways,
+            &mut is_arm,
+            &mut is_gone,
+            &hips,
+        )?;
+        lay_below(&mut now, &ways, &is_arm, &field, &hips, &mut own);
         core.iter().for_each(|at| is_gone[*at] = true);
-        sheets.push(cloth(&field, &hips)?);
+        sheets.extend(cloth(&field, &hips)?);
 
         let trunk = without_arms(&triangles, &is_arm);
         let chest = chest(points, &is_arm, h, is_woman)?;
@@ -123,12 +145,18 @@ impl Figure {
         let core: Vec<usize> = all().filter(core).collect();
         let chest = Place { ..chest }.around(core.iter().map(|at| now[*at]), 200.)?;
         let field = wrapped(&now, &trunk, &chest, [26., 32.], 0.8)?;
-        let mut own = vec![None; now.len()];
         if is_woman {
-            cut(&mut triangles, &mut now, &mut is_arm, &mut is_gone, &chest)?;
-            lay_below(&mut now, &is_arm, &field, &chest);
+            cut(
+                &mut triangles,
+                &mut now,
+                &mut ways,
+                &mut is_arm,
+                &mut is_gone,
+                &chest,
+            )?;
+            lay_below(&mut now, &ways, &is_arm, &field, &chest, &mut own);
             core.iter().for_each(|at| is_gone[*at] = true);
-            sheets.push(cloth(&field, &chest)?);
+            sheets.extend(cloth(&field, &chest)?);
         } else {
             // The mesh stays, and lies down on the cloth, softly at its edges.
             for at in all().filter(|at| !is_gone[*at]) {
@@ -165,8 +193,7 @@ impl Figure {
         let mut normals = normals(&now, &skin);
         for (normal, own) in normals.iter_mut().zip(own) {
             if let Some((way, share)) = own {
-                let mesh = straight(*normal);
-                *normal = straight(AXES.map(|i| mesh[i] + (way[i] - mesh[i]) * share));
+                *normal = straight(between(straight(*normal), way, share));
             }
         }
         // What has no part there is closed, as with a plain dummy.
@@ -604,7 +631,7 @@ fn hips(points: &[Point], trunk: &[[u16; 3]], h: f32) -> Option<Place> {
     let is_known = (420..650).contains(&together) && together - between < 80;
     is_known.then(|| Place {
         low: (between - 36) as f32 * h,
-        high: 645. * h,
+        high: 666. * h,
         rise: 0.6,
         h,
     })
@@ -661,69 +688,96 @@ fn wrapped(
 }
 
 /// Takes the mesh out there. It splits the triangles at the line, since large ones would leave a gap at the edge of
-/// the cloth.
+/// the cloth, and at the edge itself, so that the mesh can lie down below it.
 fn cut(
     triangles: &mut Vec<[u16; 3]>,
     now: &mut Vec<Point>,
+    ways: &mut Vec<Point>,
     is_arm: &mut Vec<bool>,
     is_gone: &mut Vec<bool>,
     place: &Place,
 ) -> Option<()> {
-    let deep = now.iter().zip(&*is_arm).map(|(point, is_arm)| {
-        let inside = -place.beyond(*point) / place.h - BELOW;
-        if *is_arm { inside.min(-1.) } else { inside }
-    });
-    let deep: Vec<f32> = deep.collect();
-    let mut known = HashMap::new();
-    for i in 0..triangles.len() {
-        let corners = triangles[i];
-        let is_in = corners.map(|at| deep[usize::from(at)] > 0.);
-        // The one that is alone on its side.
-        let Some(alone) = (0..3).find(|n| (0..3).all(|m| m == *n || is_in[m] != is_in[*n])) else {
-            continue;
-        };
-        let [a, b, c] = [0, 1, 2].map(|n| corners[(alone + n) % 3]);
-        let mut between = |to: u16| {
-            // The same for both triangles at this edge.
-            let edge = [a.min(to), a.max(to)];
-            if let Some(at) = known.get(&edge) {
-                return Some(*at);
+    for below in [0., BELOW] {
+        let deep = now.iter().zip(&*is_arm).map(|(point, is_arm)| {
+            let inside = -place.beyond(*point) / place.h - below;
+            // An arm is beside the cloth and stays, whatever its height.
+            if *is_arm && below > 0. {
+                inside.min(-1.)
+            } else {
+                inside
             }
+        });
+        let deep: Vec<f32> = deep.collect();
+        split(triangles, &deep, |[one, two], share| {
             let at = u16::try_from(now.len()).ok()?;
-            let [one, two] = edge.map(usize::from);
-            let share = deep[one] / (deep[one] - deep[two]);
-            now.push(AXES.map(|i| now[one][i] + (now[two][i] - now[one][i]) * share));
-            is_arm.push(false);
+            now.push(between(now[one], now[two], share));
+            ways.push(straight(between(ways[one], ways[two], share)));
+            is_arm.push(is_arm[one] && is_arm[two]);
             is_gone.push(is_gone[one] || is_gone[two]);
-            known.insert(edge, at);
             Some(at)
-        };
-        let [to_b, to_c] = [between(b)?, between(c)?];
-        triangles[i] = [a, to_b, to_c];
-        triangles.extend([[to_b, b, c], [to_b, c, to_c]]);
-    }
-    // The new points are on the line, also beside an arm, and stay.
-    for (is_gone, deep) in is_gone.iter_mut().zip(deep) {
-        *is_gone |= deep > 0.;
+        })?;
+        if below > 0. {
+            // The new points are on the line, also beside an arm, and stay.
+            for (is_gone, deep) in is_gone.iter_mut().zip(deep) {
+                *is_gone |= deep > 0.;
+            }
+        }
     }
     Some(())
 }
 
 /// Only its outer side: what is hollow inside of the body would give it another one.
-fn cloth(field: &Field, place: &Place) -> Option<Sheet> {
-    let mut sheet = field.sheet(OUT, |point| place.beyond(point))?;
+fn cloth(field: &Field, place: &Place) -> Option<[Sheet; 2]> {
+    let [mut sheet, lids] = field.sheet(OUT, |point| place.beyond(point))?;
     sheet.triangles = without_small(&sheet.points, sheet.triangles, 0.5);
-    (!sheet.triangles.is_empty()).then_some(sheet)
+    (!sheet.triangles.is_empty()).then_some([sheet, lids])
 }
 
-/// What is left of the mesh below the edge goes under the cloth.
-fn lay_below(now: &mut [Point], is_arm: &[bool], field: &Field, place: &Place) {
-    for (point, _) in now.iter_mut().zip(is_arm).filter(|(_, is_arm)| !**is_arm) {
-        if place.beyond(*point) < 0.
-            && let Some((far, way)) = field.at(*point)
-        {
-            let over = (far + 0.2).max(0.);
-            AXES.iter().for_each(|i| point[*i] -= way[*i] * over);
+/// The place that is this share of the way from one to the other.
+fn between(from: Point, to: Point, share: f32) -> Point {
+    AXES.map(|i| from[i] + (to[i] - from[i]) * share)
+}
+
+/// From 0 to 1, beginning and ending softly.
+fn soft(share: f32) -> f32 {
+    share * share * (3. - 2. * share)
+}
+
+/// What is left of the mesh at the edge goes under the cloth, and beside it the mesh comes nearer bit by bit, so that
+/// there is no step. `own` gets the way out there, which goes over from that of the body, `ways`, to that of the cloth.
+fn lay_below(
+    now: &mut [Point],
+    ways: &[Point],
+    is_arm: &[bool],
+    field: &Field,
+    place: &Place,
+    own: &mut Vec<Option<(Point, f32)>>,
+) {
+    let beside = BESIDE * place.h;
+    let arms = now.iter().zip(is_arm).filter(|(_, is_arm)| **is_arm);
+    let arms = arms.map(|(point, _)| *point);
+    let arms: Vec<Point> = arms.filter(|point| place.beyond(*point) < beside).collect();
+    own.resize(now.len(), None);
+    for (at, point) in now.iter_mut().enumerate().filter(|(at, _)| !is_arm[*at]) {
+        let beyond = place.beyond(*point);
+        let share = soft((1. - beyond / beside).clamp(0., 1.));
+        if let Some((far, way)) = field.at(*point).filter(|_| share > 0.) {
+            let over = far + 0.2;
+            // What is deep below the cloth stays there, as what a body has inside. Between the legs that begins sooner,
+            // since the cloth goes from one to the other.
+            let is_leg = place.rise > 0. && point[2] < f32::midpoint(place.low, place.high);
+            let deep = if is_leg { 1.2 } else { 4. };
+            let near = (over + deep) / (deep - 0.4);
+            // An arm stays too, so what is beside it only goes below the cloth.
+            let arm = arms.iter().map(|arm| length(minus(*arm, *point)));
+            let free = arm.fold(f32::MAX, f32::min) / 4.;
+            let share = share * near.clamp(0., 1.) * soft(free.clamp(0., 1.));
+            let is_below = beyond < 0. && over > 0.;
+            let moves = if is_below { 1. } else { share };
+            AXES.iter()
+                .for_each(|i| point[*i] -= way[*i] * over * moves);
+            let body = own[at].map_or(ways[at], |(way, _)| way);
+            own[at] = Some((straight(between(body, way, share)), 1.));
         }
     }
 }
@@ -1043,6 +1097,28 @@ mod tests {
     }
 
     #[test]
+    fn the_edge_at_the_legs_is_one_curve_and_never_high() {
+        let place = Place {
+            low: 50.,
+            high: 70.,
+            rise: 0.6,
+            h: 0.11,
+        };
+        let edge = |x: f32| {
+            let below = place.beyond([x, 0., 50.]) * (1. + 0.6_f32 * 0.6).sqrt();
+            below + 50.
+        };
+        let at = |n: i16| f32::from(n) / 10.;
+        for x in (-250..250).map(at) {
+            let straight = 50. + ((x.abs() - 4.4) * 0.6).clamp(0., 8.8);
+            assert!((50. ..=straight + 1e-3).contains(&edge(x)), "{x}");
+            let bend = edge(x - 0.1) + edge(x + 0.1) - 2. * edge(x);
+            assert!(bend.abs() < 0.003, "{x} {bend}");
+        }
+        assert!(edge(25.) > 58.7);
+    }
+
+    #[test]
     fn large_triangles_end_where_the_cloth_covers_them() {
         let place = Place {
             low: 50.,
@@ -1054,7 +1130,16 @@ mod tests {
         let mut now = vec![[0., 0., 30.], [10., 0., 30.], [10., 0., 60.], [0., 0., 60.]];
         let mut triangles = vec![[0, 1, 2], [0, 2, 3]];
         let (mut is_arm, mut is_gone) = (vec![false; 4], vec![false; 4]);
-        cut(&mut triangles, &mut now, &mut is_arm, &mut is_gone, &place).unwrap();
+        let mut ways = vec![[0., 1., 0.]; 4];
+        cut(
+            &mut triangles,
+            &mut now,
+            &mut ways,
+            &mut is_arm,
+            &mut is_gone,
+            &place,
+        )
+        .unwrap();
         let low = |corners: &&[u16; 3]| corners.iter().all(|at| now[usize::from(*at)][2] < 51.01);
         let high = |corners: &&[u16; 3]| corners.iter().all(|at| now[usize::from(*at)][2] > 50.99);
         let size = |all: Vec<&[u16; 3]>| -> f32 {
