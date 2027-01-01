@@ -161,12 +161,15 @@ fn a_look_named_after_somebody_is_theirs() {
     let animal = [race_data(false, 1.0), text("FULL", "Dog")];
     let game = game.record("RACE", 0x931, "DogRace", &animal);
     let game = npc(game, 0xA27, "Dog", WOMAN | UNIQUE, 0x931, &named("Meeko"));
+    let game = npc(game, 0xA28, "Ghost", WOMAN | UNIQUE, NORD, &named("  "));
+    let game = npc(game, 0xA29, "Riddle", WOMAN | UNIQUE, NORD, &named("?!"));
     let setup = Setup::new(
         "a_look_named_after_somebody",
         &[("Skyrim.esm", game.bytes())],
     );
     for name in [
         "CBBE Rosa SSE",
+        "CBBE 3BA",
         "Mira Body",
         "Lilmothiit Curvy",
         "Lucy",
@@ -211,8 +214,13 @@ fn a_look_named_after_somebody_is_theirs() {
     // The race of a mod in the name of a tattoo only says what it shows.
     assert_eq!(gets(&plan, "Anna Stone").2.len(), 1);
     // Two people have this name, so it is for everyone, and nobody knows that a child has the other.
-    let others = "one of Slim, Strong, Lucy, Meeko Body, Mira Body";
+    let others = "one of Slim, Strong, CBBE 3BA, Lucy, Meeko Body and 1 more";
     assert_eq!(shape("Anna Stone"), others);
+    // "CBBE 3BA" says nothing about a person, and no more do these names.
+    for name in ["Ghost", "?!"] {
+        let by = gets(&plan, name).1;
+        assert_eq!(by, "by chance, from General", "{name}");
+    }
     assert!(!list(&setup).contains("npc\tA25\t"));
 }
 

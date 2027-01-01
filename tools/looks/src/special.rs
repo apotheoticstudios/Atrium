@@ -126,11 +126,12 @@ impl Special {
             if let Some(race) = npc.race.and_then(|id| game.race(id)) {
                 all.add_race(&race.name, &race.editor_id);
             }
-            if npc.unique && !npc.name.is_empty() {
+            // Without a word in their name, all that has none would be made for them.
+            let words = words(&npc.name).join(" ");
+            if npc.unique && !words.is_empty() {
                 let ids = records.get(&npc.id).cloned();
                 let ids = ids.unwrap_or_else(|| vec![npc.id]).into_iter();
                 let new = || (npc.name.clone(), Vec::new());
-                let words = words(&npc.name).join(" ");
                 let (_, known) = all.people.entry(words).or_insert_with(new);
                 for id in ids.map(|id| game.text_id(id)) {
                     if !known.contains(&id) {
@@ -158,7 +159,7 @@ impl Special {
     }
 
     fn add_race(&mut self, name: &str, editor_id: &str) {
-        let key = name.to_lowercase();
+        let key = name.trim().to_lowercase();
         let is_of_game = |(_, words, id): &Group| lists(words, &key) || editor_id.starts_with(id);
         if key.len() < 4 || key == "elder" || RACES.iter().any(is_of_game) {
             return;

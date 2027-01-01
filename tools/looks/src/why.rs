@@ -54,7 +54,7 @@ impl Known<'_> {
     pub fn person(&self, look: &Look) -> PersonGets {
         let npc = look.npc;
         let known = [&npc.name, &npc.editor_id];
-        let known = known.into_iter().find(|name| !name.is_empty());
+        let known = known.into_iter().find(|name| !name.trim().is_empty());
         let (found, from) = &look.shape;
         let sex = sex(self.game, npc);
         let of_sex = &self.shapes[usize::from(sex == Some(Sex::Male))];
