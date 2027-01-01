@@ -43,7 +43,12 @@ pub fn built(wide: f32) -> Vec<u8> {
 /// Not a body either, only a box for its trunk, its legs and its arms. They are 20 high together, and the cube
 /// is the upper end. The first points are the lower end of the trunk, so `wider` makes wider hips.
 pub fn body() -> Vec<u8> {
-    let mut all = vec![[[-1., 1.], [-1., 1.], [51.25, 61.]]];
+    body_of(1.)
+}
+
+/// The same with a trunk that goes this far to both sides.
+pub fn body_of(wide: f32) -> Vec<u8> {
+    let mut all = vec![[[-wide, wide], [-1., 1.], [51.25, 61.]]];
     for [from, to] in [[0.3, 1.3], [-1.3, -0.3]] {
         all.push([[from, to], [-0.6, 1.], [41., 51.25]]);
     }

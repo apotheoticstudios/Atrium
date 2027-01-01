@@ -342,20 +342,82 @@ impl Field {
         self
     }
 
-    /// Goes straight over each gap that is narrower than twice `gap`, then takes off everything that is thinner than
-    /// twice `small`. That leaves a low hill where it was, so at the end all short waves go, and the long ones stay.
-    pub fn into_cloth(mut self, gap: f32, small: f32) -> Self {
-        for by in [-gap, small] {
-            self.shift(by);
-            self.spread(|_| None);
-            self.shift(-by);
-        }
-        self.far = self.soft(small);
-        let twice = self.soft(small);
-        for (far, twice) in self.far.iter_mut().zip(twice) {
-            *far = 2. * *far - twice;
-        }
+    /// Goes over each gap that is narrower than twice `gap`, and takes off everything that is thinner than twice
+    /// `small`. Then it goes straight over what is hollow where `is_tight` says so for a height. Nothing that is not
+    /// much longer than `wide` is left, and the rest stays as it is, or the cloth would not have the shape of the body.
+    pub fn into_cloth(
+        mut self,
+        [gap, small, wide]: [f32; 3],
+        is_tight: impl Fn(f32) -> bool,
+    ) -> Self {
+        self.move_out(-gap);
+        self.move_out(small);
+        // A low hill is left where something small was. It has to go before this makes a long one of two of them.
+        self.smooth(wide);
+        self.tighten(is_tight);
+        self.move_out(-gap);
+        self.smooth(wide);
         self
+    }
+
+    /// Takes off the short waves.
+    fn smooth(&mut self, wide: f32) {
+        self.spread(|_| None);
+        // Each turn puts back half of what the one before took from a long wave, and nearly nothing of a short one.
+        let own = self.far.clone();
+        let mut all = vec![0.; own.len()];
+        for _ in 0..4 {
+            self.far = own.iter().zip(&all).map(|(own, all)| own - all).collect();
+            let more = self.soft(wide);
+            all.iter_mut()
+                .zip(more)
+                .for_each(|(all, more)| *all += more);
+        }
+        self.far = all;
+    }
+
+    /// Moves the surface in by this much and out again, or the other way if it is below zero.
+    fn move_out(&mut self, by: f32) {
+        self.shift(by);
+        self.spread(|_| None);
+        self.shift(-by);
+    }
+
+    /// At these heights, what is between two places of the body belongs to it, as below a band that goes around it.
+    fn tighten(&mut self, is_tight: impl Fn(f32) -> bool) {
+        let [wide, long, high] = self.size;
+        for z in 0..high {
+            if !is_tight(self.low[2] + z as f32 * self.cell) {
+                continue;
+            }
+            let first = z * wide * long;
+            let mut edge = Vec::new();
+            for at in first..first + wide * long {
+                let [x, y, _] = self.spot(at);
+                for (i, step, is_last) in [(0, 1, x + 1 == wide), (1, wide, y + 1 == long)] {
+                    let own = self.far[at];
+                    if !is_last && (own < 0.) != (self.far[at + step] < 0.) {
+                        let mut place = [x as f32, y as f32];
+                        place[i] += own / (own - self.far[at + step]);
+                        edge.push(place);
+                    }
+                }
+            }
+            let edge = hull(edge);
+            if edge.len() < 3 {
+                continue;
+            }
+            for at in first..first + wide * long {
+                let [x, y, _] = self.spot(at);
+                let sides = (0..edge.len()).map(|n| {
+                    let ([ax, ay], [bx, by]) = (edge[n], edge[(n + 1) % edge.len()]);
+                    let (to_x, to_y) = (bx - ax, by - ay);
+                    ((x as f32 - ax) * to_y - (y as f32 - ay) * to_x) / to_x.hypot(to_y)
+                });
+                let far = sides.fold(f32::MIN, f32::max) * self.cell;
+                self.far[at] = self.far[at].min(far);
+            }
+        }
     }
 
     /// The surface at this distance from it, only where `beyond` is below zero, and then the lids that close it there.
@@ -498,6 +560,26 @@ pub fn split(
     Some(())
 }
 
+/// The corners around all of these, without those that are inside or on a side.
+fn hull(mut all: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    all.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let mut edge: Vec<[f32; 2]> = Vec::new();
+    for _ in 0..2 {
+        let first = edge.len();
+        for place in &all {
+            while let [.., a, b] = edge[first..]
+                && (b[0] - a[0]) * (place[1] - a[1]) <= (b[1] - a[1]) * (place[0] - a[0])
+            {
+                edge.pop();
+            }
+            edge.push(*place);
+        }
+        edge.pop();
+        all.reverse();
+    }
+    edge
+}
+
 /// The same way with the length 1. Nothing if it has no way.
 pub fn straight(way: Point) -> Point {
     let length = dot(way, way).sqrt();
@@ -596,7 +678,10 @@ mod tests {
     fn cloth(far: impl Fn(Point) -> f32) -> Sheet {
         let mesh = mesh(far, BOX, 0.7);
         let field = Field::of(&mesh.points, &mesh.triangles, BOX, 0.8).unwrap();
-        let [sheet, _] = field.into_cloth(3.5, 3.5).sheet(0., |_| -1.).unwrap();
+        let [sheet, _] = field
+            .into_cloth([3.5, 3.5, 2.5], |_| true)
+            .sheet(0., |_| -1.)
+            .unwrap();
         sheet
     }
 
@@ -619,7 +704,7 @@ mod tests {
         let sheet = cloth(|place| ball(place, middle, 10.));
         assert!(sheet.points.len() > 1000);
         let [far, turned] = beside(&sheet, middle, 10.);
-        assert!(far < 0.25 && turned < 4., "{far} {turned}");
+        assert!(far < 0.25 && turned < 5., "{far} {turned}");
         // Each triangle looks out too.
         for corners in &sheet.triangles {
             let [a, b, c] = corners.map(|at| sheet.points[usize::from(at)]);
@@ -642,8 +727,9 @@ mod tests {
             more.max(-hole)
         };
         assert!(with([0., 11.9, 0.]) < 0. && with([0., -9., 0.]) > 0.);
+        // Only a low and soft hill is left of what was 2.1 high.
         let [far, turned] = beside(&cloth(with), [0.; 3], 10.);
-        assert!(far < 0.3 && turned < 6., "{far} {turned}");
+        assert!(far < 0.5 && turned < 12., "{far} {turned}");
     }
 
     #[test]

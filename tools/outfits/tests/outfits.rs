@@ -1945,7 +1945,7 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
     };
     let sizes = || about("sizes");
     // Without a preset, the cube is half as wide again below.
-    let expected = "\"Both\":46,\"Heavy\":23,\"Less\":-23,\"Narrow\":-23,\"Plain\":0,\"Turned\":46";
+    let expected = "\"Both\":46,\"Heavy\":46,\"Less\":-23,\"Narrow\":-23,\"Plain\":0,\"Turned\":46";
     let found = sizes();
     let mut found: Vec<_> = found.split(',').collect();
     found.sort_unstable();
@@ -1953,9 +1953,10 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
     // No figure can be made of a few boxes, so the window draws a plain dummy from these outlines. A cube has no limbs,
     // so it has none.
     let names = ["Plain", "Both", "Narrow", "Damaged", "Other", "Cut"];
-    let shown = || {
+    let shown = |names: &[&str]| {
         let list = data.0.join("shapes.txt");
-        fs::write(&list, names.map(|name| format!("3BA\t{name}\n")).concat()).unwrap();
+        let names: String = names.iter().map(|name| format!("3BA\t{name}\n")).collect();
+        fs::write(&list, names).unwrap();
         let [pictures, models] = ["figures", "figure"].map(|what| {
             let output = data.output();
             let files = [&output, &list].map(|file| file.to_str().unwrap());
@@ -1966,15 +1967,20 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
         assert_eq!(pictures, models);
         pictures
     };
-    assert_eq!(shown(), "[{},{},{},{},{},{}]");
+    assert_eq!(shown(&names), "[{},{},{},{},{},{}]");
     let limbs = cube::body();
     let body = mesh::Mesh {
         surface: &limbs,
         ..mesh::BODY
     };
     fs::write(shapes.join("Body.nif"), body.bytes()).unwrap();
-    let shown = shown();
-    let forms: Vec<_> = shown.split("{\"form\":").collect();
+    let drawn = shown(&names);
+    // Only somebody heavy has all of this one, and without a weight that is who it shows.
+    let weights = ["Heavy", "Heavy\t100", "Heavy\t50", "Heavy\t0", "Plain"];
+    let [usual, heavy, middle, slim, plain] = weights.map(|name| shown(&[name]));
+    assert_eq!([&usual, &slim], [&heavy, &plain]);
+    assert!(middle != slim && middle != heavy);
+    let forms: Vec<_> = drawn.split("{\"form\":").collect();
     // How high the first and the last ring of the trunk are, their middle, and how far they go to the right.
     let trunk = |at: usize| {
         let form = forms[at + 1].strip_prefix("[[[").unwrap();
@@ -1987,8 +1993,8 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
     assert_eq!(trunk(1), ["975,0,0,54", "525,0,0,123"]);
     assert_eq!(trunk(2), ["975,0,0,50", "525,0,0,50"]);
     assert!(
-        forms.len() == 4 && shown.ends_with("},{},{},{}]"),
-        "{shown}"
+        forms.len() == 4 && drawn.ends_with("},{},{},{}]"),
+        "{drawn}"
     );
     fs::write(shapes.join("Body.nif"), nif.bytes()).unwrap();
 
@@ -1996,7 +2002,7 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
     let men = [preset("Heavy", "HIMBO", &[("Belly", "both", 100.0)])];
     let men = format!("<SliderPresets>{}</SliderPresets>", men.concat());
     data.body_slide("SliderPresets/a men.xml", &men);
-    assert!(sizes().contains("\"Heavy\":23"));
+    assert!(sizes().contains("\"Heavy\":46"));
     // A damaged file is no fault. It is only a hint.
     fs::write(shapes.join("Body.osd"), &sliders(&all)[..40]).unwrap();
     assert_eq!(sizes(), "");

@@ -88,10 +88,10 @@ impl Setup {
     }
 
     /// What a page gets for these shapes of women: `figures` for pictures, `figure` to turn one.
-    fn shown(&self, what: &str, names: &[&str]) -> Value {
+    fn shown(&self, what: &str, names: &[&str], weight: Option<u8>) -> Value {
         let asks = names.iter().map(|name| {
             let file = format!("CalienteTools/BodySlide/SliderPresets/{name}.xml");
-            json!({ "name": name, "sex": "female", "file": file })
+            json!({ "name": name, "sex": "female", "file": file, "weight": weight })
         });
         self.write(
             "../asks.json",
@@ -337,12 +337,14 @@ fn a_shape_says_how_much_larger_it_is() {
 
     // No figure can be made of a few boxes, so a page draws a plain dummy from the outlines of the trunk, a leg and an
     // arm. A cube has no limbs.
-    let form = |name: &str| {
-        let [pictures, models] = ["figures", "figure"].map(|what| setup.shown(what, &[name]));
+    let weighing = |name: &str, weight| {
+        let both = ["figures", "figure"];
+        let [pictures, models] = both.map(|what| setup.shown(what, &[name], weight));
         assert_eq!(pictures, models);
         assert_eq!(pictures[0]["picture"], Value::Null);
         pictures[0]["form"].clone()
     };
+    let form = |name: &str| weighing(name, None);
     assert_eq!(form("Wider"), Value::Null);
     let limbs = cube::body();
     let body = Mesh {
@@ -369,6 +371,36 @@ fn a_shape_says_how_much_larger_it_is() {
     // Nothing in it is for this body.
     assert_eq!(form("Elbow"), Value::Null);
     assert_eq!(form("Gone"), Value::Null);
+
+    // Without a weight it is somebody heavy. The others are between the two meshes of the body, with their own share
+    // of each slider.
+    let slim = cube::body_of(0.8);
+    let slim = Mesh {
+        surface: &slim,
+        ..BODY
+    };
+    setup.write(&format!("{folder}/femalebody_0.nif"), &slim.bytes());
+    for (weight, upper, lower) in [
+        (None, 49, 35),
+        (Some(100), 49, 35),
+        (Some(50), 44, 35),
+        (Some(0), 40, 35),
+    ] {
+        let narrow = weighing("Narrow", weight);
+        let wide = [0, 18].map(|ring| of(&narrow, ring)[3]);
+        assert_eq!(wide, [upper, lower], "{weight:?}");
+    }
+    // A shape that is in the installed body already does not come on top.
+    let built = cube::body_of(1.5);
+    let built = Mesh {
+        surface: &built,
+        ..BODY
+    };
+    setup.write(&format!("{folder}/femalebody_1.nif"), &built.bytes());
+    assert_ne!(form("Wider"), wider);
+    let start = "CalienteTools/BodySlide/ShapeData/CBBE/body.nif";
+    setup.write(start, &body.bytes());
+    assert_eq!([form("Same"), form("Wider")], [same, wider]);
 
     setup.write(&tri, &cube::wider(BODY.shape)[..60]);
     assert_eq!(sizes(), named([None; 6]));

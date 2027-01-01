@@ -45,16 +45,16 @@ impl Slider {
         }
     }
 
-    /// How much of it there is, between somebody slim and somebody heavy.
-    fn share(&self, values: [f32; 2]) -> f32 {
-        let share = f32::midpoint(values[0], values[1]) / 100.;
+    /// How much of it there is with this value.
+    fn share(&self, value: f32) -> f32 {
+        let share = value / 100.;
         if self.turned { 1. - share } else { share }
     }
 
     /// How much of it a slim body has, or a heavy one if `heavy` is 1.
     pub fn on(&self, heavy: usize, values: Option<&Values>) -> f32 {
         let own = values.and_then(|values| values[heavy]);
-        self.share([own.unwrap_or(self.start[heavy]); 2])
+        self.share(own.unwrap_or(self.start[heavy]))
     }
 
     pub fn shift<const N: usize>(&self, points: &mut [[f32; N]], share: f32) {
@@ -66,10 +66,21 @@ impl Slider {
     }
 }
 
+/// The body, or its hands or feet.
 struct Body {
-    /// As it is without a preset.
+    /// As it is for somebody heavy without a preset.
     surface: Surface,
     sliders: Sliders,
+}
+
+/// A preset on the body.
+struct Worn<'a> {
+    /// As somebody asked for it.
+    name: &'a str,
+    values: HashMap<String, Values>,
+    /// From 0 to 1.
+    weight: f32,
+    points: Vec<Point>,
 }
 
 /// What a preset does to the body.
@@ -97,15 +108,17 @@ pub fn sizes(project: &Project, build: &Build) -> io::Result<Vec<Size>> {
         return Ok(Vec::new());
     };
     let names = build.presets.iter().map(|(name, _)| name.as_str());
-    let all = body.moved(project, names)?.into_iter();
-    let sizes = all.map(|(name, points)| Size {
-        name: name.to_owned(),
-        more: body.more(&points).round() as i32,
+    let all = body.wearing(project, names)?.into_iter();
+    let sizes = all.map(|worn| Size {
+        name: worn.name.to_owned(),
+        more: body.more(&worn.points).round() as i32,
     });
     Ok(sizes.collect())
 }
 
-/// What the presets with these `names` look like, each with its name. `read` gives a file that is installed.
+/// What the presets with these `names` look like, each with its name. After a tab, a name can have a weight from 0 to
+/// 100, as people have it in the game. Without one it is somebody heavy, as BodySlide shows it. `read` gives a file
+/// that is installed.
 pub fn shown<'a>(
     project: &Project,
     build: &Build,
@@ -117,30 +130,44 @@ pub fn shown<'a>(
     let Some(body) = body.flatten() else {
         return Ok(Vec::new());
     };
-    fn points_of(surface: &Surface) -> figure::Mesh<'_> {
-        figure::Mesh {
-            points: &surface.points,
-            triangles: &surface.triangles,
-        }
-    }
     let is_woman = build.body.sex == Sex::Female;
-    // shortcut: their own sliders do not move them here. They do little, and the seams stay closed.
-    let parts = mesh::parts_of(is_woman).into_iter();
-    let parts: Vec<_> = parts
-        .filter_map(|file| mesh::surface(&read(&file)?))
-        .collect();
-    let parts: Vec<_> = parts.iter().map(points_of).collect();
-    let all = body.moved(project, names.iter().copied())?;
-    let shown = in_parallel(&all, |(_, points)| {
-        let figure = Figure::of(points_of(&body.surface), points, &parts, is_woman);
-        let form = || Cuts::of(&body.surface.points, &body.surface.triangles)?.form(points);
+    let parts = mesh::parts_of(is_woman).into_iter().map(|file| {
+        let is_it = |set: &&Set| file.strip_suffix("_1.nif") == Some(&set.key());
+        let own = build.sets.iter().find(is_it);
+        let own = own.map(|set| Body::read(project, set)).transpose()?;
+        // What is not built stays as it is installed.
+        let installed = || {
+            Some(Body {
+                surface: mesh::surface(&read(&file)?)?,
+                sliders: Sliders::new(),
+            })
+        };
+        Ok(own.flatten().or_else(installed))
+    });
+    let parts: Vec<_> = parts.collect::<io::Result<_>>()?;
+    let all = body.wearing(project, names.iter().copied())?;
+    let shown = in_parallel(&all, |worn| {
+        let parts = parts.iter().flatten();
+        let parts = parts.map(|part| (part.with(&worn.values, worn.weight), part));
+        let parts: Vec<_> = parts.collect();
+        let parts = parts.iter().map(|(points, part)| figure::Mesh {
+            points,
+            triangles: &part.surface.triangles,
+        });
+        let parts: Vec<_> = parts.collect();
+        let own = figure::Mesh {
+            points: &body.surface.points,
+            triangles: &body.surface.triangles,
+        };
+        let figure = Figure::of(own, &worn.points, &parts, is_woman);
+        let form = || Cuts::of(&body.surface.points, &body.surface.triangles)?.form(&worn.points);
         figure
             .map(Shown::Figure)
             .or_else(|| form().map(Shown::Form))
     });
     let all = all.iter().zip(shown);
     Ok(all
-        .filter_map(|((name, _), shown)| Some((*name, shown?)))
+        .filter_map(|(worn, shown)| Some((worn.name, shown?)))
         .collect())
 }
 
@@ -202,27 +229,42 @@ impl Body {
             return Ok(None);
         };
         for (_, slider) in &sliders {
-            slider.shift(&mut surface.points, slider.share(slider.start));
+            slider.shift(&mut surface.points, slider.on(1, None));
         }
         Ok(Some(Self { surface, sliders }))
     }
 
-    /// The points of the body with each of these presets that is for it.
-    fn moved<'a>(
+    /// Each of these presets that is for it.
+    fn wearing<'a>(
         &self,
         project: &Project,
         names: impl Iterator<Item = &'a str>,
-    ) -> io::Result<Vec<(&'a str, Vec<Point>)>> {
+    ) -> io::Result<Vec<Worn<'a>>> {
         let (mut files, mut all) = (HashMap::new(), Vec::new());
         for name in names {
+            let (own, weight) = name.split_once('\t').unwrap_or((name, ""));
+            let weight = weight.parse().unwrap_or(100_f32).clamp(0., 100.) / 100.;
             // Several bodies can have a preset with this name.
-            for preset in project.presets.iter().filter(|p| p.name == *name) {
+            for preset in project.presets.iter().filter(|p| p.name == own) {
                 if !files.contains_key(&preset.file) {
                     files.insert(&preset.file, presets(&preset.file)?);
                 }
-                let values = files[&preset.file].get(name);
-                if let Some(points) = values.and_then(|values| self.with(values)) {
-                    all.push((name, points));
+                let Some(values) = files[&preset.file].get(own) else {
+                    continue;
+                };
+                let is_known = |(name, _): &(String, _)| values.contains_key(name);
+                if !values.is_empty() && !self.sliders.iter().any(is_known) {
+                    continue;
+                }
+                let points = self.with(values, weight);
+                // More than that is from a damaged file.
+                if self.more(&points) < 1000. {
+                    all.push(Worn {
+                        name,
+                        values: values.clone(),
+                        weight,
+                        points,
+                    });
                     break;
                 }
             }
@@ -230,22 +272,15 @@ impl Body {
         Ok(all)
     }
 
-    /// Its points with this preset. `None` if that is for another body.
-    fn with(&self, preset: &HashMap<String, Values>) -> Option<Vec<Point>> {
+    /// Its points with this preset for somebody of this weight, as the game does it.
+    fn with(&self, preset: &HashMap<String, Values>, weight: f32) -> Vec<Point> {
         let mut points = self.surface.points.clone();
-        let mut is_known = preset.is_empty();
         for (name, slider) in &self.sliders {
-            let Some([slim, heavy]) = preset.get(name) else {
-                continue;
-            };
-            is_known = true;
-            let [start_slim, start_heavy] = slider.start;
-            let values = [slim.unwrap_or(start_slim), heavy.unwrap_or(start_heavy)];
-            let share = slider.share(values) - slider.share(slider.start);
-            slider.shift(&mut points, share);
+            let [slim, heavy] = [0, 1].map(|heavy| slider.on(heavy, preset.get(name)));
+            let share = slim + (heavy - slim) * weight;
+            slider.shift(&mut points, share - slider.on(1, None));
         }
-        // More than that is from a damaged file.
-        (is_known && self.more(&points) < 1000.).then_some(points)
+        points
     }
 
     /// In percent.

@@ -16,6 +16,8 @@ pub struct Ask {
     sex: Sex,
     /// The one of `choices`, since several bodies can have a preset with this name.
     file: String,
+    /// From 0 to 100 as in the game. Without one it is somebody heavy, as BodySlide shows it.
+    weight: Option<f32>,
 }
 
 /// Nothing if the shape is for another body, or not there any more.
@@ -41,12 +43,19 @@ pub fn shown(data: &Data, asks: &[Ask], turns: bool) -> io::Result<Vec<Shown>> {
         if asks.iter().all(|ask| ask.sex != sex) {
             return Ok(None);
         }
-        let body = Body::read(&files, sex)?.zip(shapes::Body::read(&project, sex)?.into());
-        Ok(body.zip(Some(Ends::read(&files, sex)?)))
+        let Some(mut body) = Body::read(&files, sex)? else {
+            return Ok(None);
+        };
+        let usual = shapes::Body::read(&project, sex)?;
+        // Several if nobody can tell which body it is.
+        if let [start] = &usual.starts[..] {
+            body.without_shape(start, &usual.built(&Vec::new()));
+        }
+        Ok(Some((body, usual, Ends::read(&files, sex)?)))
     };
     let bodies = [read(Sex::Female)?, read(Sex::Male)?];
     Ok(in_parallel(asks, |ask| {
-        let Some(((body, usual), ends)) = &bodies[ask.sex as usize] else {
+        let Some((body, usual, ends)) = &bodies[ask.sex as usize] else {
             return Shown::default();
         };
         let file = Path::new(&ask.file).file_name();
@@ -58,8 +67,9 @@ pub fn shown(data: &Data, asks: &[Ask], turns: bool) -> io::Result<Vec<Shown>> {
         let Some(sliders) = values.map(|values| usual.changes(values)) else {
             return Shown::default();
         };
-        let figure = body.figure(&sliders, ends);
-        let form = || body.form(&sliders);
+        let weight = ask.weight.unwrap_or(100.).clamp(0., 100.) / 100.;
+        let figure = body.figure(&sliders, ends, weight);
+        let form = || body.form(&sliders, weight);
         Shown {
             form: figure.is_none().then(form).flatten(),
             model: figure.as_ref().filter(|_| turns).map(|one| one.model()),

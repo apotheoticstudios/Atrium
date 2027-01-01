@@ -31,6 +31,8 @@ struct Place {
     high: f32,
     /// How much higher it begins farther out, as at a leg.
     rise: f32,
+    /// From this height on it is tight all around the body, and goes straight over what is hollow.
+    tight: f32,
     /// A thousandth of the height of the body.
     h: f32,
 }
@@ -74,7 +76,7 @@ const BELOW: f32 = 10.;
 /// How far beside the edge the mesh begins to come nearer to the cloth.
 const BESIDE: f32 = 24.;
 /// How far the cloth is from the body.
-const OUT: f32 = 0.45;
+const OUT: f32 = 0.25;
 
 impl Figure {
     /// Of a body as it is built, with its points where the sliders move them. `more` are its hands, feet and head,
@@ -126,7 +128,7 @@ impl Figure {
             |at: &usize| hips.beyond(points[*at]) < -14. * h && points[*at][0].abs() < 60. * h;
         let core: Vec<usize> = all().filter(core).collect();
         let hips = Place { ..hips }.around(core.iter().map(|at| now[*at]), 100.)?;
-        let field = wrapped(&now, &trunk, &hips, [26., 42.], 1.)?;
+        let field = wrapped(&now, &trunk, &hips, [26., 28., 18.], 1.)?;
         cut(
             &mut triangles,
             &mut now,
@@ -144,7 +146,7 @@ impl Figure {
         let core = |at: &usize| chest.beyond(points[*at]) < -14. * h;
         let core: Vec<usize> = all().filter(core).collect();
         let chest = Place { ..chest }.around(core.iter().map(|at| now[*at]), 200.)?;
-        let field = wrapped(&now, &trunk, &chest, [26., 32.], 0.8)?;
+        let field = wrapped(&now, &trunk, &chest, [8., 28., 20.], 0.8)?;
         if is_woman {
             cut(
                 &mut triangles,
@@ -614,7 +616,7 @@ fn joined(points: &[Point]) -> Vec<u16> {
 /// From the upper legs to the hips. All bodies have the same bones, so it ends at a fixed height, whatever they have
 /// there. What is between the legs belongs to it, and if that hangs down far, nobody knows what it is.
 fn hips(points: &[Point], trunk: &[[u16; 3]], h: f32) -> Option<Place> {
-    let (mut between, mut together) = (None, None);
+    let (mut between, mut together, mut tight) = (None, None, None);
     for n in (300..680).step_by(4) {
         for lines in loops(points, trunk, n as f32 * h) {
             let [left, right] = ends(&lines, 0).map(|x| x / h);
@@ -624,6 +626,12 @@ fn hips(points: &[Point], trunk: &[[u16; 3]], h: f32) -> Option<Place> {
             }
             if right > 60. && left < -60. {
                 together = together.or(Some(n));
+                // What only hangs between the legs is not as deep as the body.
+                let middle = lines.iter().filter(|[a, b]| (a[0] < 0.) != (b[0] < 0.));
+                let [back, front] = ends(&middle.copied().collect::<Vec<_>>(), 1);
+                if front - back > 60. * h {
+                    tight = tight.or(Some(n));
+                }
             }
         }
     }
@@ -633,6 +641,7 @@ fn hips(points: &[Point], trunk: &[[u16; 3]], h: f32) -> Option<Place> {
         low: (between - 36) as f32 * h,
         high: 666. * h,
         rise: 0.6,
+        tight: tight.unwrap_or(together) as f32 * h,
         h,
     })
 }
@@ -648,19 +657,22 @@ fn chest(points: &[Point], is_arm: &[bool], h: f32, is_woman: bool) -> Option<Pl
         low: (if is_woman { 730. } else { 790. } * h).min(front[2] - 60. * h),
         high: (890. * h).max(front[2] + 52. * h),
         rise: 0.,
+        // The muscles of men are seen below it.
+        tight: if is_woman { 0. } else { f32::MAX },
         h,
     })
 }
 
-/// The cloth around this place. `gap` and `small` are thousandths of the height.
+/// The cloth around this place. The sizes are those of `into_cloth`, in thousandths of the height.
 fn wrapped(
     now: &[Point],
     trunk: &[[u16; 3]],
     place: &Place,
-    [gap, small]: [f32; 2],
+    sizes: [f32; 3],
     cell: f32,
 ) -> Option<Field> {
-    let (gap, small) = (gap * place.h, small * place.h);
+    let sizes = sizes.map(|size| size * place.h);
+    let [gap, small, _] = sizes;
     // The body goes on above and below, and its end there must not change the cloth.
     let more = gap + 3. * small;
     let heights: Range<f32> = place.low - more..place.high + more;
@@ -684,7 +696,8 @@ fn wrapped(
     let more = gap + small + 3. * cell;
     let low = [edge[0] - more, edge[2] - more, heights.start];
     let high = [edge[1] + more, edge[3] + more, heights.end];
-    Some(Field::of(now, trunk, [low, high], cell)?.into_cloth(gap, small))
+    let field = Field::of(now, trunk, [low, high], cell)?;
+    Some(field.into_cloth(sizes, |height| height > place.tight))
 }
 
 /// Takes the mesh out there. It splits the triangles at the line, since large ones would leave a gap at the edge of
@@ -762,7 +775,8 @@ fn lay_below(
         let beyond = place.beyond(*point);
         let share = soft((1. - beyond / beside).clamp(0., 1.));
         if let Some((far, way)) = field.at(*point).filter(|_| share > 0.) {
-            let over = far + 0.2;
+            // Most of it is below the cloth already, or meets it, and then it stays where the body has it.
+            let over = far - far.clamp(-0.05, 0.1);
             // What is deep below the cloth stays there, as what a body has inside. Between the legs that begins sooner,
             // since the cloth goes from one to the other.
             let is_leg = place.rise > 0. && point[2] < f32::midpoint(place.low, place.high);
@@ -980,12 +994,12 @@ mod tests {
     /// As sliders would have it: the chest farther out, and the hips wider.
     fn larger(points: &[Point], by: f32) -> Vec<Point> {
         let all = points.iter().map(|[x, y, z]| {
-            let chest = (1. - (z - 92.).abs() / 9.).max(0.) * f32::from(u8::from(*y > 2.));
+            let chest = soft((1. - (z - 92.).abs() / 9.).max(0.)) * f32::from(u8::from(*y > 2.));
             // The hands begin beside the hips, and no slider moves those.
             let hips = if x.abs() > 18. {
                 0.
             } else {
-                (1. - (z - 66.).abs() / 14.).max(0.)
+                soft((1. - (z - 66.).abs() / 14.).max(0.))
             };
             [x * (1. + hips * by * 0.3), y * (1. + chest * by), *z]
         });
@@ -1059,15 +1073,62 @@ mod tests {
             let chest = beside(&with, &plain, 83.5..97.);
             let hips = beside(&with, &plain, 60. ..71.);
             assert!(
-                chest[0] < 0.3 && chest[1] < 12.,
+                chest[0] < 0.3 && chest[1] < 14.,
                 "{is_woman} {by} {chest:?}"
             );
-            assert!(hips[0] < 0.6 && hips[1] < 20., "{is_woman} {by} {hips:?}");
+            assert!(hips[0] < 0.6 && hips[1] < 12., "{is_woman} {by} {hips:?}");
             // Nothing that is inside of the body goes out of here either, only the flat lid of the cloth.
             let inside =
                 |point: &&Point| length(minus(**point, [0., 0., 68.])) < 5. && point[2] < 71.5;
             let found: Vec<_> = with.points.iter().filter(inside).collect();
             assert_eq!(found, [&[0.; 3]; 0], "{is_woman} {by}");
+        }
+    }
+
+    /// How wide and how deep it is there, and how long a band around it, without the arms.
+    fn around(points: &[Point], triangles: &[[u16; 3]], height: f32) -> [f32; 3] {
+        let mut all: Vec<_> = loops(points, triangles, height).concat();
+        all.retain(|line| line.iter().all(|at| at[0].abs() < 16.));
+        // By how far it goes in many directions, as with what is thrown over it.
+        const WAYS: u16 = 180;
+        let goes = |turn: u16| {
+            let (y, x) = (f32::from(turn) / f32::from(WAYS) * std::f32::consts::PI).sin_cos();
+            let far = all.iter().flatten().map(|at| at[0] * x + at[1] * y);
+            let [least, most] = far.fold([f32::MAX, f32::MIN], |[a, b], n| [a.min(n), b.max(n)]);
+            most - least
+        };
+        let sum: f32 = (0..WAYS).map(goes).sum();
+        let round = sum / f32::from(WAYS) * std::f32::consts::PI;
+        [goes(0), goes(WAYS / 2), round]
+    }
+
+    /// The outline is that of the body: the same where nothing covers it, and at the cloth only as much wider as that
+    /// is thick.
+    #[test]
+    fn it_has_the_width_depth_and_girth_of_the_body() {
+        let body = body(With::default());
+        for (is_woman, by) in [(true, 0.), (true, 0.5), (false, 0.), (false, 0.25)] {
+            let now = larger(&body.points, by);
+            let figure = figure(&body, &now, is_woman).unwrap();
+            for height in (10..102).map(|n| n as f32 + 0.3) {
+                let own = around(&now, &body.triangles, height);
+                let seen = around(&figure.points, &figure.triangles, height);
+                // The cloth is soft where the chest comes out most, so there is a bit less depth.
+                let less = [0.015, 0.03, 0.015];
+                let thick = [2. * OUT, 2. * OUT, 2. * OUT * std::f32::consts::PI];
+                for i in AXES {
+                    let more = (seen[i] - own[i]) / own[i];
+                    let most = if height < 50. {
+                        [0.001; 2]
+                    } else {
+                        [less[i], thick[i] / own[i] + 0.015]
+                    };
+                    assert!(
+                        (-most[0]..=most[1]).contains(&more),
+                        "{is_woman} {by} {height} {i} {more}"
+                    );
+                }
+            }
         }
     }
 
@@ -1102,6 +1163,7 @@ mod tests {
             low: 50.,
             high: 70.,
             rise: 0.6,
+            tight: 0.,
             h: 0.11,
         };
         let edge = |x: f32| {
@@ -1124,6 +1186,7 @@ mod tests {
             low: 50.,
             high: 70.,
             rise: 0.,
+            tight: 0.,
             h: 0.1,
         };
         // A wall from far below to the middle of the cloth, of two triangles.
