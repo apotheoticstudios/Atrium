@@ -2110,7 +2110,7 @@ test('the page of somebody shows all that they get, and warns of what is for oth
     ...{ everybody: true, player: null },
     rules: [{ ...rule, skins: [], paints: [], chance: 100 }],
   }
-  const line = 'Hilde: "D" is made for Orcs, and 1 of these people are not'
+  const line = 'Hilde: "D" is made for Orcs, and they are not'
   const problems = [{ title: 'Look at this in the game, it is a guess', lines: [line] }]
   const plan = { ...TWO.plan!, npcs, problems }
   await made(() => ({ ...TYPED, paints: TWO.paints, saved, needed: false, plan }))
@@ -2123,5 +2123,5 @@ test('the page of somebody shows all that they get, and warns of what is for oth
     ['', 'Fair', 'Skin, made for Nords'],
     ['', 'Runes: Oak', 'Tattoo, by chance, from General'],
   ])
-  expect(text('.at-pane')).toContain('"D" is made for Orcs, and 1 of these people are not.')
+  expect(text('.at-pane')).toContain('"D" is made for Orcs, and they are not.')
 })

@@ -5,6 +5,7 @@ use crate::dice::Share;
 use crate::kinds::CREATURES;
 use crate::rules::{EVERYBODY, Rule, Rules, Sex, Source, Who, is_person};
 use crate::special::MadeFor;
+use crate::with_commas;
 use atrium_plugins::{Game, Npc};
 use serde::Deserialize;
 use shared::groups::ARMIES;
@@ -518,14 +519,15 @@ pub fn for_others(game: &Game, rules: &Rules, all: &[Vec<Item>; 3]) -> Vec<Strin
                 };
                 let is_other = |npc: &&Npc| who.is_none_or(|who| !who.fits(game, npc));
                 let people = game.adults().filter(|npc| is_person(game, npc));
-                let others = people.filter(|npc| rule.is_for(game, npc)).filter(is_other);
-                let count = others.count();
-                if count > 0 {
-                    let rule = &rule.name;
-                    lines.push(format!(
-                        "{rule}: \"{name}\" is made for {of}, and {count} of these people are not"
-                    ));
-                }
+                let people: Vec<_> = people.filter(|npc| rule.is_for(game, npc)).collect();
+                let others = match people.iter().filter(|npc| is_other(npc)).count() {
+                    0 => continue,
+                    all if all == people.len() => "they are not".into(),
+                    1 => "1 of these people is not".into(),
+                    some => format!("{} of these people are not", with_commas(some)),
+                };
+                let rule = &rule.name;
+                lines.push(format!("{rule}: \"{name}\" is made for {of}, and {others}"));
             }
         }
     }

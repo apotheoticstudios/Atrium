@@ -71,9 +71,11 @@ pub fn played(log: &str) -> Played {
         } else if line == TOO_OLD {
             problems.push(format!("Nobody got a look: {line}"));
         } else if let Some((count, _)) = line.split_once(GONE) {
-            problems.push(format!(
-                "{count} pictures of skins or tattoos are gone. {AGAIN}"
-            ));
+            let gone = match count {
+                "1" => "1 picture of a skin or tattoo is gone".into(),
+                _ => format!("{count} pictures of skins or tattoos are gone"),
+            };
+            problems.push(format!("{gone}. {AGAIN}"));
         } else if let Some((plugin, _)) = line.split_once(NEW) {
             new.push(plugin.to_owned());
         } else if AS_PLANNED.contains(&&*line) {
@@ -250,6 +252,9 @@ mod tests {
             "People of new plugins got nothing: A.esp, B.esp, C.esp and 1 more. Save the looks again",
         ];
         assert_eq!(played["problems"], serde_json::json!(expected));
+        let one = of(&["1 textures of the list are not there any more. Save the looks again."]);
+        let expected = "1 picture of a skin or tattoo is gone. Save the looks again";
+        assert_eq!(one["problems"][0], expected);
         let without = of(&["Nobody gets anything: RaceMenu is not there."]);
         let expected = ["Nobody got a look: RaceMenu is not there."];
         assert_eq!(without["problems"], serde_json::json!(expected));

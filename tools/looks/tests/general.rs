@@ -97,7 +97,7 @@ fn what_is_made_for_somebody_is_only_for_them() {
     let (_, text) = setup.run(&json!({ "rules": hand }));
     for line in [
         "All: \"Altmer Beauty\" is made for High Elves, and 2 of these people are not",
-        "All: \"Hagraven Body\" is made for creatures, and 4 of these people are not",
+        "All: \"Hagraven Body\" is made for creatures, and they are not",
     ] {
         assert!(text.contains(line), "{text}");
     }
