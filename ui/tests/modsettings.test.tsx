@@ -2573,7 +2573,8 @@ test('a long page has its headlines at the left, and a press goes there', async 
 test('the open mod is in sight with its pages when the search ends', async () => {
   const seen: string[] = []
   Element.prototype.scrollIntoView = function () {
-    seen.push(this.textContent!)
+    // The windows of earlier tests still listen.
+    if (this.isConnected) seen.push(this.textContent!)
   }
   const mods = structuredClone(MODS)
   mods.mods[1].pages[0].title = 'Rain'
@@ -2584,6 +2585,9 @@ test('the open mod is in sight with its pages when the search ends', async () =>
   seen.length = 0
   await type(labelled('Search all settings'), '')
   const line = lineOf('Quiet Rain')!.textContent
+  expect(seen).toEqual([line + 'RainPuddles', line])
+  seen.length = 0
+  await act(async () => window.dispatchEvent(new Event('resize')))
   expect(seen).toEqual([line + 'RainPuddles', line])
   // @ts-expect-error jsdom has none.
   delete Element.prototype.scrollIntoView
@@ -2647,6 +2651,11 @@ test('the line below a page says what the setting under the pointer is for', asy
   // Beside the settings, the last one stays.
   await act(async () => query('.at-mcm').dispatchEvent(new Event('pointerover', { bubbles: true })))
   expect(told()).toContain('Of the light')
+  // But not below another mod.
+  const [first, second] = mods()
+  await act(async () => lineOf(second.replace(/\d+$/, ''))!.click())
+  await act(async () => lineOf(first.replace(/\d+$/, ''))!.click())
+  expect(told()).toBe('Point at a setting to see what it is for.')
   // The keyboard has it too.
   await act(async () => labelled('Lamp burns').focus())
   expect(told()).toBe('Lamp burnsDefault: On')

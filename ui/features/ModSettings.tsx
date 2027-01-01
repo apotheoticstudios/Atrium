@@ -1074,10 +1074,16 @@ export function ModSettings({
   const rail = useRef<HTMLDivElement>(null)
   const pane = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
-    const line = rail.current?.querySelector('[aria-current=true]')
-    // Of very many pages, the line itself counts.
-    for (const one of [line?.closest('.cats > div'), line])
-      one?.scrollIntoView?.({ block: 'nearest' })
+    const show = () => {
+      const line = rail.current?.querySelector('[aria-current=true]')
+      // Of very many pages, the line itself counts.
+      for (const one of [line?.closest('.cats > div'), line])
+        one?.scrollIntoView?.({ block: 'nearest' })
+    }
+    show()
+    // In a wider window, fewer names need two lines, so all of them move.
+    window.addEventListener('resize', show)
+    return () => window.removeEventListener('resize', show)
     // Who comes from the details of a mod has chosen it before the list is there.
   }, [wanted, chosen, !all])
 
@@ -1799,14 +1805,12 @@ export function ModSettings({
         </>
       }
     >
-      <Told of={explains && !hits && !open!.menu.damaged ? about : undefined}>
-        {/* A new one for each page, so that it starts at its top. */}
-        <section
-          className="at-pane at-mcm"
-          aria-label={title}
-          ref={pane}
-          key={open ? open.menu.name + '\n' + (hits ? '' : pages.indexOf(page!)) : chosen}
-        >
+      <Told
+        // A new one for each page, so that it starts at its top and explains nothing of the last one.
+        key={open ? open.menu.name + '\n' + (hits ? '' : pages.indexOf(page!)) : chosen}
+        of={explains && !hits && !open!.menu.damaged ? about : undefined}
+      >
+        <section className="at-pane at-mcm" aria-label={title} ref={pane}>
           {onChanged ? (
             <>
               <Part
