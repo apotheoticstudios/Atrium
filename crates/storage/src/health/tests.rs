@@ -339,6 +339,11 @@ fn outfits_only_ask_whether_atrium_has_shapes_for_people() {
     // Another version of it is no reason to build for hours.
     made(&mut world, "Looks", &[list, (shapes, b"another")]);
     assert_eq!(reads(&world), with);
+    // There can be clothes in archives, but not among textures.
+    world.add("Textures", &[("Robes - Textures.bsa", b"red")]);
+    assert_eq!(reads(&world), with);
+    world.add("Packed", &[("Robes.bsa", b"robe")]);
+    assert_ne!(reads(&world), with);
 }
 
 #[test]

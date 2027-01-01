@@ -260,7 +260,7 @@ mods = [
     ('BodySlide', {TOOL + 'BodySlide.exe': bodies.program()}),
     ('CBBE 3BA', bodies.files_of('3BA', 'CBBE 3BA Body', 'female', ['Waist', 'Arms', 'Hips', 'VanillaSSELo', 'VanillaSSEHi', '7B Lower', '7B Upper'], {
         'Slim': {'Waist': 0, 'Hips': 10, 'Arms': 0}, 'Strong': {'Waist': 70, 'Hips': 60, 'Arms': 100}, 'Tall and Slender': {'Waist': 5, 'Hips': 0, 'Arms': 20}})),
-    ('HIMBO', bodies.files_of('HIMBO', 'HIMBO Body', 'male', ['Waist', 'Arms'], {'Farmhand': {'Waist': 90, 'Arms': 50}, 'Warrior': {'Waist': 20, 'Arms': 100}})),
+    ('HIMBO', bodies.files_of('HIMBO', 'HIMBO Body', 'male', ['Waist', 'Arms', *bodies.MEN], {'Farmhand': {'Waist': 90, 'Arms': 50}, 'Warrior': {'Waist': 20, 'Arms': 100}})),
     # The file for one of them is missing, so it cannot be built.
     ('Knights', {TOOL + 'SliderSets/Knights.osp': slider_sets('armor\\knights', [(f'{name} {body}', mesh(name), mesh(name)) for name in KNIGHTS for body in ('3BA', 'CBBE')]),
                  **shapes([name for name in KNIGHTS if name != 'Blue Helmet']), **moves(['Blue Helmet']),
@@ -301,6 +301,8 @@ mods = [
     ('Harvest Clothes', {f'meshes/harvest/{file}_{weight}.nif': bodies.worn(file, 'female', shape, wide) for weight in (0, 1)
                          for file, shape, wide in (('HarvestDress', {'Waist': 70, 'Hips': 60, 'Arms': 100}, 0), ('MillersApron', {'Hips': 10}, 0),
                                                      ('MarketDress', {('VanillaSSELo', 'VanillaSSEHi')[weight]: 100}, .01), ('OldRobe', {}, .07))}),
+    # Its clothes are in an archive.
+    ('Meadow Clothes', {'Meadow Clothes.esp': plugin(0, ['Skyrim.esm'], []), 'Meadow Clothes.bsa': bodies.packed([('meadow/shepherddress', 'female', [{'Hips': 10}] * 2)])}),
     # These only have files for another body.
     ('Harbor Clothes', bodies.for_bhunp('Harbor', ['Sailor Dress', 'Netmaker Coat'])),
     # Its hood and its pouches can be taken off. Its skirt too, but Atrium does not offer that.
@@ -343,6 +345,10 @@ if LARGE:
         name, lines = f'Made-up Plugin {n}', '\n'.join(f'; How much of number {k} there is\nfNumber{k}={k}.5\nbSwitch{k}=true' for k in range(12))
         mods.append((name, {f'SKSE/Plugins/MadeUp{n}.dll': b'made up', f'SKSE/Plugins/MadeUp{n}.ini': f'[General]\n{lines}\n[Keys]\niOpenKey={2 + n % 80}\n'.encode()}))
 (data / 'Skyrim.esm').write_bytes(game())
+# The clothes of the game itself, for women and for men.
+WOMEN, MEN = [{'VanillaSSELo': 100}, {'VanillaSSEHi': 100}], [{'PecsDecrease': 100}, {'Weight 0 to 1': 100}]
+(data / 'Skyrim - Meshes0.bsa').write_bytes(bodies.packed([(f'{name}/{end}/{file}', sex, shape) for name, file in (('clothes/barkeeper', 'apron'), ('armor/scout', 'jerkin'), ('clothes/miller', 'shirt'))
+                                                         for end, sex, shape in (('f', 'female', WOMEN), ('m', 'male', MEN))]))
 (data / 'meshes').mkdir()
 (data / 'Interface/Controls/PC').mkdir(parents=True)
 # The keys of the game for what a player does: its name, then the key and the button of the mouse.

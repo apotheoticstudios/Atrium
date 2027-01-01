@@ -9,8 +9,9 @@ use crate::project::{Fit, Preset, Project, Set, in_parallel, mix, text};
 use crate::shape::{Change, Place, places};
 use crate::size::{Kind, Sliders, Values, presets};
 use crate::through::{Grid, dot, less, ways};
-use crate::{make, nif, parts};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::{game, make, nif, parts};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -21,7 +22,7 @@ use std::{fs, io};
 const FILE: &str = "Atrium clothes.txt";
 /// With another number, all of them are looked at and built again.
 const HEAD: &str =
-    "Atrium clothes 4. What the clothes without files for BodySlide are. Can be deleted.";
+    "Atrium clothes 5. What the clothes without files for BodySlide are. Can be deleted.";
 
 /// This near is the same skin, in units of 1.43 cm.
 const SAME: f32 = 0.06;
@@ -115,26 +116,20 @@ pub fn add(
         .map(|body| LazyLock::new(|| body.as_ref().and_then(|body| body.load(project))))
         .collect();
     let found = in_parallel(&all, |mesh| {
-        let files = ["_0.nif", "_1.nif"].map(|end| project.of_mod(&format!("{mesh}{end}")));
-        let owner = project.owner_of(&format!("{mesh}_1.nif"));
-        let may_fit = !owner.is_some_and(|own| own_bodies.contains(&own.place));
-        let print = mix(
-            u64::from(may_fit),
-            &files
-                .each_ref()
-                .map(|file| about(file.as_deref()))
-                .each_ref()
-                .map(|own| &**own),
-        );
+        let files = Files::of(project, mesh);
+        let owner = project.owner_of_mesh(mesh);
+        let may_fit = files.of_game || !owner.is_some_and(|own| own_bodies.contains(&own.place));
+        let print = files.paths.each_ref().map(|file| about(file.as_deref()));
+        let print = mix(u64::from(may_fit), &print.each_ref().map(|own| &**own));
         let old = before.get(mesh).filter(|(old, ..)| *old == print);
         let (own, what) = old.map_or_else(
             || match look(plan, &loaded, may_fit, mesh, &files) {
-                what @ What::Fits(..) => (content(&files), what),
+                what @ What::Fits(..) => (content(files.bytes()), what),
                 what => (0, what),
             },
             |(_, own, what)| (*own, *what),
         );
-        (print, own, what, files)
+        (print, own, what, files.paths)
     });
     let mut lines = format!("{HEAD}\n{print:016x}\n");
     let mut stiff = Vec::new();
@@ -210,7 +205,7 @@ fn with_own_body(project: &Project, all: &[String]) -> HashSet<usize> {
         let file = mesh.rsplit('\\').next().unwrap_or_default();
         file.contains("malebody") && !mesh.contains("\\character assets\\")
     });
-    let owners = bodies.filter_map(|mesh| project.owner_of(&format!("{mesh}_1.nif")));
+    let owners = bodies.filter_map(|mesh| project.owner_of_mesh(mesh));
     owners.map(|own| own.place).collect()
 }
 
@@ -224,12 +219,58 @@ fn about(file: Option<&Path>) -> String {
     text.unwrap_or_default()
 }
 
+/// The files of finished clothes, for somebody slim and somebody heavy.
+struct Files {
+    /// Twice the archive if they are in one.
+    paths: [Option<PathBuf>; 2],
+    /// What they are called in there.
+    packed: Option<String>,
+    /// They were made for the body of the game.
+    of_game: bool,
+    bytes: OnceCell<[Option<Vec<u8>>; 2]>,
+}
+
+impl Files {
+    fn of(project: &Project, mesh: &str) -> Self {
+        let archive = project.packed.get(mesh);
+        Self {
+            paths: match archive {
+                Some(archive) => [Some(archive.clone()), Some(archive.clone())],
+                None => ["_0.nif", "_1.nif"].map(|end| project.of_mod(&format!("{mesh}{end}"))),
+            },
+            packed: archive.map(|_| mesh.to_owned()),
+            of_game: archive.is_some_and(|archive| game::is_own(archive)),
+            bytes: OnceCell::new(),
+        }
+    }
+
+    fn bytes(&self) -> &[Option<Vec<u8>>; 2] {
+        self.bytes
+            .get_or_init(|| match (&self.paths, &self.packed) {
+                ([Some(archive), _], Some(mesh)) => game::unpack(archive, mesh),
+                _ => self.paths.each_ref().map(|file| read_at(file.as_deref())),
+            })
+    }
+
+    /// The start of a file is enough for these, unless it is in an archive.
+    fn names(&self) -> Option<BTreeSet<Vec<u8>>> {
+        if self.packed.is_none() {
+            return nif::names(self.paths[1].as_deref()?);
+        }
+        let head = nif::head_in(self.bytes()[1].as_deref()?)?;
+        Some(head.names.into_iter().collect())
+    }
+}
+
+fn read_at(file: Option<&Path>) -> Option<Vec<u8>> {
+    fs::read(file?).ok()
+}
+
 /// What is in these files, as a number. The same file has another time in Data than in its mod, and
 /// one that was built must not look new after that.
-fn content(files: &[Option<PathBuf>]) -> u64 {
+fn content(files: &[Option<Vec<u8>>]) -> u64 {
     files.iter().fold(0, |all, file| {
-        let file = file.as_ref().and_then(|file| fs::read(file).ok());
-        let file = file.unwrap_or_default();
+        let file = file.as_deref().unwrap_or_default();
         file.chunks(8).fold(all ^ file.len() as u64, |all, part| {
             let mut own = [0; 8];
             own[..part.len()].copy_from_slice(part);
@@ -244,9 +285,9 @@ fn look(
     bodies: &[impl std::ops::Deref<Target = Option<Arc<Body>>>],
     may_fit: bool,
     mesh: &str,
-    files: &[Option<PathBuf>; 2],
+    files: &Files,
 ) -> What {
-    let names = files[1].as_deref().and_then(nif::names).unwrap_or_default();
+    let names = files.names().unwrap_or_default();
     // Nothing else can be on the skin of a body.
     let has = |bone: &[u8]| names.iter().any(|name| name.starts_with(bone));
     let is_body = has(b"NPC Pelvis");
@@ -267,16 +308,28 @@ fn look(
     if bodies::is_for_children(&format!("{mesh} {names}")) || others.filter(is_for).count() == 0 {
         return What::Other;
     }
-    let stiff = if is_body { What::Stiff } else { What::Other };
+    // Whoever installed nothing for the clothes of the game gets one note, and no list of them all.
+    let stiff = if is_body && !files.of_game {
+        What::Stiff
+    } else {
+        What::Other
+    };
     let fits = || {
-        let [slim, heavy] = files.each_ref().map(|file| Mesh::read(file.as_deref()?));
+        let [slim, heavy] = files.bytes().each_ref().map(|own| Mesh::of(own.clone()?));
         let (slim, heavy) = (slim?, heavy?);
         if !slim.is_like(&heavy) || !make::can(&heavy.file) {
             return None;
         }
+        let is_for = |at: usize| sex.is_none_or(|sex| plan.builds[at].body.sex == sex);
+        let all = || bodies.iter().enumerate().filter(|(at, _)| is_for(*at));
+        // These are all for the body of the game, also armour that shows no skin.
+        let game = |body: &Body| body.game.filter(|_| files.of_game && sex.is_some());
+        let game = all().find_map(|(at, body)| Some(What::Fits(at, game(body.as_deref()?)?)));
         let of = |body: &Body| Some([body.worn_in(&slim, 0)?, body.worn_in(&heavy, 1)?]);
-        let mut bodies = bodies.iter().enumerate();
-        bodies.find_map(|(at, body)| Some(What::Fits(at, of(body.as_deref()?)?)))
+        let seen = || all().find_map(|(at, body)| Some(What::Fits(at, of(body.as_deref()?)?)));
+        // With one file for both, one of them does not have the shape that it should have.
+        let sure = game.filter(|_| slim.file != heavy.file);
+        sure.or_else(seen).or(game)
     };
     may_fit.then(fits).flatten().unwrap_or(stiff)
 }
@@ -327,8 +380,9 @@ impl Mesh {
     }
 }
 
-/// What the sliders have to be for the bodies in `known.txt`. Only those for which a body has all.
-fn known(has: impl Fn(&str) -> bool) -> Vec<[HashMap<String, Values>; 2]> {
+/// What the sliders have to be for the bodies in `known.txt`, and whether it is that of the game. Only
+/// those for which a body has all.
+fn known(has: impl Fn(&str) -> bool) -> Vec<(bool, [HashMap<String, Values>; 2])> {
     let values = |one: &str| {
         let all = one.split(',').map(|own| {
             let (name, much) = own.trim().rsplit_once(' ')?;
@@ -338,9 +392,9 @@ fn known(has: impl Fn(&str) -> bool) -> Vec<[HashMap<String, Values>; 2]> {
     };
     let lines = KNOWN.lines().filter(|line| !line.starts_with('#'));
     let all = lines.filter_map(|line| {
-        let (_, both) = line.split_once(':')?;
+        let (name, both) = line.split_once(':')?;
         let (slim, heavy) = both.split_once(';')?;
-        Some([values(slim)?, values(heavy)?])
+        Some((name == "The game", [values(slim)?, values(heavy)?]))
     });
     all.collect()
 }
@@ -368,7 +422,11 @@ impl Wearer {
         for preset in &presets {
             print = mix(print, &[&preset.name, &preset.print.to_string()]);
         }
-        let finished: Vec<_> = set.meshes().iter().map(|own| project.of_mod(own)).collect();
+        let meshes = set.meshes();
+        let finished = meshes
+            .iter()
+            .map(|own| read_at(project.of_mod(own).as_deref()));
+        let finished: Vec<_> = finished.collect();
         print = mix(print, &[&content(&finished).to_string()]);
         Some(Self {
             set: Arc::new(set.clone()),
@@ -389,6 +447,7 @@ impl Wearer {
             presets: self.presets.clone(),
             print: self.print,
             skin: None,
+            ready: None,
         }
     }
 }
@@ -413,6 +472,8 @@ pub struct Body {
     own: [Option<usize>; 3],
     /// Those of other bodies, each slim and then heavy.
     known: Range<usize>,
+    /// The two of the game among these.
+    game: Option<[usize; 2]>,
     /// The one that other bodies have too.
     pub common: Option<Common>,
     /// How much each point belongs to an arm.
@@ -486,7 +547,11 @@ impl Body {
         }
         let sliders = change.sliders(&place.name);
         let first = worn.len();
-        for both in known(|name| sliders.iter().any(|own| own.0 == name)) {
+        let mut game = None;
+        for (is_game, both) in known(|name| sliders.iter().any(|own| own.0 == name)) {
+            if is_game {
+                game = Some([worn.len(), worn.len() + 1]);
+            }
             for (heavy, values) in both.iter().enumerate() {
                 worn.push(Near::new(shaped(heavy, values), &triangles)?);
             }
@@ -526,6 +591,7 @@ impl Body {
             worn,
             own,
             known,
+            game,
             common,
             arms,
         })
@@ -569,15 +635,10 @@ impl Body {
                 let (far, near, _) = far(&self.worn[*at], 10 * FEW);
                 (near >= LEAST && far < LIKE && far + NEARER < bare).then_some((*at, far))
             });
-            // Most clothes are for the body of the game, which is the first one.
-            let game = self.known.clone().take(2);
+            // Most clothes are for the body of the game.
             let first = |own: &(usize, f32)| {
-                own.1
-                    - if game.clone().any(|at| at == own.0) {
-                        ALIKE
-                    } else {
-                        0.
-                    }
+                let is_game = self.game.is_some_and(|game| game.contains(&own.0));
+                own.1 - if is_game { ALIKE } else { 0. }
             };
             return Some(known.min_by(|a, b| first(a).total_cmp(&first(b)))?.0);
         };
@@ -592,7 +653,10 @@ impl Body {
 pub fn change<'a>(project: &Project, set: &'a Set, fit: &Fit) -> io::Result<Change<'a>> {
     let read = || {
         let body = body(project, &fit.body, &fit.presets, fit.print)?;
-        let [slim, heavy] = fit.meshes.each_ref().map(|file| Mesh::read(file));
+        let [slim, heavy] = match &fit.ready {
+            Some(ready) => ready.each_ref().map(|own| Mesh::of(own.clone())),
+            None => fit.meshes.each_ref().map(|file| Mesh::read(file)),
+        };
         let (slim, heavy) = (slim?, heavy?);
         slim.is_like(&heavy).then_some((body, [slim, heavy]))
     };
@@ -1051,7 +1115,9 @@ pub mod tests {
         let all = known(|_| true);
         assert!(lines > 10 && all.len() == lines);
         let percent = |own: &Values| own[0] == own[1] && own[0].unwrap().abs() <= 100.;
-        assert!(all.iter().flatten().all(|own| own.values().all(percent)));
+        let mut own = all.iter().flat_map(|(_, both)| both);
+        assert!(own.all(|own| own.values().all(percent)));
+        assert_eq!(all.iter().filter(|(is_game, _)| *is_game).count(), 3);
         assert_eq!(known(|name| name.starts_with("UNPC ")).len(), 1);
     }
 
@@ -1165,6 +1231,125 @@ pub mod tests {
                 assert!(cloth < 2., "{name} {end}: {cloth}");
             }
         }
+    }
+
+    #[test]
+    fn clothes_in_archives_follow_the_body_too() {
+        let data = Data::new("fit-packed");
+        let game = [
+            include_bytes!("../tests/made/fit/game_0.nif").to_vec(),
+            include_bytes!("../tests/made/fit/game_1.nif").to_vec(),
+        ];
+        // Armour that shows no skin.
+        let covered = game.clone().map(|file| {
+            let hidden = |at: usize| {
+                let mut file = file.clone();
+                file[at] = 0;
+                let all = places(&file)?;
+                all.iter()
+                    .all(|own| own.skin == Some(false))
+                    .then_some(file)
+            };
+            let skin = (0..file.len() - 4).filter(|at| file[*at..][..4] == [5, 0, 0, 0]);
+            skin.filter_map(hidden).next().unwrap()
+        });
+        let pack = |archive: &str, all: &[(&str, &[Vec<u8>; 2])]| {
+            let files = all.iter().flat_map(|(name, [slim, heavy])| {
+                let name = |end| format!("meshes\\armor\\{name}_{end}.nif");
+                [(name(0), slim.clone()), (name(1), heavy.clone())]
+            });
+            let files: Vec<_> = files.collect();
+            let files: Vec<_> = files.iter().map(|(a, b)| (&**a, b.clone())).collect();
+            fs::write(data.0.join(archive), crate::made::archive(3, &files)).unwrap();
+        };
+        pack(
+            "Skyrim - Meshes0.bsa",
+            &[
+                ("iron\\f\\cuirass", &game),
+                ("plate\\f\\cuirass", &covered),
+                ("plate\\m\\cuirass", &covered),
+                ("iron\\m\\cuirass", &game),
+                ("children\\f\\dress", &game),
+                ("silk\\f\\robe", &covered),
+                ("loose\\f\\robe", &game),
+            ],
+        );
+        pack(
+            "Silk.bsa",
+            &[("silk\\f\\robe", &game), ("mod\\f\\plate", &covered)],
+        );
+        pack(
+            "Off.bsa",
+            &[("silk\\f\\robe", &covered), ("off\\f\\robe", &game)],
+        );
+        fs::write(data.0.join("Broken.bsa"), "BSA").unwrap();
+        assert_eq!(nif::whole(&data.0.join("Silk.bsa")), None);
+        data.dress("armor/loose/f/robe", |_| ());
+
+        let read = || {
+            let mut project = data.read();
+            let plugins = ["Skyrim.esm", "Broken.esp", "silk.ESP"].map(str::to_owned);
+            game::look_into(&mut project, &data.0, &plugins).unwrap();
+            project
+        };
+        let project = read();
+        // Those for men stay away from the women, also if nothing can be fitted for the men.
+        let plan_of = || plan(&project, &Answers::default(), false);
+        let (mut both, mut men) = (plan_of(), plan_of().builds.remove(0));
+        men.body = bodies::BODIES
+            .iter()
+            .find(|own| own.name == "HIMBO")
+            .unwrap();
+        men.sets.clear();
+        both.builds.push(men);
+        add(&project, &mut both, &[], &data.output()).unwrap();
+        let is_for_men = |set: &Set| set.name.contains("\\m\\");
+        assert_eq!(both.builds[0].sets.len(), 5);
+        assert!(!both.builds[0].sets.iter().any(is_for_men));
+
+        let (plan, stiff) = data.plan(&project, &[]);
+        // Nobody knows for whom a mod made armour without skin.
+        assert_eq!(stiff, ["meshes\\armor\\mod\\f\\plate"]);
+        let build = &plan.builds[0];
+        let names: Vec<_> = build.sets[1..].iter().map(|set| &*set.name).collect();
+        let robes = ["armor\\loose\\f\\robe", "armor\\silk\\f\\robe"];
+        let plates = ["armor\\iron\\f\\cuirass", "armor\\plate\\f\\cuirass"];
+        assert_eq!(names, [plates[0], robes[0], plates[1], robes[1]]);
+        let owner = |set: &Set| project.owner(&set.path).map(|own| own.name.as_str());
+        assert_eq!(owner(&build.sets[1]), Some("Skyrim"));
+        assert_eq!(owner(&build.sets[4]), None);
+
+        let values = values(build).unwrap();
+        for set in &build.sets {
+            let made = crate::via::with(&project, set, |set| {
+                make(&project, build, set, &values, &data.output()).map(|own| own.map(|_| ()))
+            });
+            assert!(made.unwrap().is_some());
+        }
+        let points = |file: &str| {
+            let mesh = Mesh::read(&data.output().join("meshes").join(file)).unwrap();
+            mesh.worn(&mesh.places[0])
+        };
+        let body = points("actors/character/character assets/femalebody_1.nif");
+        for name in ["iron/f/cuirass", "plate/f/cuirass", "silk/f/robe"] {
+            let skin = far(&points(&format!("armor/{name}_1.nif")), &body);
+            assert!(skin < 0.35, "{name}: {skin}");
+        }
+
+        // Only what is new in an archive is new.
+        let prints = |project: &Project| -> Vec<_> {
+            let (plan, _) = data.plan(project, &[]);
+            plan.builds[0].sets.iter().map(|set| set.print).collect()
+        };
+        fs::create_dir_all(data.output()).unwrap();
+        let before = prints(&project);
+        pack(
+            "Silk.bsa",
+            &[("silk\\f\\robe", &[game[0].clone(), game[0].clone()])],
+        );
+        let now = prints(&read());
+        assert_eq!(now[..4], before[..4]);
+        assert_ne!(now[4], before[4]);
     }
 
     #[test]

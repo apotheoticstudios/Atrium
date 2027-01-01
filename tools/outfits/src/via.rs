@@ -4,6 +4,7 @@
 //! family. From there it goes along with the own body, as the finished clothes in `fit.rs` do.
 use crate::blocks::{Nif, Pull, Shape};
 use crate::fit::{Body, Form, Mesh, Near, body};
+use crate::game;
 use crate::make::files;
 use crate::mesh::Point;
 use crate::project::{Fit, Project, Set};
@@ -11,8 +12,8 @@ use crate::shape::{Change, Place};
 use crate::through::{Grid, ways};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::{env, fs, io, process};
+use std::sync::Arc;
+use std::{fs, io};
 
 /// This near, the skin of both bodies is at the same place, in units of 1.43 cm.
 const NEAR: f32 = 1.;
@@ -28,31 +29,28 @@ const SEAM: f32 = 4.;
 /// The number of the body among the parts that clothes can cover.
 const BODY: u16 = 32;
 
-/// Does this with the set. One for another body is made ready for that first. `None` if it cannot be.
+/// Does this with the set. One for another body is made ready for that first, and one in an archive is
+/// taken out. `None` if it cannot be.
 pub fn with<T>(
     project: &Project,
     set: &Set,
     then: impl FnOnce(&Set) -> io::Result<Option<T>>,
 ) -> io::Result<Option<T>> {
-    if set.via.is_none() {
-        return then(set);
-    }
-    let Some((mut set, meshes)) = ready(project, set) else {
+    let ready = match set.fit.as_ref().and_then(Fit::archive) {
+        Some(archive) => match game::unpack(archive, &set.key()) {
+            [Some(slim), Some(heavy)] => Some((set.clone(), [slim, heavy])),
+            _ => None,
+        },
+        None if set.via.is_none() => return then(set),
+        None => ready(project, set),
+    };
+    let Some((mut set, meshes)) = ready else {
         return Ok(None);
     };
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let next = NEXT.fetch_add(1, Ordering::Relaxed);
-    let folder = env::temp_dir().join(format!("atrium-via-{}-{next}", process::id()));
-    fs::create_dir_all(&folder)?;
-    let files = ["0.nif", "1.nif"].map(|file| folder.join(file));
-    let mut both = files.iter().zip(&meshes);
-    let written = both.try_for_each(|(file, own)| fs::write(file, own));
     if let Some(fit) = &mut set.fit {
-        fit.meshes = files;
+        fit.ready = Some(Arc::new(meshes));
     }
-    let done = written.and_then(|()| then(&set));
-    let _ = fs::remove_dir_all(&folder);
-    done
+    then(&set)
 }
 
 /// The set as one of finished clothes for the own body, and its meshes for somebody slim and somebody
@@ -334,13 +332,10 @@ mod tests {
 
         let values = values(build).unwrap();
         for set in &build.sets {
-            let mut folder = None;
             let made = with(&project, set, |own| {
-                folder = own.fit.as_ref().map(|fit| fit.meshes[0].clone());
                 make(&project, build, own, &values, &data.output()).map(|own| own.map(|_| ()))
             });
             assert_eq!(made.unwrap(), Some(()));
-            assert!(folder.is_none_or(|file| !file.parent().unwrap().exists()));
         }
         let read = |file: &str| {
             let file = fs::read(data.output().join("meshes").join(file)).unwrap();

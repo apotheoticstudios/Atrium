@@ -21,8 +21,7 @@ pub fn make<'a>(
     output: &Path,
 ) -> io::Result<Option<Change<'a>>> {
     let is_odd = set.odd || build.extended || project.extended.contains(&set.name);
-    let source = project.shapes(set).filter(|_| !is_odd);
-    let source = source.and_then(|file| fs::read(file).ok());
+    let source = project.source(set).ok().flatten().filter(|_| !is_odd);
     let morphs = set.output.clone() + ".tri";
     // This can be another kind of file, such as one for the expressions of a face.
     let old = fs::read(output.join(local(&morphs))).unwrap_or_default();

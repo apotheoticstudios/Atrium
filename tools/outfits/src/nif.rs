@@ -117,7 +117,9 @@ fn start(file: &mut File) -> Option<Head> {
 }
 
 pub fn head_in(bytes: &[u8]) -> Option<Head> {
-    let line = bytes.iter().position(|b| *b == b'\n')?;
+    // An archive can have a whole mesh near its start.
+    let line = bytes.iter().position(|b| *b == b'\n');
+    let line = line.filter(|_| bytes.starts_with(b"Gamebryo"))?;
     let mut rest = Rest(&bytes[line + 1..]);
     let (version, _endian, user) = (rest.number(4)?, rest.number(1)?, rest.number(4)?);
     let (blocks, stream) = (rest.number(4)?, rest.number(4)?);

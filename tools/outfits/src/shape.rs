@@ -10,14 +10,13 @@ use crate::project::{Project, Set};
 use crate::size::{Kind, Slider, Sliders, Values, sliders, values};
 use crate::via;
 use std::collections::{BTreeMap, HashMap};
+use std::io;
 use std::ops::Range;
-use std::{fs, io};
 
 /// For a heavy body, as in all pictures. `None` if this cannot tell how it will look.
 pub fn shaped(project: &Project, build: &Build, set: &Set) -> io::Result<Option<Vec<u8>>> {
     via::with(project, set, |set| {
-        let source = project.shapes(set).filter(|file| file.is_file());
-        let Some(mut file) = source.map(fs::read).transpose()? else {
+        let Some(mut file) = project.source(set)? else {
             return Ok(None);
         };
         let (change, values) = (Change::of(project, set)?, values(build)?);

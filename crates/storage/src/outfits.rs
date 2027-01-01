@@ -6,7 +6,7 @@ use crate::{
     helper::Helper,
     library, logs,
     path_key::{fold, plain_path},
-    preview::{data_path, Winners},
+    preview::{at_top, data_path, Analysis, Winners},
     priority,
     profile_data::{self, Group},
     read_rows,
@@ -577,12 +577,26 @@ impl Store {
         fs::write(&beneath, list)?;
         let place = |id: &String| order.order.iter().position(|row| row.variant_id == *id);
         let named = winners.files();
-        let named = named
-            .filter(|(key, _)| NAMED.iter().any(|folder| key.starts_with(folder)) || is_worn(key));
+        let named = named.filter(|(key, _)| {
+            let is_named = NAMED.iter().any(|folder| key.starts_with(folder));
+            is_named || is_worn(key) || at_top(key, &[".bsa"])
+        });
         let named =
             named.map(|(key, file)| (place(&file.variant_id), file.path.clone(), key.to_owned()));
         let mut named: Vec<_> = named.collect();
         named.sort();
+        let enabled = order.order.iter().filter(|row| row.enabled);
+        let analysis = Analysis {
+            files: winners.plugins(),
+            order: enabled.map(|row| row.variant_id.clone()).collect(),
+            ..Analysis::default()
+        };
+        // An archive that loads later wins over those before it.
+        let loaded = self.load_order(&target.id, &analysis)?.into_iter();
+        let loaded = loaded.filter(|plugin| plugin.enabled);
+        let loaded: Vec<_> = loaded.map(|plugin| plugin.name).collect();
+        let plugins = tempfile::NamedTempFile::new()?.into_temp_path();
+        fs::write(&plugins, loaded.join("\n"))?;
         let owners = winners.owners();
         let mut list = String::new();
         for (_, path, key) in named {
@@ -599,6 +613,7 @@ impl Store {
             on,
             beneath,
             mods,
+            plugins,
             answers,
             owners,
         })
@@ -615,6 +630,8 @@ struct Ready {
     beneath: tempfile::TempPath,
     /// The mods of the outfits and presets for BodySlide. The last one wins.
     mods: tempfile::TempPath,
+    /// The plugins that are on, in their order.
+    plugins: tempfile::TempPath,
     /// What the user decided about single outfits. A command on Windows only has room for some.
     answers: tempfile::TempPath,
     /// The mod of each file, without the last build.
@@ -626,6 +643,7 @@ impl Ready {
         command.arg(what).arg(&self.data).arg(&self.output);
         command.arg("--json").arg("--beneath").arg(&self.beneath);
         command.arg("--mods").arg(&self.mods);
+        command.arg("--plugins").arg(&self.plugins);
         for body in &answers.bodies {
             command.args(["--body", body]);
         }
@@ -708,7 +726,10 @@ fn plain(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::{
-        plugins::tests::{plugin, World},
+        plugins::{
+            tests::{plugin, World},
+            Line,
+        },
         Action,
     };
 
@@ -1206,6 +1227,34 @@ mod tests {
             json!(["meshes\\iron\\Robe", "meshes\\nobody"])
         );
         assert_eq!(all["mods"], json!({ "meshes\\iron\\Robe": "Iron 1" }));
+    }
+
+    #[test]
+    fn the_program_learns_which_archives_the_game_loads() {
+        let mut world = world();
+        let esp = plugin(0, &["Skyrim.esm"]);
+        for (name, file) in [("Linen", "Linen.esp"), ("Wool", "Wool.esp")] {
+            let archive = file.replace("esp", "bsa");
+            world.add(name, &[(file, &esp), (&archive, name.as_bytes())]);
+        }
+        deploy(&mut world);
+        let given = |world: &World, what: &str| -> Vec<String> {
+            let all = ask(world, &["Mine"]).unwrap();
+            let lines = all[format!("{what} given")].as_str().unwrap().lines();
+            lines.map(str::to_owned).collect()
+        };
+        let plugins = given(&world, "plugins");
+        assert_eq!(plugins, ["Skyrim.esm", "Linen.esp", "Wool.esp"]);
+        let mods = given(&world, "mods");
+        assert!(mods.contains(&"Linen.bsa\tLinen 1".into()), "{mods:?}");
+        let line = |name: &str, enabled| Line {
+            name: name.into(),
+            enabled,
+        };
+        let order = vec![line("Wool.esp", true), line("Linen.esp", false)];
+        world.plugins(Some(order)).unwrap();
+        deploy(&mut world);
+        assert_eq!(given(&world, "plugins"), ["Skyrim.esm", "Wool.esp"]);
     }
 
     #[test]

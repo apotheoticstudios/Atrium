@@ -24,16 +24,30 @@ function grouped<T>(all: T[], of: (one: T) => string) {
   }
   return groups
 }
+/** What a file is called that only says which kind of clothes it has. Its folder says more. */
+const VAGUE =
+  /^(cuirass|torso|outfit|body|gloves|gauntlets|boots|shoes|robes?|dress|armou?r|clothes)/i
+const KINDS = /^(meshes|actors|character|body|armou?r|clothes|(fe)?male|[fm])$/i
+/** The last folder that has a name of its own. */
+const folderOf = (mesh: string) =>
+  mesh
+    .split(/[\\/]/)
+    .slice(0, -1)
+    .filter((one) => !KINDS.test(one))
+    .at(-1)
 /** A name for a mesh without files for BodySlide, from the one of its file. */
-const titled = (mesh: string) => capital(nameOf(fileName(mesh).replace(/(_[01])?(\.nif)?$/i, '')))
+const titled = (mesh: string) => {
+  const name = fileName(mesh).replace(/(_[01])?(\.nif)?$/i, '')
+  const all = [VAGUE.test(name) && folderOf(mesh), name]
+  return all
+    .map((one) => one && capital(nameOf(one)))
+    .filter(Boolean)
+    .join(' ')
+}
 /** An outfit that Atrium fitted without files for BodySlide has its path for a name. */
 const shown = (set: string) => (set.includes('\\') ? titled(set) : set)
 /** Whose body it is, from its folder. */
-const personOf = (mesh: string) => {
-  const folders = mesh.split(/[\\/]/).slice(0, -1)
-  const own = folders.filter((one) => !/^(meshes|actors|character|body|(fe)?male|[fm])$/i.test(one))
-  return titled(own.at(-1) ?? mesh)
-}
+const personOf = (mesh: string) => titled(folderOf(mesh) ?? mesh)
 /** Pieces of the same mod in one line. Those of no mod have the name of their file, and its folder. */
 function byMod({ mods }: Plan, meshes: string[]): Line[] {
   const lines = [...grouped(meshes, (mesh) => mods[mesh] ?? '')].sort(([a], [b]) =>
@@ -312,10 +326,19 @@ export function Outfits({
     part: parts.get(mesh.toLowerCase()),
     thing: things.get(mesh.toLowerCase()),
   })
+  const inGame = ({ mesh }: Piece) => called[mesh.toLowerCase().replace(/(_[01])?(\.nif)?$/, '')]
+  /** One without files for BodySlide only has the name of its file, so that from the game is better. */
+  const nameFor = (one: Piece) => (one.set.includes('\\') && inGame(one)) || shown(one.set)
   /** Those of all mods, enabled or not. */
   const all = [...(pieces as Piece[]), ...left]
     .map((one) => ({ ...one, mod: one.mod ?? plan.mods[one.mesh] ?? null }))
-    .sort((a, b) => shown(a.set).localeCompare(shown(b.set)))
+    .sort((a, b) => nameFor(a).localeCompare(nameFor(b)))
+  /** The bodies for each name. Clothes for women and for men are often called the same. */
+  const bodiesOf = new Map<string, Set<string>>()
+  for (const one of all) {
+    if (one.body)
+      bodiesOf.set(nameFor(one), (bodiesOf.get(nameFor(one)) ?? new Set()).add(one.body))
+  }
   // Without the body, no clothes fit and no skin does.
   const canChange = (one: Piece) => !one.fixed && (!BODY.test(one.mesh) || isGone(one))
   const hiddenBy = ({ mesh }: Piece) => plan.hidden?.[mesh.toLowerCase()]
@@ -344,16 +367,18 @@ export function Outfits({
     return capital(doubts.get(key) ?? fine)
   }
   const lineOf = (one: Piece, mod?: string | null): Line => ({
-    ...{ key: one.mesh, name: shown(one.set), of: one.mesh },
+    ...{ key: one.mesh, name: nameFor(one), of: one.mesh },
     more: [mod, BODY.test(one.mesh) && 'Body mesh', stateOf(one)].filter(Boolean).join('. '),
-    aside: canChange(one) && toggle(shown(one.set), [one]),
+    aside: canChange(one) && toggle(nameFor(one), [one]),
   })
-  /** The name from the game, if the other one does not have it already. */
-  const calledOf = ({ mesh, set }: Piece) => {
-    const name = called[mesh.toLowerCase().replace(/(_[01])?(\.nif)?$/, '')]
-    return name && !shown(set).toLowerCase().includes(name.toLowerCase())
-      ? `In the game: ${name}`
-      : ''
+  /** The name from the game, if the other one does not have it already, and for whom it is. */
+  const calledOf = (one: Piece) => {
+    const [name, own] = [inGame(one), nameFor(one)]
+    const isNews = name && !own.toLowerCase().includes(name.toLowerCase())
+    const isShared = (bodiesOf.get(own)?.size ?? 0) > 1
+    const person = isShared && people.find(({ body }) => body === one.body)
+    const whom = person && (person.name === person.body ? person.name : person.name.toLowerCase())
+    return [isNews && `In the game: ${name}`, whom && `For ${whom}`].filter(Boolean).join('. ')
   }
   const ownBodies = plan.noFiles?.filter((mesh) => OWN_BODY.test(mesh)) ?? []
   const noFiles = plan.noFiles?.filter((mesh) => !OWN_BODY.test(mesh)) ?? []
@@ -778,7 +803,7 @@ export function Outfits({
               all={wanted.trim() ? [...all, ...others()] : all}
               wanted={wanted}
               isGone={isGone}
-              stateOf={(one) => `${calledOf(one)}\n${stateOf(one)}`}
+              stateOf={(one) => [nameFor(one), calledOf(one), stateOf(one)].join('\n')}
               lineOf={(one) => lineOf(one, calledOf(one))}
               toggle={(name, those) => {
                 const own = those.filter(canChange)
@@ -970,6 +995,8 @@ const FITTED = 'Up to date. Fitted without BodySlide files'
 /** One that is built, or that is disabled. */
 type Piece = Omit<Plan['left'][number], 'sets' | 'bare'> & {
   set: string
+  /** The one that it is built for. */
+  body?: string
   bare?: boolean
   why?: Why
   fitted?: boolean

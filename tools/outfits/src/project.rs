@@ -83,8 +83,10 @@ pub struct Via {
 /// Finished clothes that go along with a body, see `fit.rs`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fit {
-    /// The files of their mod, for a slim and for a heavy body.
+    /// The files of their mod, for a slim and for a heavy body, or twice the archive with both.
     pub meshes: [PathBuf; 2],
+    /// What is in them, if these are no files of their own.
+    pub ready: Option<Arc<[Vec<u8>; 2]>>,
     /// Which of its shapes the body has in each of them.
     pub worn: [usize; 2],
     pub body: Arc<Set>,
@@ -94,6 +96,17 @@ pub struct Fit {
     pub print: u64,
     /// The shape with the skin of this body, in the place of another one.
     pub skin: Option<String>,
+}
+
+impl Fit {
+    /// The archive that has both files.
+    pub fn archive(&self) -> Option<&Path> {
+        let [file, _] = &self.meshes;
+        let is_archive = file
+            .extension()
+            .is_some_and(|end| end.eq_ignore_ascii_case("bsa"));
+        is_archive.then_some(file)
+    }
 }
 
 /// How the light of a shape is made.
@@ -138,7 +151,10 @@ impl Set {
             // No other set has a name like this.
             name: mesh.split_once('\\').map_or(mesh, |(_, own)| own).into(),
             file: String::new(),
-            path: project.in_data(&format!("{mesh}_1.nif")),
+            path: match fit.archive() {
+                Some(archive) => archive.into(),
+                None => project.in_data(&format!("{mesh}_1.nif")),
+            },
             output: mesh.into(),
             weights: true,
             // Their mod can have another kind of file with this name.
@@ -242,6 +258,8 @@ pub struct Project {
     pub mods: HashMap<String, Mod>,
     /// Files in the Data folder that can be clothes. If there are none, a search finds them.
     pub meshes: Vec<String>,
+    /// Those that are only in an archive, and in which one. In small letters, as a set names them.
+    pub packed: HashMap<String, PathBuf>,
     /// `beneath` is complete. Without that, a mesh in the Data folder can be from the last build.
     pub knows_meshes: bool,
     /// FSMP is there, which moves cloth and hair.
@@ -446,6 +464,14 @@ impl Project {
         self.mods.get(&file.replace('\\', "/").to_lowercase())
     }
 
+    /// The mod of finished clothes.
+    pub fn owner_of_mesh(&self, mesh: &str) -> Option<&Mod> {
+        match self.packed.get(mesh) {
+            Some(archive) => self.owner(archive),
+            None => self.owner_of(&format!("{mesh}_1.nif")),
+        }
+    }
+
     fn in_data(&self, file: &str) -> PathBuf {
         let data = self.folder.parent().and_then(Path::parent);
         data.unwrap_or(&self.folder).join(local(file))
@@ -463,8 +489,21 @@ impl Project {
         (!set.source.is_empty()).then(|| folder.join(local(&set.source)))
     }
 
+    /// What is in there. `None` if it is not there.
+    pub fn source(&self, set: &Set) -> io::Result<Option<Vec<u8>>> {
+        if let Some(ready) = set.fit.as_ref().and_then(|fit| fit.ready.as_ref()) {
+            return Ok(Some(ready[1].clone()));
+        }
+        let file = self.shapes(set).filter(|file| file.is_file());
+        file.map(fs::read).transpose()
+    }
+
     /// The same by its path in Data. Only if it is there.
     pub fn starts_from(&self, set: &Set) -> Option<String> {
+        if set.fit.as_ref().and_then(Fit::archive).is_some() {
+            // Who draws it finds it in there.
+            return set.meshes().pop();
+        }
         let file = self.shapes(set).filter(|file| file.is_file())?;
         let file = file.strip_prefix(&self.folder).ok()?;
         let file = file.to_string_lossy().replace('/', "\\");
@@ -534,6 +573,8 @@ impl Project {
         }
         let known = self.meshes.iter().filter_map(|mesh| worn_name(mesh));
         all.extend(known.map(str::to_owned));
+        all.retain(|mesh| !self.packed.contains_key(&mesh.to_lowercase()));
+        all.extend(self.packed.keys().cloned());
         all.sort();
         Ok(all)
     }
@@ -1133,7 +1174,7 @@ pub fn text(file: &Path) -> io::Result<String> {
 }
 
 /// The name for a mesh that somebody wears. These have one file for thin and one for heavy.
-fn worn_name(file: &str) -> Option<&str> {
+pub fn worn_name(file: &str) -> Option<&str> {
     let lower = file.to_ascii_lowercase();
     let name = lower.rsplit('\\').next()?;
     // Only the arms of what the player wears.

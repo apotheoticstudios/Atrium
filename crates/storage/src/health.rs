@@ -975,6 +975,7 @@ fn inputs<'a>(
             key.starts_with("calientetools/bodyslide/")
                 || key.starts_with("meshes/")
                 || SHAPES.contains(&key)
+                || at_top(key, &[".bsa"]) && !key.ends_with(" - textures.bsa")
         },
         "looks" => &looks::reads,
         _ => return None,
@@ -983,13 +984,16 @@ fn inputs<'a>(
         |file: &&Provider| !file.variant_id.starts_with(MADE) || counted.contains(&file.variant_id);
     let mut hash = Sha256::new();
     let mut any = false;
-    let mut gone = HashSet::new();
+    let (mut gone, mut archives) = (HashSet::new(), HashSet::new());
     for (key, all, winner) in files.filter(|(key, ..)| takes(key)) {
         let left = Some(winner).filter(counts);
         let Some(file) = left.or_else(|| all.iter().rfind(counts)) else {
             gone.insert(key);
             continue;
         };
+        if at_top(key, &[".bsa"]) {
+            archives.insert(key);
+        }
         // It only looks which meshes there are, and a new build of the outfits changes them all.
         let only_name = kind == "clothing" && key.starts_with("meshes/");
         let digest = if only_name { "" } else { &file.digest };
@@ -1002,9 +1006,18 @@ fn inputs<'a>(
         }
         any = true;
     }
-    // With our own shapes it builds the plain body, whatever is in them.
-    if kind == "outfits" && gone.contains(SHAPES[0]) {
-        hash.update(SHAPES[0]);
+    if kind == "outfits" {
+        // With our own shapes it builds the plain body, whatever is in them.
+        if gone.contains(SHAPES[0]) {
+            hash.update(SHAPES[0]);
+        }
+        // Without its plugin, nobody sees an archive, and the last one wins.
+        let of_archive = |key: &&String| {
+            let name = key.rsplit_once('.').map_or("", |(name, _)| name);
+            archives.contains(&*format!("{name}.bsa"))
+        };
+        let plugins: Vec<_> = plugins.iter().filter(of_archive).map(|k| &**k).collect();
+        hash.update(plugins.join("\n"));
     }
     if takes("a.esp") {
         let left = plugins.iter().filter(|key| !gone.contains(key.as_str()));

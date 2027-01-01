@@ -185,6 +185,22 @@ impl Winners {
             .map(|(key, claim)| (key.as_str(), claim.winner()))
     }
 
+    /// The plugins of mods, as the load order needs them.
+    pub(crate) fn plugins(&self) -> Vec<PreviewFile> {
+        let all = self.all().filter(|(key, ..)| at_top(key, &PLUGINS));
+        let all = all.map(|(key, providers, winner)| PreviewFile {
+            key: key.to_owned(),
+            path: winner.path.clone(),
+            providers: providers.to_vec(),
+            winner_id: winner.variant_id.clone(),
+            reason: String::new(),
+            operation: None,
+            before_digest: None,
+            also: None,
+        });
+        all.collect()
+    }
+
     /// Everything that mods have for each path, with the one that wins.
     pub(crate) fn all(&self) -> impl Iterator<Item = (&str, &[Provider], &Provider)> {
         let claims = self.claims.iter();

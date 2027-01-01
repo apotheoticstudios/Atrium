@@ -1406,8 +1406,7 @@ fn a_page_can_read_everything() {
         )],
     );
     data.sets("Plain", &[strange("Plain", "meshes\\a", "robe")]);
-    let rest =
-        "\"unknownBodies\":[],\"noFiles\":null,\"children\":[],\"twice\":[],\"unreadable\":[]}";
+    let rest = "\"unknownBodies\":[],\"mods\":{},\"noFiles\":null,\"children\":[],\"twice\":[],\"unreadable\":[]}";
     let (code, text) = data.run("plan", &["--json"]);
     assert_eq!(code, 0);
     let expected = [

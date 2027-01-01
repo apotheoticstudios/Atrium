@@ -789,6 +789,33 @@ test('an outfit is found by its name in the game', async () => {
   expect(tunic!.slice(0, 2)).toEqual(['Tunic', 'Up to date'])
 })
 
+test('clothes of the game have their names from there, and say for whom they are', async () => {
+  const piece = (file: string, body: string) => ({
+    ...{ set: `armor\\${file}`, mesh: `meshes\\armor\\${file}`, mod: 'Skyrim' },
+    ...{ body, fitted: true },
+  })
+  const pieces = [
+    piece('iron\\f\\cuirass', '3BA'),
+    piece('iron\\m\\cuirass', 'HIMBO'),
+    piece('scout\\m\\cuirass', 'HIMBO'),
+  ]
+  const installed = [['3BA'], ['HIMBO']]
+  const plan = { ...PLAN, installed, guessed: [], pieces }
+  const called = {
+    'meshes\\armor\\iron\\f\\cuirass': 'Iron Armor',
+    'meshes\\armor\\iron\\m\\cuirass': 'Iron Armor',
+  }
+  await show(plan, true, called)
+  const [, ...all] = await lines('All outfits')
+  const fine = 'Up to date. Fitted without BodySlide files'
+  expect(all.map((one) => one.slice(0, 2))).toEqual([
+    ['Iron Armor', `For women. ${fine}`],
+    ['Iron Armor', `For men. ${fine}`],
+    // The file only says what it is, and its folder says more.
+    ['Scout Cuirass', fine],
+  ])
+})
+
 test('each outfit says in one sentence how it is, and why a build is needed', async () => {
   const piece = (set: string, why?: Why, part?: Part) => ({
     ...{ set, mesh: `Meshes\\${set}`, mod: 'Robes', body: '3BA' },

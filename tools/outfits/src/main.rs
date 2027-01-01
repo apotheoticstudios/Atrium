@@ -12,6 +12,10 @@ mod fit;
 mod form;
 mod game;
 mod json;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../looks/tests/setup/mesh.rs"]
+mod made;
 mod make;
 /// The surface of a body is read there.
 #[allow(dead_code)]
@@ -71,6 +75,9 @@ nothing if it cannot tell. The mesh is named as for --leave.
                         its shape too
   --mods <file>         Names the mods. Each line has a file in the Data folder, a tab, and the mod.
                         A mod that comes later wins over those before it
+  --plugins <file>      Names the active plugins, one in each line, in the order of the game. With it,
+                        clothes that are only in an archive get the shape of the body too, also those
+                        of the game itself
   --free <bytes>        How much space the drive has. Without enough for the build and for a copy of
                         everything that is built, nothing starts
   --alone               Does not start BodySlide if it is there. `bodySlide` in the JSON object is
@@ -86,6 +93,7 @@ struct Input {
     json: bool,
     beneath: Option<PathBuf>,
     mods: Option<PathBuf>,
+    plugins: Option<PathBuf>,
     free: Option<u64>,
     until_closed: bool,
     alone: bool,
@@ -100,7 +108,7 @@ struct Input {
 fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
     let mut plain = Vec::new();
     let mut program = None;
-    let (mut beneath, mut mods, mut free) = (None, None, None);
+    let (mut beneath, mut mods, mut plugins, mut free) = (None, None, None, None);
     let (mut json, mut until_closed, mut alone) = (false, false, false);
     let (mut answers, mut off) = (Answers::default(), Vec::new());
     while let Some(arg) = args.next() {
@@ -145,6 +153,7 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
             "--bodyslide" => program = Some(PathBuf::from(value()?)),
             "--beneath" => beneath = Some(PathBuf::from(value()?)),
             "--mods" => mods = Some(PathBuf::from(value()?)),
+            "--plugins" => plugins = Some(PathBuf::from(value()?)),
             "--free" => {
                 let bytes = value()?;
                 let odd = |_| format!("{bytes} is not a number of bytes.");
@@ -180,6 +189,7 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
         json,
         beneath,
         mods,
+        plugins,
         free,
         until_closed,
         alone,
@@ -247,6 +257,12 @@ fn run(input: Input) -> Result<u8, String> {
     if let Some(file) = &input.mods {
         let mods = mods(file).map_err(|e| format!("{}: {e}", file.display()))?;
         (project.mods, project.meshes) = mods;
+    }
+    if let Some(file) = &input.plugins {
+        let about = |e: io::Error| format!("{}: {e}", file.display());
+        let plugins = fs::read_to_string(file).map_err(about)?;
+        let plugins: Vec<_> = plugins.lines().map(str::to_owned).collect();
+        game::look_into(&mut project, &input.data, &plugins).map_err(|e| e.to_string())?;
     }
     if project.sets.is_empty() {
         return Err(format!("There are no slider sets in {}.", folder.display()));
@@ -1112,6 +1128,11 @@ fn as_json(
         fields.extend(shape.map(|file| ("shape", text(&file))));
         with_part(&set.output, &set.name, &fields)
     });
+    let packed = no_files.iter().flatten().filter_map(|mesh| {
+        let own = project.packed.get(mesh).and(project.owner_of_mesh(mesh))?;
+        Some((mesh.as_str(), text(&own.name)))
+    });
+    let packed: Vec<_> = packed.collect();
     let failed = causes.iter().flat_map(|cause| &cause.sets);
     let failed = failed.map(|set| object([("set", text(set)), ("why", maybe(faults.get(set)))]));
     // Each reason once, with everything that was not built because of it.
@@ -1165,6 +1186,8 @@ fn as_json(
         ("pieces", list(pieces)),
         ("bodySlide", state.map_or(0, |state| state.rest).to_string()),
         ("unknownBodies", texts(&plan.unknown_bodies)),
+        // Atrium knows the mods of those that are not in an archive.
+        ("mods", json::map(packed)),
         ("noFiles", or_null(no_files.map(|all| texts(&all)))),
         ("children", texts(&plan.children)),
         ("twice", texts(&project.twice)),

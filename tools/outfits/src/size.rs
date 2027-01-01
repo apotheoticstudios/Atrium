@@ -149,9 +149,8 @@ pub fn presets(file: &Path) -> io::Result<HashMap<String, HashMap<String, Values
 
 impl Body {
     fn read(project: &Project, set: &Set) -> io::Result<Option<Self>> {
-        let source = project.shapes(set).filter(|file| file.is_file());
-        let surface = source.map(fs::read).transpose()?;
-        let Some(mut surface) = surface.and_then(|file| mesh::surface(&file)) else {
+        let source = project.source(set)?;
+        let Some(mut surface) = source.and_then(|file| mesh::surface(&file)) else {
             return Ok(None);
         };
         let shapes = sliders(project, set)?.0.into_values().map(|mut all| {

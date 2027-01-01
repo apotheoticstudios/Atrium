@@ -34,8 +34,7 @@ pub fn mend<'a>(
     output: &Path,
     change: Option<Change<'a>>,
 ) -> io::Result<Option<String>> {
-    let source = project.shapes(set).filter(|file| file.is_file());
-    let Some(file) = source.map(fs::read).transpose()? else {
+    let Some(file) = project.source(set)? else {
         return Ok(None);
     };
     let Some(places) = places(&file) else {

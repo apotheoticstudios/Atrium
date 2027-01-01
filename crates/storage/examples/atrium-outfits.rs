@@ -92,9 +92,10 @@ fn main() {
         "beneath": beneath,
         "answers given": given,
         "mods given": fs::read_to_string(after("--mods").unwrap()).unwrap(),
+        "plugins given": fs::read_to_string(after("--plugins").unwrap()).unwrap(),
         "answers": args[3..].iter().filter(|arg| {
-            let own = ["--json", "--beneath", "--mods", "--answers", "--until-closed", "--bodyslide", "--alone"];
-            let files = ["--beneath", "--mods", "--answers", "--bodyslide"].map(after);
+            let own = ["--json", "--beneath", "--mods", "--plugins", "--answers", "--until-closed", "--bodyslide", "--alone"];
+            let files = ["--beneath", "--mods", "--plugins", "--answers", "--bodyslide"].map(after);
             !own.contains(&arg.as_str()) && !files.contains(&Some(*arg))
         }).collect::<Vec<_>>(),
     });

@@ -21,6 +21,10 @@ SLIDERS = {'Waist': lambda part, up: part == 0 and math.exp(-((up - 86) / 9) ** 
            # To the shape that this body and the one of BHUNP have in common.
            '7B Lower': lambda part, up: part < 2 and up < 86 and 1, '7B Upper': lambda part, up: part < 2 and up >= 86 and 1,
            '7B Bombshell High': lambda part, up: part < 2 and 1.6}
+# With these together, HIMBO looks like the men of the game. Here only two of them do something.
+KNOWN = (pathlib.Path(HERE).parent / 'outfits/src/known.txt').read_text('utf-8').split('# HIMBO')[1].split(':')[1]
+MEN = sorted({one.strip().rsplit(' ', 1)[0] for one in re.split('[,;]', KNOWN)})
+SLIDERS |= {name: lambda part, up, more={'PecsDecrease': -.8, 'Weight 0 to 1': .8}.get(name, 0): part < 2 and more for name in MEN}
 
 
 def between(table, up):
@@ -168,6 +172,23 @@ def worn(name, sex, values, wide=0):
     around = [corners for corners in triangles if max(corners) < count and skin[corners[0]][0][2] > 20]
     return nif([('Skin', skin, triangles, f'textures\\actors\\character\\{sex}\\{sex}body_1.dds', True), (name, cloth, around, 'textures\\clothes\\coat.dds', False)],
                ['NPC Pelvis [Pelv]', 'NPC Spine [Spn0]'])
+
+
+def archive(files):
+    """A `.bsa` with these files, each in a folder of its own."""
+    names = [file.replace('/', '\\').rsplit('\\', 1) for file in files]
+    folders, ends = sum(len(folder) + 1 for folder, _ in names), b''.join(name.encode() + b'\0' for _, name in names)
+    head = b'BSA\0' + numbers(105, 36, 3, len(files), len(files), folders, len(ends), 0) + numbers(0, 0, 1, 0, 0, 0) * len(files)
+    at, lists = len(head) + folders + len(files) * 17 + len(ends), b''
+    for (folder, _), content in zip(names, files.values()):
+        lists += named(folder + '\0') + bytes(8) + numbers(len(content), at)
+        at += len(content)
+    return head + lists + ends + b''.join(files.values())
+
+
+def packed(all):
+    """An archive with clothes: their folder and name, for whom, and the shape of the body in them, slim and heavy."""
+    return archive({f'meshes/{name}_{weight}.nif': worn(name.rsplit('/', 1)[1], sex, shape[weight]) for name, sex, shape in all for weight in (0, 1)})
 
 
 def for_bhunp(mod, names):
