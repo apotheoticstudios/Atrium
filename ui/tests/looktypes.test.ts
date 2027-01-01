@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { Looks } from '../looks'
 import { someOf } from '../features/Crowd'
-import { comesTo, isOf, shareOf, startOf, STARTS } from '../features/LookTypes'
+import { comesTo, isOf, isType, shareOf, startOf, STARTS } from '../features/LookTypes'
 
 const KINDS = ['slim', 'slim', 'curvy', 'curvy/very', 'curvy/very', 'other']
 const all = (numbers: Record<string, number>) =>
@@ -37,6 +37,11 @@ test('a type is each part of it in this order, or a tag', () => {
   expect(['back/tattoos', 'tattoos/arms', 'tattoos/back/back'].some((of) => isOf(one, of))).toBe(
     false,
   )
+})
+
+test('a name with a star and a slash is no type', () => {
+  expect(['*/slim', '*women/slim', '*men/slim'].every(isType)).toBe(true)
+  expect(['*', '*women', '*NEW* 3BA/Slim', 'Slim'].some(isType)).toBe(false)
 })
 
 test('what is not there any more takes nothing from the others', () => {

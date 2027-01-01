@@ -508,6 +508,10 @@ pub fn fill_in(names: &mut Vec<String>, known: &[&Item]) {
 /// All that `Name*` or `*/kind` means. Nothing without a `*`.
 fn meant(name: &str, known: &[&Item]) -> Vec<String> {
     let start = name.strip_suffix('*').map(str::to_lowercase);
+    // Its own name can end like this too.
+    if start.is_some() && known.iter().any(|item| item.name == name) {
+        return vec![name.into()];
+    }
     let kind = name.strip_prefix("*/");
     let fits = |item: &&&Item| match (&start, kind) {
         (Some(start), _) => item.name.to_lowercase().starts_with(start),

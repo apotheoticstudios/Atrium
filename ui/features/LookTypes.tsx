@@ -73,7 +73,7 @@ export const typeName = ({ kinds }: Looks, kind: string) =>
 export const shortName = (is: Looks, kind: string) => typeName(is, kind.replace(/^tattoos\//, ''))
 
 /** A rule can give all of a type, such as `*women/athletic`, and then new mods count too. */
-export const isType = (value: string) => value.startsWith('*') && value.includes('/')
+export const isType = (value: string) => /^\*(women|men)?\//.test(value)
 export const kindIn = (value: string) => value.slice(value.indexOf('/') + 1)
 
 /** The tags of shapes, in the order to show them. */

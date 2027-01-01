@@ -658,6 +658,22 @@ fn the_player_can_have_a_shape() {
     }
 }
 
+/// Who chooses it wants this one, and not all that start like it.
+#[test]
+fn a_shape_can_have_a_star_at_its_end() {
+    let setup = full("a_shape_can_have_a_star");
+    let text = r#"<SliderPresets><Preset name="Sli*" set="CBBE Body">
+        <SetSlider name="Waist" size="both" value="50"/></Preset></SliderPresets>"#;
+    let file = "CalienteTools/BodySlide/SliderPresets/star.xml";
+    setup.write(file, text.as_bytes());
+    for (name, expected) in [("Sli*", &["Sli*"][..]), ("Sl*", &["Sli*", "Slim"])] {
+        let (_, _, list) = setup.list(json!([{ "name": "All", "presets": [name] }]));
+        let mut shapes = lines(&list, "shape");
+        shapes.sort_unstable();
+        assert_eq!(shapes, expected);
+    }
+}
+
 #[test]
 fn a_shape_is_the_preset_without_the_usual_values() {
     let setup = full("a_shape_is_the_preset");
