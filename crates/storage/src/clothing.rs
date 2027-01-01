@@ -323,8 +323,8 @@ impl Store {
         self.find_idle(&target.id, &mut choices.idle)?;
         Ok(Clothing {
             needed,
-            distributor: ready.data.join(DISTRIBUTOR).is_file(),
-            patcher: ready.data.join(PATCHER).is_file(),
+            distributor: ready.has(DISTRIBUTOR)?,
+            patcher: ready.has(PATCHER)?,
             choices,
             plan,
             saved,
@@ -533,7 +533,7 @@ impl Store {
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, true)?;
         let (plan, files) = ready.write(rules)?;
         // The list alone needs nobody to read it.
-        if files.len() > 1 && !ready.data.join(DISTRIBUTOR).is_file() {
+        if files.len() > 1 && !ready.has(DISTRIBUTOR)? {
             return Err(NO_DISTRIBUTOR);
         }
         let news = plan
@@ -713,6 +713,16 @@ pub(crate) struct Ready {
     pub mods: HashMap<String, String>,
 }
 impl Ready {
+    /// If this file is in Data after the next deployment, which each save does by itself.
+    fn has(&self, path: &str) -> Result<bool> {
+        let list = fs::read_to_string(self.folder.path().join(OVER))?;
+        let mut lines = list.lines().filter_map(|line| line.split_once('\t'));
+        let new = lines.find(|(name, _)| name.eq_ignore_ascii_case(path));
+        Ok(match new {
+            Some((_, place)) => !place.is_empty(),
+            None => self.data.join(path).is_file(),
+        })
+    }
     pub fn command(&self, what: &str) -> Command {
         let mut command = Command::new(&self.program);
         let list = self.folder.path().join("plugins.txt");
@@ -1288,10 +1298,15 @@ mod tests {
         assert_eq!((refused.code, &*refused.message), ("CLOTHING", said));
         fs::remove_file(refuse).unwrap();
 
-        world.rows[0].enabled = false;
-        world.save();
-        deploy(&mut world);
-        assert_eq!(ask(&mut world, &guards).unwrap()["distributor"], false);
+        // What is turned on or off now counts, as the next deployment brings it.
+        for (on, deployed) in [(false, false), (false, true), (true, false), (false, true)] {
+            world.rows[0].enabled = on;
+            world.save();
+            if deployed {
+                deploy(&mut world);
+            }
+            assert_eq!(ask(&mut world, &guards).unwrap()["distributor"], on);
+        }
         assert_eq!(
             keep(&mut world, &guards).unwrap_err().code,
             "NO_DISTRIBUTOR"

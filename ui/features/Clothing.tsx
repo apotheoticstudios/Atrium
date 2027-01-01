@@ -403,10 +403,10 @@ export function Clothing({
             : needed
               ? 'Everybody gets their own clothes back once you save.'
               : !mods.length
-                ? 'No mod in this profile has clothes. Install one, then deploy.'
+                ? 'No mod in this profile has clothes. Install one first.'
                 : fresh.length
                   ? `${count(fresh.length, 'mod')} ${fresh.length === 1 ? 'has' : 'have'} clothes that nobody wears yet.`
-                  : 'No mod has clothes that nobody wears yet. Install one, then deploy.'
+                  : 'No mod has clothes that nobody wears yet. Install one first.'
   /** How many people get something, and for how many of them that is new. */
   function stands() {
     const all = `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} new clothes`

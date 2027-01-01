@@ -334,7 +334,7 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   expect(button('Save and deploy')).toBeDefined()
   await press('New clothes for everyone')
   await looked()
-  expect(status()).toBe('No mod has clothes that nobody wears yet. Install one, then deploy.')
+  expect(status()).toBe('No mod has clothes that nobody wears yet. Install one first.')
   expect((button('Dress everyone') as HTMLButtonElement).disabled).toBe(true)
   await open('Your mods')
   await press('Clothes of Silk')
@@ -482,7 +482,7 @@ async function made(
 test('whoever has no mod with clothes is led to the clothes on Nexus Mods', async () => {
   const site = nexus()
   await made(() => ({ ...PLAN, mods: [] }), undefined, undefined, { nexus: site.api })
-  expect(status()).toBe('No mod in this profile has clothes. Install one, then deploy.')
+  expect(status()).toBe('No mod in this profile has clothes. Install one first.')
   expect(text('.at-pane')).toContain('Install a mod with clothes first.')
   expect(button('Dress everyone')).toBeUndefined()
   await press('Browse mods')
