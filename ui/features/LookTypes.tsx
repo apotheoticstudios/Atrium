@@ -11,10 +11,14 @@ const CREATURES = 'is for creatures'
 type Named = Tagged & { name: string }
 type Types = LooksRules['types']
 
+/** "Slim 9" comes before "Slim 10". */
+export const order = new Intl.Collator('en', { numeric: true })
+export const byName = (a: { name: string }, b: { name: string }) => order.compare(a.name, b.name)
+
 /** All looks with what the user knows better. The program does the same. */
 export function corrected(is: Looks, types: Types = {}): Looks {
   const fix = <One extends Named>(bag: Bag, all: One[]) =>
-    all.map((one): One => {
+    [...all].sort(byName).map((one): One => {
       const tags = { ...(one.file && types.files?.[one.file]), ...types[bag]?.[one.name] }
       const kind = is.kinds[bag].includes(tags.kind!) ? tags.kind : undefined
       const isKnown = !tags.for || is.kinds.made_for.includes(tags.for)

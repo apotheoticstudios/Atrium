@@ -23,6 +23,7 @@ import {
   several,
   type Draw,
   type Start,
+  byName,
 } from './LookTypes'
 import {
   apart,
@@ -1004,7 +1005,7 @@ export function Looks({
     const followers = 'followers'.includes(wanted)
       ? lines
           .filter(({ follows }) => follows)
-          .sort((a, b) => +alone.has(b.id) - +alone.has(a.id) || (a.name < b.name ? -1 : 1))
+          .sort((a, b) => +alone.has(b.id) - +alone.has(a.id) || byName(a, b))
       : []
     const names = new Set(lines.map(({ name }) => name))
     /** Whoever is not in the plugins any more is left out. */
@@ -1662,9 +1663,9 @@ const isEmpty = ({ presets, skins, paints, stay }: LooksRule) =>
   !stay && !presets.length && !skins.length && !paints.length
 const without = (all: string[], name: string) => all.filter((one) => one !== name)
 
-/** Those who get something come first. Whoever never changes stays in their place in the list. */
+/** By their names, and those who get something come first. Whoever never changes stays in their place. */
 function inOrder(is?: Answer) {
-  const all = is?.plan?.npcs ?? is?.adults ?? []
+  const all = [...(is?.plan?.npcs ?? is?.adults ?? [])].sort(byName)
   const never = new Set(is?.people.never)
   const isFirst = all.map((one) => gets(one) || never.has(one.id))
   const lines = [...all.filter((_, i) => isFirst[i]), ...all.filter((_, i) => !isFirst[i])]

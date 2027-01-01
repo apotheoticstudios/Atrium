@@ -2,7 +2,17 @@ import { useState, type ReactNode } from 'react'
 import type { Bag, Looks, LooksRules, LookTags, Sex, Tagged } from '../looks'
 import { Sign } from './Garments'
 import { FEW, Find, Part, Select, Tiles, type Tile } from './Bench'
-import { decided, isOf, isOpen, samples, Tags, typeName, typesOf, type Draw } from './LookTypes'
+import {
+  decided,
+  order as names,
+  isOf,
+  isOpen,
+  samples,
+  Tags,
+  typeName,
+  typesOf,
+  type Draw,
+} from './LookTypes'
 import { count, list } from './words'
 
 type Item = Tagged & {
@@ -263,7 +273,7 @@ export function LookBag({
   // What was off can always be seen, so that it can come back.
   const [stay] = useState(out)
   const there = sorted(is, bag)
-  const mods = [...new Set(items.flatMap(({ mod }) => mod ?? []))].sort()
+  const mods = [...new Set(items.flatMap(({ mod }) => mod ?? []))].sort(names.compare)
   const known = new Map<string, Item[]>()
   for (const one of items) known.set(one.name, [...(known.get(one.name) ?? []), one])
   const wanted = query.trim()

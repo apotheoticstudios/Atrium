@@ -144,7 +144,7 @@ test('one press gives everyone a look, and nothing changes before the second one
   expect(document.querySelector('[aria-label="Tools, looks not saved yet"]')).not.toBeNull()
   expect(button('A look for everyone')!.textContent).toBe('On')
   await find('of the')
-  expect(lines()[0]).toEqual(['First of the Guards', 'Slim with Fair, Rough'])
+  expect(lines()[0]).toEqual(['First of the Farmers', 'Slim with Fair, Rough'])
   expect(existsSync(LIST())).toBe(false)
 
   // The window also shows what the deploy says.
@@ -232,7 +232,7 @@ test('a group has its own look, and stands in its place', async () => {
   expect(chosen('How many of Farmers get a tattoo')).toEqual(['All of them'])
   await looked()
   await find('of the')
-  expect(lines()[2]).toEqual(['First of the Farmers', 'Rough and Leaf'])
+  expect(lines()[0]).toEqual(['First of the Farmers', 'Rough and Leaf'])
   // Several can count, and without any it is as before.
   await go('Farmers')
   await choose('Skin for Farmers', 'Fair')
@@ -304,9 +304,9 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
   await until(() => status().startsWith('2 people'))
   // It counts for all records of this person, and nobody else moves to this place.
   expect(lines().slice(0, 3)).toEqual([
-    ['First of the Guards', 'As in the game: you chose it', 'Never changes'],
-    ['Second of the Guards', 'As in the game: you chose it', 'Never changes'],
     ['First of the Farmers', 'Slim with Fair, Rough'],
+    ['First of the Guards', 'As in the game: you chose it', 'Never changes'],
+    ['Second of the Farmers', 'Slim with Fair, Rough'],
   ])
   await go('General')
   expect(followers()).toBe('Off')
@@ -1285,6 +1285,25 @@ test('a look for everyone does not take any shape from a group', async () => {
   expect(sent.at(-1)!.rules).toEqual([])
 })
 
+test('numbers in names are in the order of numbers', async () => {
+  const npcs = ['Maid 10', 'Maid 2', 'Cook'].map((name) => ({ ...person(name), follows: true }))
+  const presets = ['Fern 10', 'Fern 9'].map((name) => ({ ...shape(name, 'female'), size: 3 }))
+  await made(() => ({ ...TWO, presets, plan: { ...TWO.plan!, npcs } }))
+  await press('Give everyone a look')
+  await looked()
+  await go('People')
+  const names = lines().map(([name]) => name)
+  const sorted = ['Cook', 'Maid 2', 'Maid 10']
+  // The followers, and all of them.
+  expect(names).toEqual([...sorted, ...sorted])
+  await go('Guards')
+  const tiles = [...document.querySelectorAll('[aria-label^="Shape of"] .t-strong')]
+  expect(tiles.map((one) => one.textContent).filter((name) => /Fern/.test(name!))).toEqual([
+    'Fern 9',
+    'Fern 10',
+  ])
+})
+
 test('who can get one of many looks has no wall of names', async () => {
   const many = (name: string, more: number) => `one of ${name} 1, ${name} 2 and ${more} more`
   const paint = (name: string) => `${many(name, 1127)}, by chance, from General, for 15 of 100`
@@ -1306,8 +1325,8 @@ test('who can get one of many looks has no wall of names', async () => {
   await looked()
   await go('People')
   expect(lines()).toEqual([
-    ['Guard', 'One of 102 shapes with one of 31 skins, some with a tattoo'],
     ['All', 'Slim with one of 31 skins, each with a tattoo'],
+    ['Guard', 'One of 102 shapes with one of 31 skins, some with a tattoo'],
     ['Three', 'Slim with one of 31 skins, some with a tattoo'],
     ['Two', 'Slim with one of 31 skins and one of Oak, Leaf, with a chance of 15%'],
   ])
