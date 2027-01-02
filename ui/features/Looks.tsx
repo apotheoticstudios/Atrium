@@ -19,6 +19,7 @@ import {
   startOf,
   tree,
   typeName,
+  whomFor,
   withNumbers,
   several,
   type Draw,
@@ -483,6 +484,8 @@ export function Looks({
   /** Whether the page of this group has shapes for them. */
   const shows = (sex: Sex) =>
     (sex === 'female' ? group?.women : group?.men) !== 0 && presets.some((one) => one.sex === sex)
+  /** If nobody else is in this group. */
+  const only = group?.men === 0 ? 'female' : group?.women === 0 ? 'male' : undefined
   /** The same for the shapes of the women or the men, which are one list in the rule. */
   const pickShape = (sex: Sex) => {
     const now = rule?.presets ?? []
@@ -633,30 +636,41 @@ export function Looks({
       )}
     </LastGame>
   )
-  const byFit = (from: Parameters<typeof tilesOf>[0], whose = false) => tilesOf(from, words, whose)
+  const byFit = (from: Parameters<typeof tilesOf>[0]) => tilesOf(from, words)
   /** What a rule can give. The rest is only there if somebody chose it all the same. */
   const known = <One extends Tagged & { name: string }>(from: One[], own: string[] = []) =>
     from.filter(({ name, out }) => !out || own.includes(name))
+  /** The same without what is only for the others. */
+  const forThem = <One extends Tagged & { name: string; sexes?: Sex[] }>(
+    from: One[],
+    sexes: Sex[],
+    own: string[] = [],
+  ) =>
+    known(from, own).filter(
+      (one) => own.includes(one.name) || !one.sexes || one.sexes.some((sex) => sexes.includes(sex)),
+    )
   /** Tattoos to choose from, with those for another body at the end. */
-  const paints = (sexes: Sex[], from: Answer['paints']) =>
+  const paints = (from: Answer['paints']) =>
     [...from]
-      .filter((one) => !one.sexes || one.sexes.some((sex) => sexes.includes(sex)))
       .sort((a, b) => +(a.fits === false) - +(b.fits === false))
       .map(({ name, label = name, mod, sexes, fits, ...tags }) => ({
         value: name,
         name: label,
-        about:
-          [
-            ...(sexes?.length === 1 ? [`For ${SEXES[sexes[0]!]}`] : []),
-            ...(tags.made_for ? [`Made for ${tags.made_for}`] : []),
-            ...(fits === false ? ['Made for another body'] : []),
-            ...(mod ? [`From ${mod}`] : []),
-          ].join('. ') || undefined,
+        about: [
+          whomFor({ sexes }),
+          ...(tags.made_for ? [`Made for ${tags.made_for}`] : []),
+          ...(fits === false ? ['Made for another body'] : []),
+          ...(mod ? [`From ${mod}`] : []),
+        ].join('. '),
         words: words({ ...tags, mod }, name),
       }))
   /** Also finds it by its type. */
   const words = ({ kind, tags = [], made_for, mod }: Tagged, name = '') =>
     [name, mod, made_for, typeName(is, [kind, ...tags].join('/'))].join('\n')
+  /** What the mods bring for those of this group. */
+  const ours: Sex[] = only ? [only] : ['female', 'male']
+  const theirSkins = forThem(is.skins, ours, rule?.skins)
+  const theirInk = forThem(is.paints, ours, rule?.paints)
   /** "58 of 120 people" */
   const getting = (name: string) => {
     const some = lines.filter((one) => isHere(one, name) && gets(one))
@@ -729,14 +743,14 @@ export function Looks({
           [
             ...(['presets', 'shape', 'Shapes'] as const),
             signed('presets', {
-              all: paired(byFit(merge(presets), true), 'One press counts for both'),
+              all: paired(byFit(merge(presets)), 'One press counts for both'),
             }),
             presets,
           ],
-          ['skins', 'skin', 'Skins', signed('skins', { all: byFit(is.skins, true) }), is.skins],
+          ['skins', 'skin', 'Skins', signed('skins', { all: byFit(is.skins) }), is.skins],
           [
             ...(['paints', 'tattoo', 'Tattoos and paint'] as const),
-            signed('paints', { all: paints(['female', 'male'], is.paints) }),
+            signed('paints', { all: paints(is.paints) }),
             is.paints,
           ],
         ] as [Bag, string, string, { all: Tile[] }, (Bring['items'][0] & { fits?: boolean })[]][])
@@ -750,7 +764,7 @@ export function Looks({
     const others = lost.map((name) => ({ value: name, name, about: 'Not in this profile' }))
     return { key, what, title, tiles: [...tiles, ...others], items, fit, draw: draw[key] }
   })
-  const [, bagAt, kindAt = '', findAt = ''] = at.startsWith(MODS) ? at.split('\n') : []
+  const [, bagAt, kindAt = '', findAt = '', whomAt = ''] = at.startsWith(MODS) ? at.split('\n') : []
   const bag = bags.find(({ key }) => key === bagAt)
 
   /** What everybody can get by chance, for the sliders. */
@@ -912,16 +926,13 @@ export function Looks({
     }
     if (plan && !looking && !now.length && isEmpty(rule))
       return <p className="t-body muted">Nobody with this name can get a look in this profile.</p>
-    const ink = known(is!.paints, rule.paints).filter(
-      (one) => !one.sexes || one.sexes.some((sex) => sexes.includes(sex)),
-    )
-    const inks = paints(sexes, ink)
+    const ink = forThem(is!.paints, sexes, rule.paints)
+    const inks = paints(ink)
     const own = known(presets, rule.presets).filter(({ sex }) => sexes.includes(sex))
     const shapes = merge(own)
-    const skins = known(is!.skins, rule.skins).filter((skin) =>
-      skin.sexes.some((sex) => sexes.includes(sex)),
-    )
-    const by = { is: is!, any: (kind: string) => `${ALL}/${kind}` }
+    const skins = forThem(is!.skins, sexes, rule.skins)
+    const only = sexes.length === 1 ? sexes[0] : undefined
+    const by = { is: is!, only, any: (kind: string) => `${ALL}/${kind}` }
     return (
       <>
         {!looking && !isEmpty(rule) && (
@@ -1001,7 +1012,7 @@ export function Looks({
                 marked('presets', byFit(shapes)),
                 now.map(({ shape }) => shape),
               ),
-              sexes.length === 1 ? sexes[0] : undefined,
+              only,
               now.length === 1 ? now[0]!.weight : undefined,
             )}
           />
@@ -1326,6 +1337,7 @@ export function Looks({
             {...{ is, bag, setTags }}
             start={kindAt}
             find={findAt}
+            for={whomAt}
             about={bag.key === 'paints' && later}
             out={outOf(bag.key)}
             types={all.types}
@@ -1371,7 +1383,7 @@ export function Looks({
                   ...inTypes(
                     is,
                     'presets',
-                    byFit(shapesForYou, true),
+                    byFit(shapesForYou),
                     // Those that do nothing for this character come last.
                     shapesForYou.map((one) => ({ ...one, fits: one.fits && isForYou(one.sexes) })),
                   ),
@@ -1440,18 +1452,15 @@ export function Looks({
                 is={is}
                 bag="skins"
                 draw={draw.skins}
-                of={known(is.skins, rule?.skins)}
+                of={theirSkins}
+                only={only}
                 any={(kind) => `${ALL}/${kind}`}
                 title="Skin"
                 label={`Skin for ${at}`}
                 find="Find a skin"
                 {...signed(
                   'skins',
-                  pick(
-                    'skins',
-                    marked('skins', byFit(known(is.skins, rule?.skins), true)),
-                    automatic('skin'),
-                  ),
+                  pick('skins', marked('skins', byFit(theirSkins)), automatic('skin')),
                 )}
               />
             )}
@@ -1460,7 +1469,8 @@ export function Looks({
                 is={is}
                 bag="paints"
                 draw={draw.paints}
-                of={known(is.paints, rule?.paints)}
+                of={theirInk}
+                only={only}
                 any={(kind) => `${ALL}/${kind}`}
                 title="Tattoos and paint"
                 about={later}
@@ -1468,18 +1478,14 @@ export function Looks({
                 find="Find a tattoo"
                 {...signed(
                   'paints',
-                  pick(
-                    'paints',
-                    marked('paints', paints(['female', 'male'], known(is.paints, rule?.paints))),
-                    [
-                      {
-                        value: AUTOMATIC,
-                        name: 'Automatic',
-                        about: everybody && has('paints') ? 'As many as in General' : 'None',
-                      },
-                      { value: ALL, name: 'Any tattoo or paint' },
-                    ],
-                  ),
+                  pick('paints', marked('paints', paints(theirInk)), [
+                    {
+                      value: AUTOMATIC,
+                      name: 'Automatic',
+                      about: everybody && has('paints') ? 'As many as in General' : 'None',
+                    },
+                    { value: ALL, name: 'Any tattoo or paint' },
+                  ]),
                 )}
               />
             )}
@@ -1753,6 +1759,7 @@ function inOrder(is?: Answer) {
 function tilesOf(
   all: (Tagged & {
     name: string
+    sex?: Sex
     sexes?: Sex[]
     fits: boolean
     now?: boolean
@@ -1760,10 +1767,9 @@ function tilesOf(
     megabytes?: number
   })[],
   words: (one: Tagged) => string,
-  whose: boolean,
 ): Tile[] {
   const sexOf = ({ size, sexes }: (typeof all)[number]) =>
-    whose && size !== undefined ? +!!sexes?.includes('male') : 0
+    size !== undefined ? +!!sexes?.includes('male') : 0
   return [...all]
     .sort(
       (a, b) =>
@@ -1772,19 +1778,18 @@ function tilesOf(
         (a.size ?? Infinity) - (b.size ?? Infinity) ||
         0,
     )
-    .map(({ name, sexes, fits, now, size, megabytes, ...tags }) => ({
+    .map(({ name, sex, sexes, fits, now, size, megabytes, ...tags }) => ({
       value: name,
       name,
-      about:
-        [
-          ...(fits && !tags.out && size !== undefined ? [sized(size, 'now')] : []),
-          ...(whose && sexes ? [`For ${sexes.map((sex) => SEXES[sex]).join(' and ')}`] : []),
-          ...(whose && megabytes ? [`${megabytes.toLocaleString('en-US')} MB`] : []),
-          ...(now ? ['The one that people have now'] : []),
-          ...(tags.made_for ? [`Made for ${tags.made_for}`] : []),
-          ...(fits ? [] : ['Made for another body']),
-          ...(tags.mod && tags.mod !== name ? [`From ${tags.mod}`] : []),
-        ].join('. ') || undefined,
+      about: [
+        whomFor({ sex, sexes }),
+        ...(fits && !tags.out && size !== undefined ? [sized(size, 'now')] : []),
+        ...(megabytes ? [`${megabytes.toLocaleString('en-US')} MB`] : []),
+        ...(now ? ['The one that people have now'] : []),
+        ...(tags.made_for ? [`Made for ${tags.made_for}`] : []),
+        ...(fits ? [] : ['Made for another body']),
+        ...(tags.mod && tags.mod !== name ? [`From ${tags.mod}`] : []),
+      ].join('. '),
       words: words(tags),
     }))
 }

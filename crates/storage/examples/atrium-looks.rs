@@ -3,7 +3,7 @@
 // Both are left alone if one of them never changes, since the second is the first in a battle.
 // A file `refuse` in Data makes it refuse. The files in the list behind `--over` count as deployed.
 // Each mod in the list behind `--skins` is a skin too, and the files that are not in Data need a new
-// place in the game.
+// place in the game. A tattoo in a texture is for whom the mod in the list behind `--mods` is.
 use serde_json::{json, Value};
 use std::{collections::HashMap, env, fs, path::Path, process::exit};
 
@@ -28,7 +28,7 @@ fn main() {
         let list: Vec<_> = args.drain(at..at + 2).collect();
         fs::read_to_string(&list[1]).unwrap()
     };
-    let (over, mods) = (list("--over"), list("--skins"));
+    let (over, mods, of_files) = (list("--over"), list("--skins"), list("--mods"));
     let mods: Vec<[&str; 3]> = mods
         .lines()
         .map(|line| Vec::from_iter(line.split('\t')).try_into().unwrap())
@@ -63,6 +63,12 @@ fn main() {
                 skin
             };
             let group = |name| json!({ "name": name, "npcs": 2, "women": 1, "men": 1 });
+            let mut paints = vec![
+                json!({ "name": "Leaf", "places": ["hands"], "file": "Not there.esp",
+                "sexes": ["female"], "fits": true, "texture": "textures\\leaf.dds",
+                "kind": "tattoos/hands/plants", "by": ["its name"] }),
+            ];
+            paints.extend(of_files.lines().filter_map(inked));
             let answer = json!({
                 "groups": GROUPS.map(group),
                 "presets": [
@@ -73,9 +79,7 @@ fn main() {
                         "out": "is only for tests" }
                 ],
                 "skins": skins.iter().map(skin).collect::<Vec<_>>(),
-                "paints": [{ "name": "Leaf", "places": ["hands"], "file": "Not there.esp",
-                    "sexes": ["female"], "fits": true, "texture": "textures\\leaf.dds",
-                    "kind": "tattoos/hands/plants", "by": ["its name"] }],
+                "paints": paints,
                 "no_paints": "Not in this game",
                 "kinds": kinds()
             });
@@ -115,6 +119,17 @@ fn main() {
         }
         _ => exit(1),
     }
+}
+
+/// A texture of a tattoo, for whom its mod says.
+fn inked(line: &str) -> Option<Value> {
+    let (file, of_mod) = line.split_once('\t')?;
+    let (_, name) = file.split_once("/ink/")?;
+    Some(
+        json!({ "name": name.strip_suffix(".dds")?, "places": ["body"], "file": file,
+        "sexes": [if of_mod.contains("HIMBO") { "male" } else { "female" }], "sexes_by": "its mod",
+        "fits": true, "kind": "tattoos/body", "by": ["its place in RaceMenu"] }),
+    )
 }
 
 /// Only a few of them.

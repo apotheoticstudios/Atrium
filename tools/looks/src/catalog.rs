@@ -3,20 +3,35 @@
 use crate::drawn::{self, Drawn};
 use crate::files::{Files, is_texture};
 use crate::kinds::{self, Kind, Said, Told};
-use crate::paints::Paints;
+use crate::paints::{self, Paints};
 use crate::rules::{OwnTags, Sex, in_parallel};
 use crate::skins::Skin;
 use crate::special::{MadeFor, Special};
 use crate::{nif, presets, shapes, size};
 use atrium_plugins::Data;
 use shared::project::{Preset, Project};
+use std::collections::HashMap;
+use std::path::Path;
 use std::{fs, io};
+
+/// What Atrium knows about the mods, and the Data folder does not. Each is a file with a line for each file.
+#[derive(Clone, Copy, Default)]
+pub struct Lists<'a> {
+    /// The skins of single mods.
+    pub skins: Option<&'a Path>,
+    /// Which mod a file is from.
+    pub mods: Option<&'a Path>,
+}
 
 #[derive(Default)]
 pub struct About {
     pub kind: Kind,
     /// What decided the kind. Nothing if nothing did.
     pub by: Vec<&'static str>,
+    pub sexes: Vec<Sex>,
+    /// What says that, for a paint. A shape and a skin are made for one body.
+    pub sexes_by: Option<&'static str>,
+    pub is_paint: bool,
     /// What else can be asked for, beside the kind.
     pub tags: Vec<&'static str>,
     /// Only for these, and nobody else gets it by chance.
@@ -42,6 +57,11 @@ impl About {
     pub fn correct(&mut self, own: &OwnTags, special: &Special) {
         if let Some(kind) = own.kind.as_deref().and_then(kinds::known) {
             self.kind = kind;
+            if [None, Some(kinds::ITS_TYPE)].contains(&self.sexes_by) && self.is_paint {
+                let usual = kinds::usual_sex(&self.kind);
+                self.sexes = usual.map_or(vec![Sex::Female, Sex::Male], |sex| vec![sex]);
+                self.sexes_by = usual.map(|_| kinds::ITS_TYPE);
+            }
             // Whoever says what it is wants to have it. A mesh for creatures still fits nobody.
             self.out = self.out.filter(|out| *out == kinds::CREATURES);
         }
@@ -53,6 +73,10 @@ impl About {
                 }
             }
             None => (),
+        }
+        if let Some(whom) = own.sex.filter(|_| self.is_paint) {
+            self.sexes = whom.sexes();
+            self.sexes_by = Some("your choice");
         }
     }
 }
@@ -118,6 +142,7 @@ pub fn shapes(data: &Data, bodies: &Bodies, all: &[&Preset], special: &Special) 
         About {
             kind,
             by,
+            sexes: vec![presets::sex(preset)],
             tags: build.iter().map(|build| build.size()).collect(),
             file: preset.file.file_name().map(|name| {
                 let folder = "CalienteTools/BodySlide/SliderPresets";
@@ -128,6 +153,7 @@ pub fn shapes(data: &Data, bodies: &Bodies, all: &[&Preset], special: &Special) 
                 .or((presets::is_plain(preset) || !changes).then_some("has no shape"))
                 .or(is_for_clothes.then_some("is for clothes")),
             size: build.map(|build| build.size),
+            ..About::default()
         }
     };
     in_parallel(all, about)
@@ -145,19 +171,24 @@ pub fn skin(files: &Files, skin: &Skin, colour: Option<&str>, special: &Special)
     About {
         kind: vec![kind],
         by: by.into_iter().collect(),
-        tags: Vec::new(),
+        sexes: skin.sexes(),
         file: home_of(files, skin).filter(|_| skin.of_mod.is_none()),
         made_for: special.made_for(&[&skin.name], false),
         out: kinds::is_no_look(&skin.name).or_else(|| {
             let mut all = skin.files(files).into_iter();
             all.any(|file| !is_texture(&file)).then_some(DAMAGED)
         }),
-        size: None,
+        ..About::default()
     }
 }
 
-/// In the order of `all`.
-pub fn paints(files: &Files, all: &Paints, special: &Special) -> io::Result<Vec<About>> {
+/// In the order of `all`. `mods` are the names of the mods by their files, as `mods_of` reads them.
+pub fn paints(
+    files: &Files,
+    all: &Paints,
+    special: &Special,
+    mods: &HashMap<String, String>,
+) -> io::Result<Vec<About>> {
     let drawn = drawn::of_paints(files, all)?;
     let about = |(name, parts): (&String, &Vec<_>)| {
         let drawn = drawn.get(name).copied();
@@ -169,12 +200,19 @@ pub fn paints(files: &Files, all: &Paints, special: &Special) -> io::Result<Vec<
         let file = kinds::file_of(texture);
         let is_empty = drawn == Some(Drawn::Empty);
         let home = files.home(texture);
-        let of_mod = home.as_deref().filter(|home| !home.ends_with(".dds"));
-        let Told { kind, by } = kinds::of_paint(name, parts, of_mod.unwrap_or(""), seen);
+        let archive = home.as_deref().filter(|home| !home.ends_with(".dds"));
+        let archive = archive.unwrap_or("");
+        let of_mod = home.as_ref().and_then(|home| mods.get(&key(home)));
+        let of_mod = of_mod.map_or("", |name| name);
+        let Told { kind, by } = kinds::of_paint(name, parts, archive, of_mod, seen);
+        let of_mod = [of_mod, kinds::file_of(archive)];
+        let (sexes, sexes_by) = paints::sexes_of(name, parts, &of_mod, &kind);
         About {
             kind,
             by,
-            tags: Vec::new(),
+            sexes,
+            sexes_by,
+            is_paint: true,
             file: home,
             made_for: special.made_for(&[name, file], true),
             out: is_empty
@@ -193,10 +231,21 @@ pub fn paints(files: &Files, all: &Paints, special: &Special) -> io::Result<Vec<
                     });
                     is_damaged.then_some(DAMAGED)
                 }),
-            size: None,
+            ..About::default()
         }
     };
     Ok(all.iter().map(about).collect())
+}
+
+fn key(path: &str) -> String {
+    path.to_lowercase().replace('\\', "/")
+}
+
+/// A line for each file: its path in Data, a tab, and what its mod is called. Nothing without a list.
+pub fn mods_of(list: Option<&Path>) -> io::Result<HashMap<String, String>> {
+    let list = list.map_or(Ok(String::new()), fs::read_to_string)?;
+    let lines = list.lines().filter_map(|line| line.split_once('\t'));
+    Ok(lines.map(|(file, name)| (key(file), name.into())).collect())
 }
 
 /// Only if all of it is in one folder. A mix is from several mods.

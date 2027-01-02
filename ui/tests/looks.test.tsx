@@ -199,7 +199,7 @@ test('a group has its own look, and stands in its place', async () => {
   // The names say who they are for.
   expect(choices('Shape of men for Guards')).toEqual([
     'AutomaticAs they are now',
-    'OldMade for another body',
+    'OldMen. Made for another body',
   ])
   await choose('Shape of women for Guards', 'Slim')
   await choose('Skin for Guards', 'Fair')
@@ -252,7 +252,7 @@ test('a group has its own look, and stands in its place', async () => {
   // Now automatic is any shape, so this is not there twice.
   expect(choices('Shape of men for Guards')).toEqual([
     'AutomaticAny shape that fits',
-    'OldMade for another body',
+    'OldMen. Made for another body',
   ])
   await go('General')
   await press('A look for everyone')
@@ -278,7 +278,7 @@ test('a shape for your character goes by who you play', async () => {
   await made(() => ({ ...TWO, saved: null }))
   await go('Your character')
   const names = () => choices('Shape of your character')
-  const isForMen = (all: string[]) => all.map((name) => name.includes('For men'))
+  const isForMen = (all: string[]) => all.map((name) => name.includes('Men'))
   const order = isForMen(names().slice(1))
   expect(order).toEqual([...order].sort().reverse())
   expect(order).toContain(true)
@@ -352,13 +352,18 @@ type Untyped<All extends { kind: string }[]> = (Omit<All[0], 'kind'> & { kind?: 
 const KINDS: Looks['kinds'] = {
   presets: ['slim', 'athletic', 'athletic/toned', 'athletic/muscular', 'curvy', 'other'],
   skins: ['light', 'dark', 'other'],
-  paints: ['tattoos', 'tattoos/back', 'tattoos/back/dragons', 'tattoos/arms', 'makeup'],
+  paints: [
+    ...['tattoos', 'tattoos/back', 'tattoos/back/dragons', 'tattoos/arms', 'makeup'],
+    ...['body-hair', 'body-hair/pubic', 'body-hair/chest-and-belly'],
+  ],
   names: {
     ...{ slim: 'Slim', athletic: 'Athletic', toned: 'Toned', muscular: 'Muscular', curvy: 'Curvy' },
     ...{ other: 'Other', light: 'Light', dark: 'Dark', tattoos: 'Tattoos', back: 'Back' },
     ...{ arms: 'Arms', dragons: 'Dragons', makeup: 'Makeup', small: 'Small', large: 'Large' },
+    ...{ 'body-hair': 'Body hair', pubic: 'Pubic', 'chest-and-belly': 'Chest and belly' },
   },
   made_for: ['Orcs', 'Guards'],
+  usual: { 'body-hair/pubic': 'female', 'body-hair/chest-and-belly': 'male', makeup: 'female' },
 }
 const whole = ({ presets, skins, paints, ...is }: Rough): Looks => ({
   ...is,
@@ -452,8 +457,8 @@ test('it offers only what is there, and finds somebody in a long list', async ()
   await go('Your character')
   expect(choices('Shape of your character')).toEqual([
     'No change',
-    'BothFor women',
-    'LeanFor men. Made for another body',
+    'BothWomen',
+    'LeanMen. Made for another body',
   ])
   await go('Guards')
   expect(document.querySelector('[aria-label="Skin for Guards"]')).toBeNull()
@@ -553,7 +558,7 @@ test('all tattoos that were searched for can be turned off at once', async () =>
   const sent = await made(() => ({ ...TWO, paints: [...paints, { ...paints[0]!, name: 'Odd' }] }))
   await press('Give everyone a look')
   await looked()
-  await see('tattoos and paint')
+  await see('tattoos and paint for women and men')
   const marks = paints.slice(0, 27).map(({ name }) => name)
   await type(labelled('Find a tattoo'), 'runes')
   await press('Turn off these 3')
@@ -592,7 +597,7 @@ test('what is only for tests is left out, until somebody says what it is', async
   await looked()
   expect(sent.at(-1)!.types).toEqual({ presets: { Zeroed: { kind: 'slim' } } })
   // It stays there as long as somebody can still change their mind.
-  expect(choices('Shapes')).toEqual(['ZeroedSlim. About as big as now. For women'])
+  expect(choices('Shapes')).toEqual(['ZeroedSlim. Women. About as big as now'])
   expect(heads()).toEqual(['Left out'])
   await go('Guards')
   await choose(label, 'Zeroed')
@@ -610,9 +615,9 @@ test('what nobody should get by chance can be turned off', async () => {
   expect(text('.at-logbar h2')).toBe('Shapes')
   expect(chosen('Shapes')).toEqual(['Slim', 'Curvy', 'Lean'])
   const tall = tiles('Shapes').at(-1)!
-  expect([isOff(tall), tall.textContent]).toEqual([true, 'TallFor women. Made for another body'])
+  expect([isOff(tall), tall.textContent]).toEqual([true, 'TallWomen. Made for another body'])
   await see('skins')
-  expect(choices('Skins')).toContain('FairFor women. 1,234 MB')
+  expect(choices('Skins')).toContain('FairWomen. 1,234 MB')
   await see('shapes')
   await choose('Shapes', 'Slim')
   await looked()
@@ -911,13 +916,16 @@ test('one person can have a look of their own', async () => {
   expect(text('.at-logbar h2')).toBe('Hilde')
   expect(choices('Shape of Hilde')).toEqual([
     'AutomaticWhat their group gets: A or B',
-    'Slim12% slimmer. From Shapes of the North',
+    'SlimWomen. 12% slimmer. From Shapes of the North',
   ])
-  expect(choices('Skin of Hilde')).toEqual(['AutomaticWhat their group gets', 'Fair'])
+  expect(choices('Skin of Hilde')).toEqual([
+    'AutomaticWhat their group gets',
+    'FairWomen. 1,234 MB',
+  ])
   // Each tattoo has a picture, and those that are only for men are not here.
   expect(choices('Tattoos of Hilde')).toEqual([
     'AutomaticWhat their group gets',
-    'Runes: OakTattoos. From Runes',
+    'Runes: OakTattoos. Women and men. From Runes',
   ])
   const drawn = () => labelled('Tattoos of Hilde').querySelector('img')?.getAttribute('src')
   await until(drawn)
@@ -960,7 +968,7 @@ test('one person can have a look of their own', async () => {
   await press('Choose a look: Olaf')
   expect(choices('Skin of Olaf')).toEqual([
     'AutomaticWhat their group gets',
-    'RoughThe one that people have now',
+    'RoughMen. The one that people have now',
   ])
 })
 
@@ -1229,18 +1237,18 @@ test('two shapes with one name say that they count together', async () => {
   await go('Guards')
   const [women, men] = ['Shape of women for Guards', 'Shape of men for Guards'] as const
   const about = (label: string) => choices(label).find((text) => text!.startsWith('Twin'))
-  expect(about(women)).toBe('TwinCounts for the men too')
-  expect(about(men)).toBe('TwinCounts for the women too')
+  expect(about(women)).toBe('TwinWomen. Counts for the men too')
+  expect(about(men)).toBe('TwinMen. Counts for the women too')
   // Only that for women fits, so it is for them alone.
-  expect(choices(women)).toContain('Both')
-  expect(choices(men)).not.toContain('Both')
+  expect(choices(women)).toContain('BothWomen')
+  expect(choices(men).join()).not.toContain('Both')
   await choose(women, 'Twin')
   expect([chosen(women), chosen(men)]).toEqual([['Twin'], ['Twin']])
   await choose(men, 'Twin')
   expect(sent.at(-1)!.rules).toEqual([])
   await go('General')
   await see('shapes')
-  expect(choices('Shapes')).toContain('TwinFor women and men. One press counts for both')
+  expect(choices('Shapes')).toContain('TwinWomen and men. One press counts for both')
 })
 
 /** A list that was saved before, and the shapes that are there now. */
@@ -1684,14 +1692,16 @@ test('what is turned off says so where it can still be chosen, and if the game h
   await press('Give everyone a look')
   await looked()
   expect(text('.at-pane').match(/Not in this game/g)).toHaveLength(1)
-  await see('tattoos and paint')
+  await see('tattoos and paint for women and men')
   await choose('Tattoos and paint', 'Oak')
   await looked()
   await press('Back')
   expect(text('.at-logbar h2')).toBe('Your mods')
   await go('Guards')
   expect(text('.at-pane')).toContain('Not in this game. Your choice is kept for later.')
-  expect(choices('Tattoos for Guards').at(-1)).toBe('OakTattoos. Turned off for everyone')
+  expect(choices('Tattoos for Guards').at(-1)).toBe(
+    'OakTattoos. Turned off for everyone. Women and men',
+  )
 })
 
 test('a tattoo for one person says why the game gives none', async () => {
@@ -2009,7 +2019,9 @@ test('a group or a person can get a type, and then new mods count too', async ()
     'AutomaticAs they are now',
     'Any shapeAtrium takes those that fit',
     'Any athleticAny of these 3, and those of new mods',
-    ...['AAthletic · Toned. From Strong', 'BAthletic · Toned. From Strong', 'CAthletic · Muscular'],
+    'AAthletic · Toned. Women. From Strong',
+    'BAthletic · Toned. Women. From Strong',
+    'CAthletic · Muscular. Women',
   ])
   await choose(label, 'Any athletic')
   await select('Type for Tattoos for Guards', 'tattoos/dragons')
@@ -2052,6 +2064,96 @@ test('a group or a person can get a type, and then new mods count too', async ()
   expect(sent.at(-1)!.rules[0]!.presets).toEqual(['*/large'])
 })
 
+/** Tattoos for women, for men and for both, and hair. */
+const INK: Rough = {
+  ...TWO,
+  groups: [...TWO.groups, { name: 'Farmers', npcs: 2, women: 1, men: 1 }],
+  paints: [
+    ...['Rose 1', 'Rose 2', 'Rose 3'].map((name) => ({
+      ...{ name, places: ['body'], kind: 'tattoos/back', mod: 'Roses', file: `roses/${name}.dds` },
+      ...{ sexes: ['female'] as Sex[], sexes_by: 'its mod' },
+    })),
+    {
+      ...{ name: 'Trimmed 1', places: ['body'], kind: 'body-hair/pubic', texture: 'hair.dds' },
+      ...{ sexes: ['female'], sexes_by: 'its type' },
+    },
+    { name: 'Anchor', places: ['body'], kind: 'tattoos/arms', sexes: ['male'] },
+    { name: 'Oak', places: ['body'], kind: 'tattoos/arms', sexes: ['female', 'male'] },
+  ],
+}
+const options = (label: string) =>
+  [...labelled<HTMLSelectElement>(label).options].map((one) => one.textContent)
+const named = (label: string) =>
+  tiles(label).map((tile) => tile.querySelector('.name')!.textContent)
+
+test('women and men each have their own tattoos', async () => {
+  const sent = await made(() => INK)
+  await press('Give everyone a look')
+  await looked()
+  // No slider for what they cannot have.
+  expect(share('Women: Body hair')).toBe('0')
+  expect(document.querySelector('[aria-label="Men: Body hair"]')).toBeNull()
+  expect(text('.at-pane')).toContain('None for men')
+
+  await go('Farmers')
+  const some = ['Automatic', 'Any tattoo or paint']
+  const large = ['Any tattoos', 'Any body hair']
+  const women = ['Trimmed 1', 'Rose 1', 'Rose 2', 'Rose 3']
+  const whom = 'For whom: Tattoos for Farmers'
+  expect(options(whom)).toEqual(['Everybody', 'Women (4)', 'Men (1)', 'Women and men (1)'])
+  await select(whom, 'Women')
+  const shown = named('Tattoos for Farmers')
+  expect(shown.slice(0, 4)).toEqual([...some, ...large])
+  expect(shown.slice(4).sort()).toEqual([...women].sort())
+  // Hair has a picture like each tattoo.
+  const hair = tiles('Tattoos for Farmers').find((one) => one.textContent!.startsWith('Trimmed'))!
+  await until(() => hair.querySelector('img'))
+  expect(hair.textContent).toBe('Trimmed 1Body hair · Pubic. Women')
+  await select(whom, 'Men')
+  expect(named('Tattoos for Farmers')).toEqual([...some, 'Anchor'])
+
+  // Only women are guards, so nothing here is only for men.
+  await go('Guards')
+  const first = ['All for women', 'Women (4)', 'Women and men (1)']
+  expect(options('For whom: Tattoos for Guards')).toEqual(first)
+  expect(named('Tattoos for Guards')).not.toContain('Anchor')
+  await find('hilde')
+  await press('Hilde')
+  await press('Choose a look: Hilde')
+  expect(options('For whom: Tattoos of Hilde')).toEqual(first)
+  expect(named('Tattoos of Hilde')).not.toContain('Anchor')
+
+  await go('Your mods')
+  const titles = [...document.querySelectorAll('.at-pane h3')].map((one) => one.textContent)
+  expect(titles.slice(-3)).toEqual([
+    ...['4 tattoos for women', '1 tattoo for men', '1 tattoo for women and men'],
+  ])
+  await press('All tattoos and paint for men')
+  expect(named('Tattoos and paint')).toEqual(['Anchor'])
+  await select('For whom: tattoos and paint', 'Women')
+  expect(named('Tattoos and paint').sort()).toEqual([...women].sort())
+
+  // The user corrects one, and then all of its mod.
+  await press('Change the type of Rose 2')
+  expect(text('.tile > .tags > span')).toBe('By its name. For women, by its mod')
+  await select('Women or men: Rose 2', 'male')
+  await looked()
+  expect(sent.at(-1)!.types).toEqual({ paints: { 'Rose 2': { sex: 'male' } } })
+  expect(text('.tile > .tags > span')).toBe('By its name. For men, by your choice')
+  await press('All 3 of this mod')
+  await looked()
+  const files = ['Rose 1', 'Rose 2', 'Rose 3'].map((name) => [`roses/${name}.dds`, { sex: 'male' }])
+  expect(sent.at(-1)!.types!.files).toEqual(Object.fromEntries(files))
+  await select('For whom: tattoos and paint', 'Men')
+  expect(named('Tattoos and paint').sort()).toEqual(['Anchor', 'Rose 1', 'Rose 2', 'Rose 3'])
+  // What goes by its type goes by the new one too.
+  await select('For whom: tattoos and paint', 'Women')
+  await press('Change the type of Trimmed 1')
+  expect(text('.tile > .tags > span')).toBe('By its name. Probably for women, by its type')
+  await select('Type of Trimmed 1', 'body-hair/chest-and-belly')
+  expect(text('.tile > .tags > span')).toBe('By your choice. Probably for men, by its type')
+})
+
 test('the user knows better what a look is, and whom it is for', async () => {
   const sent = await made(() => TYPED)
   await press('Give everyone a look')
@@ -2070,19 +2172,19 @@ test('the user knows better what a look is, and whom it is for', async () => {
   expect(document.querySelector('.subs button')!.ariaLabel).toMatch(/Toned, 2$/)
   expect(lines('6 shapes').at(-1)).toEqual(['Made for somebody', 'For Orcs', '1'])
   // A tattoo is there by its place and by its style.
-  expect(cards('3 tattoos')).toEqual([
+  expect(cards('1 tattoo for women')).toEqual([['Makeup', '1']])
+  expect(cards('2 tattoos for women and men')).toEqual([
     ['Back', '1'],
     ['Arms', '1'],
     ['Dragons', '1'],
-    ['Makeup', '1'],
   ])
   expect([...document.querySelectorAll('.shelf h4')].map((one) => one.textContent)).toEqual([
-    ...['By size', 'Tattoos by place', 'Tattoos by style', 'Others'],
+    ...['By size', 'Others', 'Tattoos by place', 'Tattoos by style'],
   ])
   const search = (words: string) => type(labelled('Find a type or a look'), words)
   const titles = () => [...document.querySelectorAll('.at-pane h3')].map((one) => one.textContent)
   await search('wyrm')
-  expect(titles()).toEqual(['1 of 3 tattoos'])
+  expect(titles()).toEqual(['1 of 2 tattoos for women and men'])
   // What was found is there with one press, also behind a type.
   await press('Show them')
   expect(choices('Tattoos and paint').join()).toMatch(/^[^,]*Wyrm[^,]*$/i)
@@ -2095,13 +2197,13 @@ test('the user knows better what a look is, and whom it is for', async () => {
     ['Large', '1'],
   ])
   await press('Athletic')
-  expect(choices('Shapes').every((one) => one.includes('For women'))).toBe(true)
+  expect(choices('Shapes').every((one) => one.includes('Women'))).toBe(true)
   await go('Your mods')
   await search('men')
-  expect(titles()).toEqual(['1 of 6 shapes', '1 of 2 skins'])
+  expect(titles()).toEqual(['1 of 6 shapes', '1 of 2 skins', '2 of 2 tattoos for women and men'])
   await search('')
   await press('Made for somebody')
-  expect(choices('Shapes')).toEqual(['DFor women. Made for Orcs'])
+  expect(choices('Shapes')).toEqual(['DWomen. Made for Orcs'])
   await press('Change the type of D')
   await select('Who can get D', '')
   await looked()
@@ -2113,7 +2215,9 @@ test('the user knows better what a look is, and whom it is for', async () => {
   await select('Type of shapes', 'athletic')
   expect(heads()).toEqual(['Toned', 'Muscular'])
   await go('Your mods')
-  await press('All tattoos and paint')
+  await press('All tattoos and paint for women')
+  expect(heads()).toEqual(['Makeup'])
+  await select('For whom: tattoos and paint', '')
   expect(heads()).toEqual(['Tattoos · Back', 'Tattoos · Arms', 'Makeup'])
   // Now it counts for everyone.
   await go('General')
@@ -2127,7 +2231,7 @@ test('the user knows better what a look is, and whom it is for', async () => {
   await select('Type of all shapes of Strong', 'slim')
   await looked()
   expect(sent.at(-1)!.types!.files).toEqual({ 'strong.xml': { kind: 'slim' } })
-  expect(choices('Shapes')[0]).toBe('AFor women. From Strong')
+  expect(choices('Shapes')[0]).toBe('AWomen. From Strong')
   expect(heads()).toEqual(['Slim'])
   await select('Type of all shapes of Strong', '*')
   await go('Your mods')

@@ -1,5 +1,5 @@
 //! What a rule can give, for a page, and to which groups of people.
-use crate::catalog::{About, Bodies};
+use crate::catalog::{About, Bodies, Lists};
 use crate::files::Files;
 use crate::paints::{self, Area};
 use crate::rules::{self, Sex, Who, is_fine, look_up, sex};
@@ -91,6 +91,9 @@ struct PaintChoice {
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<String>,
     sexes: Vec<Sex>,
+    /// What says for whom it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sexes_by: Option<&'static str>,
     fits: bool,
     places: BTreeSet<Area>,
     /// For its picture, if it can have one.
@@ -138,6 +141,8 @@ struct Kinds {
     made_for: Vec<String>,
     /// What people can be, as in NPC clothing.
     tags: tags::Names,
+    /// Who has paints of some kinds most often, if nothing else says for whom one is.
+    usual: BTreeMap<&'static str, Sex>,
 }
 
 fn kinds(special: &Special) -> Kinds {
@@ -150,6 +155,7 @@ fn kinds(special: &Special) -> Kinds {
             .collect(),
         made_for: special.groups().map(|group| group.name).collect(),
         tags: tags::names(),
+        usual: kinds::USUAL.into(),
         presets,
         skins,
         paints,
@@ -202,8 +208,8 @@ fn groups(data: &Data, game: &Game) -> io::Result<Vec<Group>> {
     Ok(groups.chain(races).collect())
 }
 
-/// Without the list of plugins it has no groups. `mods` names the skins of single mods.
-pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::Result<Choices> {
+/// Without the list of plugins it has no groups.
+pub fn choices(data: &Data, plugins: Option<&Path>, lists: Lists) -> io::Result<Choices> {
     let files = Files::read(data)?;
     let game = plugins.map(|plugins| Game::read_everything(data, plugins));
     let game = game.transpose()?;
@@ -236,11 +242,11 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
     });
     let mut presets: Vec<_> = presets.collect();
     presets.sort_by_cached_key(|preset| (preset.name.clone(), preset.sex as u8));
-    let skins = skins::read(&files, &report.packs, mods)?.into_iter();
+    let skins = skins::read(&files, &report.packs, lists.skins)?.into_iter();
     let skins: Vec<_> = skins.filter(|skin| is_fine(&skin.name)).collect();
     let colours = colours::of_skins(&files, &skins);
     let paints = paints::find(&files)?;
-    let about = catalog::paints(&files, &paints, &special)?;
+    let about = catalog::paints(&files, &paints, &special, &catalog::mods_of(lists.mods)?)?;
     let labels = kinds::labels(&paints);
     Ok(Choices {
         no_paints: None,
@@ -265,9 +271,10 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
             .iter()
             .zip(about.into_iter().zip(labels))
             .map(|((name, parts), (about, label))| PaintChoice {
-                sexes: paints::sexes_of(name, parts),
+                sexes: about.sexes.clone(),
+                sexes_by: about.sexes_by,
                 fits: !write::is_foreign(&paints::bodies_of(name, parts), &report.families),
-                texture: paints::texture_of(name, parts),
+                texture: paints::texture_of(parts),
                 name: name.clone(),
                 label: Some(label).filter(|label| label != name),
                 places: parts.iter().map(|(area, _)| *area).collect(),

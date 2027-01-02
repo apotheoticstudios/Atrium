@@ -4,7 +4,7 @@
 //! like with the name and the texture. So the scripts are read, without running them. Packs for
 //! SlaveTats bring lists instead.
 use crate::files::{Files, Place, below};
-use crate::pictures::is_private;
+use crate::kinds::{self, Kind};
 use crate::rules::{Sex, in_parallel};
 use atrium_plugins::childish;
 use serde::Serialize;
@@ -140,36 +140,66 @@ fn told<T>(name: &str, parts: &[(Area, String)], what: impl Fn(&str) -> Vec<T>) 
 }
 
 /// The one for its picture: that of the body, if it is on several parts.
-pub fn texture_of(name: &str, parts: &[(Area, String)]) -> Option<String> {
-    let first = parts.iter().min().filter(|_| !is_private(name));
-    first.map(|(_, path)| path.clone())
+pub fn texture_of(parts: &[(Area, String)]) -> Option<String> {
+    parts.iter().min().map(|(_, path)| path.clone())
 }
 
 pub fn bodies_of(name: &str, parts: &[(Area, String)]) -> Vec<&'static Body> {
     told(name, parts, bodies::named_in)
 }
 
-/// Both if nothing is said about it.
-pub fn sexes_of(name: &str, parts: &[(Area, String)]) -> Vec<Sex> {
+/// Whether a text names women or men, or a body of theirs.
+fn sexes_in(text: &str) -> Vec<Sex> {
     const WORDS: [(Sex, &str, [&str; 4]); 2] = [
         (Sex::Female, "(f)", ["female", "females", "woman", "women"]),
         (Sex::Male, "(m)", ["male", "males", "man", "men"]),
     ];
-    let said = |text: &str| {
-        let (words, bodies) = (bodies::words(text), bodies::named_in(text));
-        let is_for = |(sex, mark, all): &(Sex, &str, [&str; 4])| {
-            words.iter().any(|word| all.contains(&&**word))
-                || text.to_lowercase().contains(mark)
-                || bodies.iter().any(|body| Sex::from(body.sex) == *sex)
-        };
-        let sexes = WORDS.iter().filter(|sex| is_for(sex));
-        sexes.map(|(sex, ..)| *sex).collect::<Vec<_>>()
+    let (words, bodies) = (bodies::words(text), bodies::named_in(text));
+    let is_for = |(sex, mark, all): &(Sex, &str, [&str; 4])| {
+        words.iter().any(|word| all.contains(&&**word))
+            || text.to_lowercase().contains(mark)
+            || bodies.iter().any(|body| Sex::from(body.sex) == *sex)
     };
-    let sexes = told(name, parts, said);
-    if sexes.is_empty() {
-        return vec![Sex::Female, Sex::Male];
+    let sexes = WORDS.iter().filter(|sex| is_for(sex));
+    sexes.map(|(sex, ..)| *sex).collect()
+}
+
+/// For whom a paint is, and what says it. First its name and its path, then `of_mod`, what its mod is called, then
+/// a part that only one sex has, and last its kind. It is for both if nothing says anything.
+pub fn sexes_of(
+    name: &str,
+    parts: &[(Area, String)],
+    of_mod: &[&str],
+    kind: &Kind,
+) -> (Vec<Sex>, Option<&'static str>) {
+    let [own, file, folder, of_its_mod] = kinds::TEXTS;
+    for (text, by) in iter::once((name, own)).chain(parts.iter().map(|(_, path)| (&**path, file))) {
+        let sexes = sexes_in(text);
+        if !sexes.is_empty() {
+            return (sexes, Some(by));
+        }
     }
-    sexes
+    let of_mod = of_mod.iter().map(|text| sexes_in(text));
+    let of_mod = { of_mod }
+        .find(|sexes| !sexes.is_empty())
+        .unwrap_or_default();
+    if of_mod.len() == 1 {
+        return (of_mod, Some(of_its_mod));
+    }
+    // A mod for both can still have some that only fit one.
+    let path = parts.first().map_or("", |(_, path)| path);
+    if let Some((sex, at)) =
+        kinds::sex_of_words([name, kinds::file_of(path), kinds::folder_of(path)])
+    {
+        return (vec![sex], Some([own, file, folder][at]));
+    }
+    if of_mod.is_empty()
+        && let Some(sex) = kinds::usual_sex(kind)
+    {
+        return (vec![sex], Some(kinds::ITS_TYPE));
+    }
+    let by = (!of_mod.is_empty()).then_some(of_its_mod);
+    (vec![Sex::Female, Sex::Male], by)
 }
 
 /// The calls in a compiled script that have both texts written out. In the file a call is: call,

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use setup::made_up::{link, race_data, text};
 use setup::{CHILD, ELF, NORD, PERSON, SLIDER, Setup, WOMAN, children, game, npc, race};
 use std::fs;
+use std::process::Command;
 
 const OLD: u32 = 0x910;
 
@@ -455,6 +456,145 @@ fn the_user_knows_better() {
     let (_, plan) =
         setup.plan(&json!({ "rules": [], "everybody": true, "work": false, "types": old }));
     assert_eq!(gets(&plan, "Anna Stone").0, "one of Slim, Strong");
+}
+
+/// The mod is often the only one that says for whom a paint is, and a kind says it if nothing else does.
+#[test]
+fn what_is_for_women_stays_with_women() {
+    let setup = setup("what_is_for_women");
+    let pack = "textures/actors/character/slavetats";
+    let (women, men, both) = (
+        json!(["female"]),
+        json!(["male"]),
+        json!(["female", "male"]),
+    );
+    let for_both = "Ink for CBBE and HIMBO";
+    let (pubic, chest) = ("body-hair/pubic", "body-hair/chest-and-belly");
+    let all = [
+        ("Trimmed 1", "pubic_hair_all", "", &women, "its type", pubic),
+        (
+            "Trimmed 2",
+            "x",
+            "Pubic hairstyles CBBE",
+            &women,
+            "its mod",
+            pubic,
+        ),
+        ("Trimmed 3", "pubic", for_both, &both, "its mod", pubic),
+        (
+            "Wave",
+            "x",
+            "Ink 3BA UBE UNP",
+            &women,
+            "its mod",
+            "tattoos/body",
+        ),
+        (
+            "Anchor",
+            "x",
+            "Ink for HIMBO",
+            &men,
+            "its mod",
+            "tattoos/body",
+        ),
+        ("Sail", "x", for_both, &both, "its mod", "tattoos/body"),
+        ("Womb1", "x", for_both, &women, "its name", "tattoos/belly"),
+        ("Chest hair", "x", "", &men, "its name", chest),
+        ("Hairy belly", "x", "", &men, "its type", chest),
+        ("Armpits", "x", "", &both, "", "body-hair/other"),
+        ("Lipstick", "x", "", &women, "its type", "makeup/lips"),
+        ("Drop", "x", "", &both, "", "tattoos/body"),
+    ];
+    let mut mods = String::new();
+    let entries = all.iter().map(|(name, folder, of_mod, ..)| {
+        setup.write(&format!("{pack}/{folder}/{name}.dds"), b"DDS ");
+        if !of_mod.is_empty() {
+            mods += &format!("Textures/actors/character/slavetats/{folder}/{name}.dds\t{of_mod}\n");
+        }
+        json!({ "section": "Mix", "name": name, "area": "Body", "texture": format!("{folder}\\{name}.dds") })
+    });
+    let entries = Value::from_iter(entries).to_string();
+    setup.write(&format!("{pack}/mix.json"), entries.as_bytes());
+    setup.write("../mods.txt", mods.as_bytes());
+    let run = |args: &[&str]| -> Value {
+        let mut program = Command::new(env!("CARGO_BIN_EXE_atrium-looks"));
+        let file = |name| setup.0.0.join(name);
+        program.arg(args[0]).arg(setup.0.data());
+        if let ["write", rules] = args {
+            fs::write(file("rules.json"), rules).unwrap();
+            program.arg(file("plugins.txt")).arg(file("rules.json"));
+            program.arg(file("output")).arg("--json");
+        }
+        let output = program
+            .arg("--mods")
+            .arg(file("mods.txt"))
+            .output()
+            .unwrap();
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
+    };
+    let found = run(&["choices"]);
+    for (name, _, _, sexes, by, kind) in &all {
+        let mut paints = found["paints"].as_array().unwrap().iter();
+        let one = paints
+            .find(|one| one["name"] == format!("Mix: {name}"))
+            .unwrap();
+        let told = (
+            &one["sexes"],
+            one["sexes_by"].as_str().unwrap_or(""),
+            one["kind"].as_str(),
+        );
+        assert_eq!(told, (*sexes, *by, Some(*kind)), "{name}");
+        // The drawing alone, never on a body.
+        assert!(one["texture"].is_string(), "{name}");
+    }
+    assert_eq!(found["kinds"]["usual"][pubic], "female");
+
+    // Neither by a star, nor by a kind, nor by the numbers, and not if a rule names it either.
+    let gets = |rules: &Value| {
+        let plan = run(&["write", &rules.to_string()]);
+        ["Anna Stone", "Bjorn"].map(|name| gets(&plan, name).2.join("; "))
+    };
+    let rule = |paints: Value| json!({ "rules": [{ "name": "All", "paints": paints }] });
+    for paints in [
+        json!(["Mix: *"]),
+        json!(["*/body-hair", "*/makeup"]),
+        json!(["Mix: Trimmed 1", "Mix: Chest hair"]),
+    ] {
+        let [woman, man] = gets(&rule(paints));
+        assert!(
+            woman.contains("Trimmed 1") && !woman.contains("Chest hair"),
+            "{woman}"
+        );
+        assert!(
+            man.contains("Chest hair") && !man.contains("Trimmed 1"),
+            "{man}"
+        );
+    }
+    let numbers = json!({ "paints": { "body-hair": 100, "makeup": 100 } });
+    let mut general = json!({ "rules": [], "everybody": true, "work": false,
+        "shares": { "women": numbers, "men": numbers } });
+    let [woman, man] = gets(&general);
+    assert!(
+        woman.contains("Lipstick") && !woman.contains("Hairy"),
+        "{woman}"
+    );
+    assert!(
+        man.contains("Hairy") && !man.contains("Lipstick") && !man.contains("Trimmed 1"),
+        "{man}"
+    );
+
+    // The user knows it better, for one or for all from a file. Another type can mean others too.
+    general["types"] = json!({
+        "paints": { "Mix: Lipstick": { "sex": "both" }, "Mix: Drop": { "kind": "nails" } },
+        "files": { format!("{pack}/pubic_hair_all/trimmed 1.dds"): { "sex": "male" } }
+    });
+    general["shares"]["men"]["paints"]["nails"] = json!(100);
+    let [woman, man] = gets(&general);
+    assert!(
+        !woman.contains("Trimmed 1") && man.contains("Trimmed 1"),
+        "{woman}\n{man}"
+    );
+    assert!(man.contains("Lipstick") && !man.contains("Drop"), "{man}");
 }
 
 #[test]

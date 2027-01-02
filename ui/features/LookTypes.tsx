@@ -15,6 +15,31 @@ type Types = LooksRules['types']
 export const order = new Intl.Collator('en', { numeric: true })
 export const byName = (a: { name: string }, b: { name: string }) => order.compare(a.name, b.name)
 
+/** For whom a look is, as a tag. */
+export const WHOM = ['Women', 'Men', 'Women and men'] as const
+export function whomFor({ sex, sexes = sex ? [sex] : BOTH }: { sex?: Sex; sexes?: Sex[] }) {
+  return WHOM[sexes.length > 1 ? 2 : +(sexes[0] === 'male')]!
+}
+const BOTH: Sex[] = ['female', 'male']
+/** One of the words that say what decided it, if only its type does. */
+const ITS_TYPE = 'its type'
+/** For whom a tattoo is, if the user says it, or its new type does and nothing else. */
+function forWhom(is: Looks, by?: string, own?: LookTags['sex'], kind?: string) {
+  if (own) return { sexes: own === 'both' ? BOTH : [own], sexes_by: 'your choice' }
+  if (!kind || (by && by !== ITS_TYPE)) return {}
+  const all = Object.entries(is.kinds.usual ?? {})
+  const usual = all.find(([of]) => (kind + '/').startsWith(of + '/'))?.[1]
+  return { sexes: usual ? [usual] : BOTH, sexes_by: usual && ITS_TYPE }
+}
+/** "Probably for women, by its type" */
+function whomSaid(one: Tagged & { sexes?: Sex[] }) {
+  const whom = `for ${whomFor(one).toLowerCase()}`
+  if (!one.sexes_by) return 'Nothing says for whom it is'
+  return one.sexes_by === ITS_TYPE
+    ? `Probably ${whom}, by ${ITS_TYPE}`
+    : `${whom[0]!.toUpperCase()}${whom.slice(1)}, by ${one.sexes_by}`
+}
+
 /** All looks with what the user knows better. The program does the same. */
 export function corrected(is: Looks, types: Types = {}): Looks {
   const fix = <One extends Named>(bag: Bag, all: One[]) =>
@@ -30,6 +55,7 @@ export function corrected(is: Looks, types: Types = {}): Looks {
           out: one.out === CREATURES ? CREATURES : undefined,
         }),
         ...(tags.for !== undefined && isKnown && { made_for: tags.for || undefined }),
+        ...(bag === 'paints' && forWhom(is, one.sexes_by, tags.sex, kind)),
       }
     })
   const { presets, skins, paints } = is
@@ -247,6 +273,7 @@ export function shareOf(
   return {
     value,
     most,
+    there: (sex: Side, kind: string) => comes[sex].has(kind),
     own: (sex: Side, kind: string) => numbersOf(sex)[kind] !== undefined,
     told: (sex: Side, kind: string) => (numbersOf(sex)[kind] === undefined ? 'Automatic' : ''),
     set: (sex: Side, kind: string, share: number) => {
@@ -324,11 +351,38 @@ export function inTypes(is: Looks, bag: Bag, all: Tile[], of: (Named & { fits?: 
     })
 }
 
+/** Only looks with one of these tags, with how many there are. Nothing if all have the same. */
+export function ByWhom({
+  label,
+  all,
+  first = 'Everybody',
+  value,
+  set,
+}: {
+  label: string
+  all: { name: string; sex?: Sex; sexes?: Sex[] }[]
+  /** What it says if no tag is chosen. */
+  first?: string
+  value: string
+  set: (value: string) => void
+}) {
+  const there = WHOM.flatMap((whom): [string, string][] => {
+    const own = new Set(all.filter((one) => whomFor(one) === whom).map(({ name }) => name))
+    return own.size ? [[whom, `${whom} (${own.size.toLocaleString('en-US')})`]] : []
+  })
+  return (
+    (there.length > 1 || !!value) && (
+      <Select label={`For whom: ${label}`} value={value} all={[['', first], ...there]} set={set} />
+    )
+  )
+}
+
 /** Looks to choose from, also by their types. */
 export function ByType({
   is,
   bag,
-  of,
+  of: everything,
+  only,
   any,
   draw,
   ...choices
@@ -336,14 +390,25 @@ export function ByType({
   is: Looks
   bag: Bag
   /** What is known about them. */
-  of: (Named & { fits?: boolean; sex?: Sex; size?: number; texture?: string })[]
+  of: (Named & {
+    fits?: boolean
+    sex?: Sex
+    sexes?: Sex[]
+    size?: number
+    texture?: string
+  })[]
+  /** If all whom it is for are women or men, and so all of these fit them. */
+  only?: Sex
   /** How a rule calls all of a type. */
   any: (kind: string) => string
   draw: Draw
 }) {
   const [kind, setKind] = useState('')
+  const [whom, setWhom] = useState('')
   const { all, chosen } = choices
-  const known = new Map(of.map((one) => [one.name, one]))
+  const known = new Map(everything.map((one) => [one.name, one]))
+  const isFor = (one: (typeof everything)[number]) => !whom || whomFor(one) === whom
+  const of = everything.filter(isFor)
   const there = typesOf(is, bag, of)
   const types = there.map(([kind]) => any(kind))
   const isDrawn = all.some(({ picture }) => picture)
@@ -368,13 +433,14 @@ export function ByType({
   })
   const fitting = all.filter(({ value }) => {
     const one = known.get(value)
-    return !isType(value) && (!kind || !one || chosen(value) || isOf(one, kind))
+    if (isType(value)) return false
+    return !one || chosen(value) || (isFor(one) && (!kind || isOf(one, kind)))
   })
   const looks = inTypes(
     is,
     bag,
     fitting.filter(({ value }) => known.has(value)),
-    of,
+    everything,
   )
   // "Any" stands before the looks, and what is gone comes last.
   const others = fitting.filter(({ value }) => !known.has(value))
@@ -384,14 +450,26 @@ export function ByType({
       {...choices}
       all={[...others.slice(0, start), ...tiles, ...looks, ...others.slice(start)]}
       tools={
-        there.length > 1 && (
-          <Select
-            label={`Type for ${choices.label}`}
-            value={kind}
-            all={[['', 'All types'], ...there]}
-            set={setKind}
+        <>
+          <ByWhom
+            label={choices.label}
+            all={everything}
+            first={only && `All for ${whomFor({ sex: only }).toLowerCase()}`}
+            value={whom}
+            set={(whom) => {
+              setWhom(whom)
+              setKind('')
+            }}
           />
-        )
+          {there.length > 1 && (
+            <Select
+              label={`Type for ${choices.label}`}
+              value={kind}
+              all={[['', 'All types'], ...there]}
+              set={setKind}
+            />
+          )}
+        </>
       }
     />
   )
@@ -412,7 +490,7 @@ export function Tags({
   bag: Bag
   name: string
   /** What the program says about it, if it is one look. */
-  found?: Tagged
+  found?: Tagged & { sexes?: Sex[] }
   own?: LookTags
   disabled: boolean
   /** Nothing if all of it is as the program says. */
@@ -452,10 +530,29 @@ export function Tags({
         disabled={disabled}
         set={(who) => put({ ...own, for: who === AUTOMATIC ? undefined : who })}
       />
+      {bag === 'paints' && (
+        <Select
+          label={`Women or men: ${name}`}
+          value={own.sex ?? AUTOMATIC}
+          all={[
+            [AUTOMATIC, auto(found && whomFor(found).toLowerCase())],
+            ...(['female', 'male', 'both'] as const).map((sex, i): [string, string] => [
+              sex,
+              WHOM[i]!,
+            ]),
+          ]}
+          disabled={disabled}
+          set={(sex) =>
+            put({ ...own, sex: sex === AUTOMATIC ? undefined : (sex as LookTags['sex']) })
+          }
+        />
+      )}
     </>
   )
 }
 
-/** What decided the type of a look. */
-export const decided = (one: Tagged): ReactNode =>
-  one.by?.length ? `By ${one.by.join(' and ')}` : 'Nothing says what it is'
+/** What decided the type of a look, and for whom a tattoo is. */
+export function decided(bag: Bag, one: Tagged & { sexes?: Sex[] }) {
+  const type = one.by?.length ? `By ${one.by.join(' and ')}` : 'Nothing says what it is'
+  return bag === 'paints' ? `${type}. ${whomSaid(one)}` : type
+}

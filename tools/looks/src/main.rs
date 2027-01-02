@@ -34,6 +34,7 @@ mod why;
 mod write;
 
 use atrium_plugins::{Data, Game};
+use catalog::Lists;
 use files::Files;
 use general::Item;
 use list::{By, From, Look};
@@ -99,6 +100,9 @@ Says as JSON what the part in the game did when Skyrim ran last. It changes noth
                  the path in Data, a tab, and where the file is, or nothing if it is the one there.
                  `write` then needs --json, and names what the output needs from them in `files`
 
+  --mods <file>  For the same three: names the mods. Each line has a file in the Data folder, a tab, and the mod.
+                 For whom a paint is and what it is often only stands in the name of its mod
+
   --over <file>  For each of them: files that are not deployed yet, one on a line. The path in Data,
                  a tab, and where the file is, or nothing if it will be gone
 
@@ -118,13 +122,15 @@ fn main() -> ExitCode {
 /// `false` if something is certainly wrong.
 fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
     let (mut plain, mut skins, mut json) = (Vec::new(), Vec::new(), false);
-    let (mut over, mut mods) = (None, None);
+    let (mut over, mut of_mods, mut mods) = (None, None, None);
     while let Some(arg) = args.next() {
         if arg == "--skin" {
             skins.push(args.next().ok_or(HELP)?);
         } else if arg == "--over" {
             over = Some(args.next().ok_or(HELP)?);
         } else if arg == "--skins" {
+            of_mods = Some(PathBuf::from(args.next().ok_or(HELP)?));
+        } else if arg == "--mods" {
             mods = Some(PathBuf::from(args.next().ok_or(HELP)?));
         } else if arg == "--json" {
             json = true;
@@ -137,31 +143,30 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
         Some(list) => Data::over(folder, Path::new(list)).map_err(named(list)),
         None => Ok(Data::new(folder)),
     };
+    let lists = Lists {
+        skins: of_mods.as_deref(),
+        mods: mods.as_deref(),
+    };
+    let no_lists = skins.is_empty() && of_mods.is_none() && mods.is_none();
     match plain[..] {
         // Only a page puts the files of these skins into the mod.
-        ["write", ..] if mods.is_some() && !json => Err(HELP.into()),
+        ["write", ..] if of_mods.is_some() && !json => Err(HELP.into()),
         ["write", folder, plugins, rules, output] if skins.is_empty() => {
             let rules = Some(rules).filter(|rules| *rules != "--everybody");
             let wanted = if json { For::Page } else { For::Folder };
-            write(
-                &data(folder)?,
-                plugins,
-                rules,
-                mods.as_deref(),
-                &wanted(output),
-            )
+            write(&data(folder)?, plugins, rules, lists, &wanted(output))
         }
         ["why", folder, plugins, rules, npc] if skins.is_empty() => {
             let rules = Some(rules).filter(|rules| *rules != "--everybody");
             let wanted = For::Npc(npc, json);
-            write(&data(folder)?, plugins, rules, mods.as_deref(), &wanted)
+            write(&data(folder)?, plugins, rules, lists, &wanted)
         }
         _ if json => Err(HELP.into()),
         ["check", folder] => check(&data(folder)?, &skins),
         ["choices", folder, ref plugins @ ..] if skins.is_empty() && plugins.len() < 2 => {
             let plugins = plugins.first().map(Path::new);
             let data = data(folder)?;
-            let choices = choices::choices(&data, plugins, mods.as_deref());
+            let choices = choices::choices(&data, plugins, lists);
             let mut choices = choices.map_err(named(folder))?;
             let engine = own_engine().is_some();
             let version = racemenu::game_version(&data);
@@ -170,7 +175,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             println!("{json}");
             Ok(true)
         }
-        ["picture", folder, list, output] if skins.is_empty() && mods.is_none() => {
+        ["picture", folder, list, output] if no_lists => {
             let list = fs::read_to_string(list).map_err(named(list))?;
             let textures: Vec<_> = list.lines().collect();
             let pictures = pictures::pictures(&data(folder)?, &textures, Path::new(output));
@@ -179,7 +184,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             println!("{json}");
             Ok(true)
         }
-        [what @ ("figures" | "figure"), folder, list] if skins.is_empty() && mods.is_none() => {
+        [what @ ("figures" | "figure"), folder, list] if no_lists => {
             let asks = fs::read(list).map_err(named(list))?;
             let asks: Vec<shown::Ask> =
                 serde_json::from_slice(&asks).map_err(|e| format!("{list}: {e}"))?;
@@ -191,7 +196,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             );
             Ok(true)
         }
-        ["played", log] if skins.is_empty() && mods.is_none() && over.is_none() => {
+        ["played", log] if no_lists && over.is_none() => {
             let log = fs::read(log).map_err(named(log))?;
             let played = played::played(&played::text(&log));
             println!(
@@ -231,12 +236,12 @@ enum For<'a> {
     Npc(&'a str, bool),
 }
 
-/// Without `rules` it is about everybody. `mods` names the skins of single mods.
+/// Without `rules` it is about everybody.
 fn write(
     data: &Data,
     plugins: &str,
     rules: Option<&str>,
-    mods: Option<&Path>,
+    lists_of: Lists,
     wanted: &For,
 ) -> Result<bool, String> {
     let place = data.folder.display().to_string();
@@ -258,7 +263,7 @@ fn write(
     let paints = paints::find(&all_files).map_err(named(&place))?;
 
     let has = |file: &str| all_files.has(&format!("SKSE\\Plugins\\{file}"));
-    let packs = skins::read(&all_files, &report.packs, mods).map_err(named(&place))?;
+    let packs = skins::read(&all_files, &report.packs, lists_of.skins).map_err(named(&place))?;
     let skins: Vec<_> = packs.iter().map(|skin| skin.name.clone()).collect();
     let is_foreign = |bodies: &[&'static Body]| write::is_foreign(bodies, &report.families);
     // One for another body was not meant if one for the other sex has this name and fits.
@@ -279,7 +284,6 @@ fn write(
     looks[0].extend(all.iter().zip(about).map(|(preset, about)| Item {
         by_chance: others.by_chance(&preset.name) && !is_foreign(&bodies_of_preset(preset)),
         name: preset.name.clone(),
-        sexes: vec![presets::sex(preset)],
         about,
     }));
     let colours = colours::of_skins(&all_files, &packs);
@@ -289,15 +293,14 @@ fn write(
         Item {
             by_chance: is_fine && is_by_chance,
             name: skin.name.clone(),
-            sexes: skin.sexes(),
             about: catalog::skin(&all_files, skin, colour.as_deref(), &special),
         }
     }));
-    let about = catalog::paints(&all_files, &paints, &special).map_err(named(&place))?;
+    let mods = catalog::mods_of(lists_of.mods).map_err(|e| e.to_string())?;
+    let about = catalog::paints(&all_files, &paints, &special, &mods).map_err(named(&place))?;
     looks[2].extend(paints.iter().zip(about).map(|((name, parts), about)| Item {
         by_chance: !is_foreign(&paints::bodies_of(name, parts)),
         name: name.clone(),
-        sexes: paints::sexes_of(name, parts),
         about,
     }));
     let types = &rules.types;
@@ -310,9 +313,11 @@ fn write(
             }
         }
     }
-    let kinds = looks[2].iter();
-    let kinds = kinds.map(|item| (item.name.clone(), item.about.kind[0]));
-    rules.paint_kinds = kinds.collect();
+    let known = looks[2].iter().map(|Item { name, about, .. }| {
+        let about = (about.kind[0], about.sexes.clone());
+        (name.clone(), about)
+    });
+    rules.paints = known.collect();
     let without = &rules.without;
     let without = [&without.presets, &without.skins, &without.paints];
     let mut is_off = false;
@@ -325,7 +330,7 @@ fn write(
     }
     let for_all = |at: usize, sex: Option<Sex>| -> Vec<&Item> {
         let items = looks[at].iter().filter(|item| item.is_for_all());
-        let items = items.filter(|item| sex.is_none_or(|sex| item.sexes.contains(&sex)));
+        let items = items.filter(|item| sex.is_none_or(|sex| item.about.sexes.contains(&sex)));
         items.collect()
     };
     let own = [Sex::Female, Sex::Male].map(|sex| for_all(0, Some(sex)));

@@ -26,11 +26,6 @@ const CLEAR: u8 = 12;
 const FIELDS: usize = 32;
 /// White and black tattoos can both be seen on it.
 const GROUND: [f32; 3] = [146., 128., 114.];
-/// No pictures of these.
-const PRIVATE: [&str; 13] = [
-    "nude", "naked", "nipple", "areola", "pubic", "genital", "erotic", "sexy", "slut", "whore",
-    "fetish", "bondage", "porn",
-];
 
 #[derive(Serialize)]
 pub struct Picture<'a> {
@@ -41,11 +36,6 @@ pub struct Picture<'a> {
     /// Why there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     why: Option<&'static str>,
-}
-
-pub fn is_private(text: &str) -> bool {
-    let text = text.to_lowercase();
-    PRIVATE.iter().any(|word| text.contains(word))
 }
 
 /// `textures` are paths in Data, as `choices` names them.
@@ -76,7 +66,6 @@ pub fn pictures<'a>(
         };
         let named = match from.clone().or_else(home) {
             _ if childish(path) || is_for_children(path) => Err("is for children"),
-            _ if is_private(path) => Err("is private"),
             None => Err("is not there"),
             Some(file) => match stamp(path, &file) {
                 Ok(stamp) => Ok(format!("{stamp:016x}.png")),

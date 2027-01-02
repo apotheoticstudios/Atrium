@@ -318,6 +318,7 @@ export function Sliders({
   value,
   own = value,
   most = () => 100,
+  there: isThere = () => true,
   told,
   disabled,
   set,
@@ -335,6 +336,8 @@ export function Sliders({
   own?: (sex: Side, kind: Kind) => unknown
   /** Others have the rest, so more than this is not possible. */
   most?: (sex: Side, kind: Kind) => number
+  /** Whether the mods have something of it for them. */
+  there?: (sex: Side, kind: Kind) => boolean
   /** What it comes to, if somebody knows it. */
   told: (sex: Side, kind: Kind) => string
   disabled: boolean
@@ -372,17 +375,23 @@ export function Sliders({
           </span>
         )}
         {n || has(one) ? (
-          SEXES.map((sex) => (
-            <Slide
-              key={sex}
-              label={`${NAMES[sex]}: ${path}`}
-              value={value(sex, kind)}
-              most={most(sex, kind)}
-              about={value(sex, kind) ? told(sex, kind) : ''}
-              disabled={disabled}
-              set={(share) => set(sex, kind, share)}
-            />
-          ))
+          SEXES.map((sex) =>
+            isThere(sex, kind) ? (
+              <Slide
+                key={sex}
+                label={`${NAMES[sex]}: ${path}`}
+                value={value(sex, kind)}
+                most={most(sex, kind)}
+                about={value(sex, kind) ? told(sex, kind) : ''}
+                disabled={disabled}
+                set={(share) => set(sex, kind, share)}
+              />
+            ) : (
+              <div key={sex} className="slide">
+                <span className="t-small muted">None for {sex}</span>
+              </div>
+            ),
+          )
         ) : only ? (
           SEXES.map((sex) => (
             <div key={sex} className="slide">

@@ -638,6 +638,11 @@ impl Store {
             let skins = looks::skins(&analysis, &mods, &self.1.join("blobs"));
             fs::write(folder.path().join(looks::SKINS), skins)?;
             lists.push(("--skins", looks::SKINS.into()));
+            fs::write(
+                folder.path().join(looks::MODS),
+                looks::mods(&analysis, &mods),
+            )?;
+            lists.push(("--mods", looks::MODS.into()));
         }
         if helper.file == PROGRAM.file {
             // Reading the textures of hundreds of clothes can take a minute, so it does that once.

@@ -40,6 +40,8 @@ pub(crate) const SUBJECT: &str = "Looks";
 pub(crate) const LIST: &str = "Atrium looks.json";
 /// The files of all skin mods. Most have the same ones, so Data only has those of one mod.
 pub(crate) const SKINS: &str = "skins.txt";
+/// Which mod each file with a tattoo is from.
+pub(crate) const MODS: &str = "mods.txt";
 
 /// Its engine writes this in the game, new at each start.
 const LOG: &str = "AtriumLooks.log";
@@ -259,6 +261,23 @@ pub(crate) fn skins(analysis: &Analysis, mods: &HashMap<String, String>, blobs: 
     }
     let all = analysis.order.iter();
     all.filter_map(|id| lists.remove(&**id)).collect()
+}
+
+/// A line for each file that can have a tattoo: the path in Data, a tab, and what its mod is called.
+/// Often only that says for whom they are.
+pub(crate) fn mods(analysis: &Analysis, names: &HashMap<String, String>) -> String {
+    let mut list = String::new();
+    for file in &analysis.files {
+        let has_tattoos = file.key.starts_with("textures/actors/character/");
+        if !has_tattoos && !file.key.ends_with(".bsa") {
+            continue;
+        }
+        if let Some(name) = names.get(&winner(file).variant_id) {
+            let name = name.replace(char::is_control, " ");
+            let _ = writeln!(list, "{}\t{name}", file.key);
+        }
+    }
+    list
 }
 
 impl Store {
@@ -665,6 +684,23 @@ mod tests {
         let earlier = now["earlier"].as_array().unwrap();
         let lists: Vec<_> = earlier.iter().map(|one| &one["rules"]).collect();
         assert_eq!(lists, [&all, &json!(heights), &json!(guards())]);
+    }
+
+    #[test]
+    fn a_tattoo_is_for_whom_its_mod_says() {
+        let mut world = world();
+        for (name, file) in [("Ink CBBE", "Rose"), ("Ink for HIMBO", "Anchor")] {
+            let file = format!("textures/actors/character/ink/{file}.dds");
+            world.add(name, &[(&file, name.as_bytes())]);
+        }
+        deploy(&mut world);
+        let now = ask(&mut world, &Rules::default()).unwrap();
+        let paints = now["paints"].as_array().unwrap()[1..].iter();
+        let whose: Vec<_> = paints
+            .map(|one| json!([one["name"], one["sexes"][0], one["mod"]]))
+            .collect();
+        let anchor = json!(["anchor", "male", "Ink for HIMBO"]);
+        assert_eq!(whose, [anchor, json!(["rose", "female", "Ink CBBE"])]);
     }
 
     #[test]

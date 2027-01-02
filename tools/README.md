@@ -418,6 +418,8 @@ Each of them also says what it is:
 - `megabytes` of a skin is how large its files are, about what the graphics card needs for it. `write` has a note if the skins that people get are 2 GB or more. Files in an archive do not count.
 - For a man, a broad chest above a narrow waist is athletic, where the same numbers for a woman are curvy.
 - `by` says what decided it, so that a wrong one can be found: its name, its file, its folder, its sliders, its size, its colour, its place in RaceMenu, or the drawing. For a shape the name counts first, then the sliders for muscles, then the body as measured with the shape. For a tattoo the name says more than the place in RaceMenu, and if both say only "body", the drawing is compared with the surface of the body.
+- `sexes` of a paint are for whom it is, and `sexes_by` what says so. In this order: what the user says, its name and path, the name of its mod, a word that only fits one (womb, beard), and last its type: pubic hair, makeup and nails are for women, hair on chest and belly is for men. `kinds.usual` has these types. Without a sign it is for both, and a mod that names bodies of both is too.
+- Body hair is `body-hair/pubic`, `body-hair/chest-and-belly` or `body-hair/other`, and `body-hair` still means all of it.
 - `made_for` is the race, the group or the person that a mod made it for, by its name. `kinds.made_for` has all but the persons.
 - `out` says why nobody should have it: it is only for tests, for clothes or for creatures, has no shape, has nothing on it, or is a part of a set that is there as a whole.
 - `label` is the name of a paint without the marks of its pack.
@@ -426,7 +428,7 @@ Each of them also says what it is:
 cargo run -p atrium-looks -- picture <Data folder> <file> <output folder>
 ```
 
-It draws tattoos into small PNG files, 256 x 256: only the part of the texture with something on it, on a plain ground and **never on a body**. The file has one texture on each line, as `texture` in `choices` names it. The answer has one `{ "texture", "file" }` for each, or `why` there is none: children's names and private ones never get a picture. A picture is only drawn again if its texture is new.
+It draws tattoos into small PNG files, 256 x 256: only the part of the texture with something on it, on a plain ground and **never on a body**. The file has one texture on each line, as `texture` in `choices` names it. The answer has one `{ "texture", "file" }` for each, or `why` there is none. Whatever is named after children never gets a picture, and everything else does, hair and private ones too, as the drawing alone. A picture is only drawn again if its texture is new.
 
 ```
 cargo run -p atrium-looks -- figures <Data folder> <shapes.json>
@@ -463,6 +465,8 @@ A problem that another tool can repair has `open`: the `kind` of that tool, and 
 **`--skins <file>`** goes with `choices`, `why` and `write --json`. Most skin mods write over the same files, so the Data folder only has those of one of them. This list names the files of each mod, and then every mod with a whole skin is one that a rule can name. How a line looks, and what counts as whole, is in section 10 of [LINKS.md](LINKS.md).
 `write` then has `files`: what the output still needs, with `to` and `from`. The program does not copy them, since they are large.
 
+**`--mods <file>`** goes with the same three and names the mod of each file, since often only that says for whom a tattoo is. Section 10 of [LINKS.md](LINKS.md) says how.
+
 **`--over <file>`** goes with all four commands. It names files that count although they are not deployed yet, in the same form as for NPC clothing above. Only the slider sets of a new body count after its deploy, so its shapes can look a little different before.
 
 The rules, from top to bottom:
@@ -494,7 +498,7 @@ The rules, from top to bottom:
 - `presets` are those of BodySlide, `skins` the packs and mixes for OSkin NG, which does not have to be installed. Each NPC gets one of them.
 - Vampires only get a skin that also has their head, or none at all. Else the neck would show.
 - `"stay": true` instead of all that a rule can give: the people of this rule stay as they are, also by the settings for other mods and with `everybody`. What a rule before it gives them stays.
-- `paints` are body paints and tattoos for RaceMenu and SlaveTats. They are found in the mods. One whose name says that it is for men, or for a body for men, is only for men, and so for women. `*` takes all that are for the body that is installed. `chance` is in percent, and `color` is optional. Every rule that fits can give one. Only our own engine can do this. If nobody gets any in this version of the game, `no_paints` in `choices` says why.
+- `paints` are body paints and tattoos for RaceMenu and SlaveTats. They are found in the mods. One for women is never for a man, and the other way round, also if a rule names it (see `sexes`). `*` takes all that are for the body that is installed. `chance` is in percent, and `color` is optional. Every rule that fits can give one. Only our own engine can do this. If nobody gets any in this version of the game, `no_paints` in `choices` says why.
 - A name can end with `*`, and `*` alone means all that fit the body. In `presets`, `*women` and `*men` are all for one sex, so that a rule can be about both: `["*women", "Tall"]`. Shapes of mods that come later count too.
 - A type can stand behind the star: `*/athletic`, `*women/slim`, `*/tattoos/dragons` for those on all places, or a tag, `*/large`. New mods count too. A star, with or without a type, never means what is made for others, or what has `out`.
 - Children, and all who may be children, are kept out in all files, and once more in the engine. There is no setting for it.

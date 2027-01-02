@@ -13,6 +13,7 @@ import { Dialog } from './Dialog'
 import { Track } from './Downloads'
 import { same } from './dress'
 import { hint } from './Hint'
+import { isFound } from './words'
 
 /** The window of a tool: what there is at the left, the chosen one beside it, and one main button. */
 export function Bench({
@@ -419,7 +420,7 @@ export function Choices({
   const [stay, setStay] = useState(() => all.map(({ value }) => value).filter(first))
   const wanted = query.trim().toLowerCase()
   const found = all.filter(({ name, about, words }) =>
-    [name, words, about].join('\n').toLowerCase().includes(wanted),
+    isFound([name, words, about].join('\n'), wanted),
   )
   const some = found.filter(({ value }, i) => i < most || first(value) || stay.includes(value))
   return (

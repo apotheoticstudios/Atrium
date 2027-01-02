@@ -17,9 +17,13 @@ export function list(names: string[], most = 3) {
 export const isFound = (text: string, query: string) => {
   const own = text.toLowerCase()
   const words = query.toLowerCase().split(/\s+/)
-  // Women have men in them, and Guard 13 is not Guard 3.
+  // Women have men in them, and Guard 13 is not Guard 3. Leaf03 is Leaf 3.
   return words.every((word) =>
-    /^(men|\d+)$/.test(word) ? new RegExp('\\b' + word).test(own) : own.includes(word),
+    word === 'men'
+      ? /\bmen/.test(own)
+      : /^\d+$/.test(word)
+        ? new RegExp(`(^|\\D)0*${word}`).test(own)
+        : own.includes(word),
   )
 }
 

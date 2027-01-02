@@ -591,11 +591,12 @@ fn the_choices_are_what_rules_can_name() {
         .map(|paint| paint["name"].as_str().unwrap())
         .collect();
     assert!(names.contains(&"Sea: Wave"), "{names:?}");
-    // It has a name, and no picture.
+    // What is private is shown too, as the drawing alone.
     let naked = paints
         .iter()
         .find(|paint| paint["name"] == "Sea: Naked truth");
-    assert!(naked.unwrap().get("texture").is_none(), "{paints:?}");
+    assert_eq!(naked.unwrap()["kind"], "private");
+    assert!(naked.unwrap()["texture"].is_string(), "{paints:?}");
 
     // Each name does something in a rule.
     let all = |what: &str| -> Vec<Value> {

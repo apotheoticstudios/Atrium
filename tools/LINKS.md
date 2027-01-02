@@ -148,6 +148,7 @@ Most skin mods write the same files, `textures/actors/character/female/femalebod
 
 - `atrium-looks` takes `--skins <file>` with `choices`, `why` and `write --json`. A line for each such file of each mod that is on, also of those that lose: **the mod, a tab, the path below Data, a tab, and where the file is. Nothing after the last tab: it is the one in Data.**
   Only files in folders like `female`, `male` or `nordfemale` are in it. The mod with the highest priority comes last, as everywhere in Atrium.
+- It also takes `--mods <file>` with the same three. A line for each file that can have a tattoo, all below `textures/actors/character` and each `.bsa`: **the path below Data, a tab, and what the mod that wins it is called.** The name of the mod often is the only one that says for whom a tattoo is, or that it is hair.
 - **A mod is a skin** with its own name if it has the colours of body, hands and head for one sex. Normal maps and the other two kinds only count if the mod has them for all three parts too. So nobody gets parts of two skins.
 - **The one whose body wins is what everybody wears now**, with all that the user has put on top of it. It is a choice too (`"now": true`) and changes nothing.
 - The files of all others need a place of their own in the game: `textures/Atrium looks/<mod>/…`. The program does not copy them. `write --json` names those that are really used in `files`, each with `to` and `from`, and Atrium puts them into the mod. In the library each file is there only once.

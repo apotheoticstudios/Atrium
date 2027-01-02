@@ -4,7 +4,7 @@
 //! nobody else. So who is left out is decided here, with all tests, and not in the game.
 use crate::dice::{Share, another, dice, one_of};
 use crate::others::{Others, SkinRule};
-use crate::paints::{Area, Paints, sexes_of};
+use crate::paints::{Area, Paints};
 use crate::rules::{self, Kept, Rules, Sex, Source, lists, sex};
 use crate::shapes::Slider;
 use crate::skins::{Skin, people_of};
@@ -148,7 +148,7 @@ pub fn make<'a, 'n>(
     let paints: Vec<_> = paints.iter().collect();
     let made_for = paints
         .iter()
-        .map(|(name, parts)| sexes_of(name, parts))
+        .map(|(name, _)| &rules.paints[*name].1)
         .collect::<Vec<_>>();
     let find = |names: &[String], known: &dyn Fn(&str) -> Option<usize>| -> Vec<usize> {
         names.iter().filter_map(|name| known(name)).collect()
@@ -367,7 +367,7 @@ pub fn make<'a, 'n>(
                     None => made_for[*at].len() == 2,
                 };
                 let all: Vec<_> = all.filter(of_sex).collect();
-                let kind = |at: &usize| rules.paint_kinds.get(paints[*at].0).copied();
+                let kind = |at: &usize| rules.paints[paints[*at].0].0;
                 let kinds: BTreeSet<_> = all.iter().map(kind).collect();
                 (rule.splits[2].shares(&all, name), kinds, None)
             });

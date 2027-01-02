@@ -1,7 +1,7 @@
 //! Which kind of shape, skin or tattoo something is, from the largest kind to the smallest, and for whom
 //! a mod made it. No mod says that in a field, so names, files and the drawing itself have to tell.
 use crate::paints::{Area, Paints, Parts};
-use crate::pictures::is_private;
+use crate::rules::Sex;
 use crate::shape_kind::{self, Words};
 pub use crate::shape_kind::{Build, SIZES, Said};
 use std::collections::HashMap;
@@ -34,6 +34,8 @@ pub fn all() -> [Vec<String>; 3] {
         paints.push((*kind).into());
         if *kind == "makeup" {
             paints.extend(MAKEUP.iter().map(|(what, _)| format!("makeup/{what}")));
+        } else if *kind == BODY_HAIR {
+            paints.extend(HAIR.iter().map(|(what, _)| format!("{kind}/{what}")));
         } else if HAS_PLACES.contains(kind) {
             let places = PLACES.into_iter().chain([BODY]);
             paints.extend(places.map(|place| format!("{kind}/{place}")));
@@ -155,7 +157,9 @@ pub fn is_no_paint(name: &str, texture: &str) -> Option<&'static str> {
 }
 
 /// What the texts are, in their order.
-const TEXTS: [&str; 4] = ["its name", "its file", "its folder", "its mod"];
+pub const TEXTS: [&str; 4] = ["its name", "its file", "its folder", "its mod"];
+/// What says only for whom it is.
+pub const ITS_TYPE: &str = "its type";
 
 /// What cannot be told. A page has these last.
 pub const OTHER: &str = "other";
@@ -259,8 +263,9 @@ pub fn labels(paints: &Paints) -> Vec<String> {
 /// Those that are not simply tattoos.
 const TYPES: &[(&str, Words)] = &[
     (
-        "body-hair",
-        "pubic, pube, bush, chest hair, body hair, armpit, happy trail",
+        BODY_HAIR,
+        "pubic, pubichair, pube, bush, chest hair, chesthair, hairy chest, belly hair, bellyhair, hairy belly, \
+             happy trail, happytrail, treasure trail, body hair, bodyhair, armpit",
     ),
     (
         "makeup",
@@ -283,6 +288,61 @@ const TYPES: &[(&str, Words)] = &[
     ),
 ];
 const PRIVATE: &str = "private";
+const BODY_HAIR: &str = "body-hair";
+/// The last one is what is left.
+const HAIR: &[(&str, Words)] = &[
+    ("pubic", "pubic, pubichair, pube, bush"),
+    (
+        "chest-and-belly",
+        "chest hair, chesthair, hairy chest, belly hair, bellyhair, hairy belly, happy trail, \
+             happytrail, treasure trail",
+    ),
+    (OTHER, "armpit"),
+];
+
+/// A type of its own. It counts for the whole text, since such names are often one word.
+fn is_private(text: &str) -> bool {
+    const WORDS: [&str; 13] = [
+        "nude", "naked", "nipple", "areola", "pubic", "genital", "erotic", "sexy", "slut", "whore",
+        "fetish", "bondage", "porn",
+    ];
+    let text = text.to_lowercase();
+    WORDS.iter().any(|word| text.contains(word))
+}
+
+/// What only women or only men have, and which of these texts names it.
+pub fn sex_of_words(texts: [&str; 3]) -> Option<(Sex, usize)> {
+    const WOMEN: Words = "womb, breast, boob, underboob, sideboob, cleavage";
+    const MEN: Words = "beard, moustache, mustache, goatee, stubble, sideburn, chest hair, chesthair, \
+             hairy chest, happy trail, happytrail, treasure trail";
+    let said = texts.map(Said::by);
+    let (kind, at) = Said::first_of(&said, &[("women", WOMEN), ("men", MEN)])?;
+    Some((
+        if kind == "women" {
+            Sex::Female
+        } else {
+            Sex::Male
+        },
+        at,
+    ))
+}
+
+/// Who has paints of these kinds most often. A page needs it too, for a kind that the user corrects.
+pub const USUAL: [(&str, Sex); 4] = [
+    ("body-hair/pubic", Sex::Female),
+    ("body-hair/chest-and-belly", Sex::Male),
+    ("makeup", Sex::Female),
+    ("nails", Sex::Female),
+];
+
+pub fn usual_sex(kind: &Kind) -> Option<Sex> {
+    let kind = kind.join("/");
+    let is = |of: &str| {
+        kind.strip_prefix(of)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    USUAL.iter().find(|(of, _)| is(of)).map(|(_, sex)| *sex)
+}
 /// Beside the tattoos.
 const HAS_PLACES: [&str; 3] = ["war-paint", "scars", "dirt"];
 const MAKEUP: &[(&str, Words)] = &[
@@ -293,21 +353,22 @@ const MAKEUP: &[(&str, Words)] = &[
     ("contours", "contour, highlight"),
 ];
 
-/// `home` is the file of its mod that has it. `seen` is where the drawing is on the body, if that could be
-/// measured.
+/// `home` is the file of its mod that has it, and `of_mod` what that mod is called. `seen` is where the drawing is
+/// on the body, if that could be measured.
 pub fn of_paint(
     name: &str,
     parts: &[(Area, String)],
     home: &str,
+    of_mod: &str,
     seen: Option<&'static str>,
 ) -> Told {
     let texture = parts.first().map_or("", |(_, texture)| texture);
-    let (folder, file) = texture.rsplit_once('\\').unwrap_or(("", texture));
-    let folder = folder.rsplit('\\').next().unwrap_or("");
     // The folder of a pack often says what all of it is, and its mod too.
-    let said = [name, file, folder, file_of(home)].map(Said::by);
+    let said = [name, file_of(texture), folder_of(texture), file_of(home)].map(Said::by);
     let mut told = match Said::first_of(&said, TYPES) {
         Some((kind, at)) => Told::new(kind, TEXTS[at]),
+        // Only for this, since nobody should have hair as if it were a tattoo.
+        None if Said::by(of_mod).any(TYPES[0].1) => Told::new(BODY_HAIR, TEXTS[3]),
         None if is_private(name) => return Told::new(PRIVATE, TEXTS[0]),
         None if is_private(texture) => return Told::new(PRIVATE, TEXTS[1]),
         // Nothing else is what most of them are.
@@ -320,6 +381,13 @@ pub fn of_paint(
     if kind == "makeup" {
         if let Some((what, at)) = Said::first_of(&said, MAKEUP) {
             told.add(what, TEXTS[at]);
+        }
+    } else if kind == BODY_HAIR {
+        let [name, file, folder, home] = said;
+        let said = [name, file, folder, home, Said::by(of_mod)];
+        match Said::first_of(&said, HAIR) {
+            Some((what, at)) => told.add(what, TEXTS[at.min(3)]),
+            None => told.kind.push(OTHER),
         }
     } else if kind == "tattoos" || HAS_PLACES.contains(&kind) {
         let (place, by) = place_of(&said[..2], parts, seen);
@@ -426,6 +494,14 @@ fn place_of(
     }
 }
 
+/// The one that a file is in, without those around it.
+pub fn folder_of(path: &str) -> &str {
+    let folder = path
+        .rsplit_once(['\\', '/'])
+        .map_or("", |(folder, _)| folder);
+    folder.rsplit(['\\', '/']).next().unwrap_or("")
+}
+
 pub fn file_of(path: &str) -> &str {
     let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
     file.rsplit_once('.').map_or(file, |(name, _)| name)
@@ -438,7 +514,7 @@ mod tests {
 
     fn paint(area: Area, name: &str, file: &str) -> String {
         let path = format!("textures\\actors\\character\\overlays\\{file}");
-        of_paint(name, &[(area, path)], "", None).kind.join("/")
+        of_paint(name, &[(area, path)], "", "", None).kind.join("/")
     }
 
     #[test]
@@ -460,7 +536,12 @@ mod tests {
             (Face, "Red Lipstick", "makeup/lips"),
             (Body, "Scars 3", "scars/body"),
             (Hands, "Nails Black", "nails"),
-            (Body, "Trimmed Pubic 2", "body-hair"),
+            (Body, "Trimmed Pubic 2", "body-hair/pubic"),
+            (Body, "PubicHair", "body-hair/pubic"),
+            (Body, "ChestHair 03", "body-hair/chest-and-belly"),
+            (Body, "Happy trail", "body-hair/chest-and-belly"),
+            (Body, "Armpits 1", "body-hair/other"),
+            (Body, "Body hair", "body-hair/other"),
             // Neither about blood nor about a cat.
             (Body, "BloodborneArm", "tattoos/arms"),
             (Body, "Catalogue", "tattoos/body"),
@@ -477,11 +558,17 @@ mod tests {
             "tattoos/back/animals"
         );
         let seen = [(Body, "textures\\tattoo7.dds".to_owned())];
-        let told = of_paint("Tattoo 7", &seen, "warpaints of a clan.esp", Some("back"));
+        let told = of_paint(
+            "Tattoo 7",
+            &seen,
+            "warpaints of a clan.esp",
+            "",
+            Some("back"),
+        );
         assert_eq!(told.kind.join("/"), "war-paint/back");
         assert_eq!(told.by, ["its mod", "the drawing"]);
         let set = [(Body, "a.dds".into()), (Hands, "b.dds".into())];
-        let told = of_paint("Set", &set, "", None);
+        let told = of_paint("Set", &set, "", "", None);
         assert_eq!(told.kind, ["tattoos", "body"]);
         assert_eq!(told.by, ["its place in RaceMenu"]);
     }
@@ -614,6 +701,7 @@ mod tests {
 
     #[test]
     fn each_kind_has_an_id_and_a_name() {
+        assert_eq!(TYPES[0].0, BODY_HAIR);
         let all = all();
         let ids: Vec<_> = all.iter().flatten().collect();
         assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len() - 1);

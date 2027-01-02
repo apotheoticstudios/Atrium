@@ -50,9 +50,9 @@ pub struct Rules {
     /// See `clothes::own_bodies`.
     #[serde(skip)]
     pub own_bodies: HashSet<Id>,
-    /// The largest kind of each paint, by its name.
+    /// The largest kind of each paint and for whom it is, by its name.
     #[serde(skip)]
-    pub paint_kinds: HashMap<String, &'static str>,
+    pub paints: HashMap<String, (&'static str, Vec<Sex>)>,
 }
 
 /// More would make adults as small as children, and nobody would fit on a chair.
@@ -103,6 +103,26 @@ pub struct OwnTags {
     /// The name of a race, a group or a person, or nothing for everyone.
     #[serde(rename = "for")]
     pub made_for: Option<String>,
+    /// Of a paint. A shape and a skin are made for one body.
+    pub sex: Option<Whom>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Whom {
+    Female,
+    Male,
+    Both,
+}
+
+impl Whom {
+    pub fn sexes(self) -> Vec<Sex> {
+        match self {
+            Self::Female => vec![Sex::Female],
+            Self::Male => vec![Sex::Male],
+            Self::Both => vec![Sex::Female, Sex::Male],
+        }
+    }
 }
 
 /// What the user has decided about people, the same for both tools for NPCs.

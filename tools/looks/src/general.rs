@@ -377,7 +377,6 @@ pub struct Item {
     /// Whether somebody can get it who has not been chosen for it.
     pub by_chance: bool,
     pub name: String,
-    pub sexes: Vec<Sex>,
     pub about: About,
 }
 
@@ -408,7 +407,7 @@ fn made_for(all: &[Vec<Item>; 3], shares: &Shares) -> Vec<Rule> {
                 .or_insert_with(|| (who, Looks::default()));
             looks[at].push(item.name.clone());
             if at == 2 {
-                for sex in &item.sexes {
+                for sex in &item.about.sexes {
                     let place = (rank, &**name, *sex as usize, item.about.kind[0]);
                     paints.entry(place).or_default().push(item.name.clone());
                 }
@@ -483,7 +482,9 @@ pub fn rules(all: &[Vec<Item>; 3], of: &Rules, wanted: [[bool; 2]; 2]) -> Vec<Ru
         let numbers = shares.of(sex);
         let of_sex = |at: usize| -> Vec<&Item> {
             let items = all[at].iter().filter(|item| item.is_for_all());
-            items.filter(|item| item.sexes.contains(&sex)).collect()
+            items
+                .filter(|item| item.about.sexes.contains(&sex))
+                .collect()
         };
         let who = |is_one: Option<IsOne>| Who {
             sex: Some(sex),
@@ -912,7 +913,6 @@ mod tests {
             let item = Item {
                 by_chance: true,
                 name: name.into(),
-                sexes: Vec::new(),
                 about,
             };
             Suits::of(&item, is_skin)

@@ -196,7 +196,6 @@ fn without_a_picture_it_says_why() {
     let unreadable = "is a texture that this cannot read";
     let expected = [
         "is for children",
-        "is private",
         "has nothing to see",
         unreadable,
         "is not there",
@@ -206,4 +205,6 @@ fn without_a_picture_it_says_why() {
     assert_eq!(whys, expected);
     let middle = |at: usize| setup.pixels(&all[at])[128 * 256 + 128];
     assert_eq!([middle(7), middle(8)], [[0, 0, 255, 255], RED]);
+    // The drawing alone, so what is private has one too.
+    assert_eq!(middle(1), RED);
 }
